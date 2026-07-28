@@ -2108,6 +2108,34 @@ local function findStackingSlot(getStackFn, slots, incomingStack)
   return firstEmpty
 end
 
+-- Actually MOVE the currently-selected cargo stack into the inventory below,
+-- probing EVERY viable destination slot until one accepts it. Returns the slot
+-- used (or nil if the whole inventory genuinely refused every slot).
+--
+-- Why probe instead of trusting one slot: a Forestry Apiarist's Chest reports its
+-- full size (e.g. 125) and later-page slots read as empty, but dropIntoSlot into a
+-- given empty slot can still be REFUSED by the block's canInsertItem. The old code
+-- picked only the first empty slot and, on refusal, stranded the bee -- so it
+-- declared the chest "full" while ~100 slots sat open ("only sees page 1"). Trying
+-- a mergeable stack first, then each empty slot in turn, uses the whole inventory.
+local function depositSelectedInto(down, candidateSlots, incoming)
+  local empties = {}
+  -- Pass 1: merge into an existing matching, not-yet-full stack.
+  for _, s in ipairs(candidateSlots) do
+    local existing = invCtrl().getStackInSlot(down, s)
+    if slotIsEmpty(existing) then
+      empties[#empties + 1] = s
+    elseif stacksMatch(existing, incoming) and (existing.size or 1) < (existing.maxSize or 64) then
+      if invCtrl().dropIntoSlot(down, s) then return s end
+    end
+  end
+  -- Pass 2: every empty slot, in order, until the block accepts one.
+  for _, s in ipairs(empties) do
+    if invCtrl().dropIntoSlot(down, s) then return s end
+  end
+  return nil
+end
+
 -- ============================================================
 -- Multi-store helpers: the bee STORAGE network spans every config.storagePositions
 -- block (see M.storagePositions). These visit each store in turn so scans and
@@ -2153,12 +2181,13 @@ local function depositIntoStoreList(config, entries, storeList)
       local rest = {}
       for _, e in ipairs(pending) do
         local incoming = invCtrl().getStackInInternalSlot(e._slot)
-        local slot = incoming and findStackingSlot(
-          function(s) return invCtrl().getStackInSlot(down, s) end, candidateSlots, incoming)
-        if slot then
+        if incoming then
           local moved = incoming.size or 1
           agent().select(e._slot)
-          if invCtrl().dropIntoSlot(down, slot) then
+          -- Probe every viable slot (merge, then each empty) until one accepts --
+          -- an Apiarist's Chest can refuse a given empty slot even with room elsewhere.
+          local slot = depositSelectedInto(down, candidateSlots, incoming)
+          if slot then
             dropped = dropped + 1
             M.censusApplyStack(config, se.index, slot, incoming, moved, false) -- keep cache current
           else

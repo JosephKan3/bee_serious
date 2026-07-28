@@ -1,3 +1,3 @@
 return {
-  programVersion = "0.7.4"
+  programVersion = "0.7.5"
 }
