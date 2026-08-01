@@ -1,0 +1,224 @@
+--[[
+  s1_scheduler_core.lua — pure breeding-job planner, ported from
+  legacy/bee_genebank_scheduler.lua's M.nextJob. This is the logic behind
+  docs/rainbow_traitmax_flow.md's S1 subgraph (c0/c2/c3/c4/bpj/bdj).
+
+  Kept as ONE pure-logic module (not exploded into one file per sub-rule)
+  because the design doc's "Node → function map" explicitly says these
+  ladders are "kept out of the chart to avoid clutter — each becomes an
+  ordered if chain" (see docs/rainbow_traitmax_flow.md, "buildPrincessJob /
+  buildDroneJob internal priority ladders"). What IS split out, matching
+  the user's "separate unit-testable module per node/conditional"
+  requirement, is each of nextJob's internal PHASES as its own named,
+  independently callable/testable function — core/nodes/s1.lua's node
+  files call these individually (one per mermaid node: c2/c3/c4 read their
+  results, bpj/bdj call them directly) instead of one opaque nextJob().
+
+  state shape (identical to the legacy scheduler's, see that file's header):
+    banks             = { [species] = { purePrincesses=, pureDrones= } }
+                          -- TOTAL pure stock (bank reserve + working
+                          -- surplus folded together — matches legacy's
+                          -- "surplus math... folds bank + working
+                          -- together" convention, decision_flow.md §Phase
+                          -- Physical BANK CHEST).
+    convertible       = { [species] = <count of carrier PRINCESSES> }
+    convertibleDrones = { [species] = <count of carrier DRONES> }
+    steps             = { { result=, princess=, drone= }, ... } -- topological
+    baseSpecies       = { [species] = true }
+    target            = <species>
+    minPrincesses, minDrones
+--]]
+
+local M = {}
+
+function M.bankOf(banks, sp)
+  return banks[sp] or { purePrincesses = 0, pureDrones = 0 }
+end
+
+local function sortedKeys(set)
+  local list = {}
+  for k in pairs(set) do list[#list + 1] = k end
+  table.sort(list)
+  return list
+end
+
+-- Which role each species is spent in up-tree (princess parent of some
+-- step / drone parent of some step). Exposed standalone so c0-equivalent
+-- setup and tests can inspect it without re-deriving buildTarget.
+function M.parentRoles(steps)
+  local princessParent, droneParent = {}, {}
+  for _, step in ipairs(steps or {}) do
+    princessParent[step.princess] = true
+    droneParent[step.drone] = true
+  end
+  return princessParent, droneParent
+end
+
+-- buildTarget(state, sp) — how full to stock a species. Target species only
+-- needs to be REACHED (1 princess, 0 drones); every other species keeps
+-- full reserve PLUS one surplus unit in each role it is spent in.
+function M.buildTarget(state, sp)
+  local minP = state.minPrincesses or 1
+  local minD = state.minDrones or 8
+  if sp == state.target then return 1, 0 end
+  local princessParent, droneParent = M.parentRoles(state.steps)
+  return minP + (princessParent[sp] and 1 or 0), minD + (droneParent[sp] and 1 or 0)
+end
+
+function M.princessSurplus(state, sp)
+  local minP = state.minPrincesses or 1
+  return M.bankOf(state.banks or {}, sp).purePrincesses > minP
+end
+
+function M.droneSurplus(state, sp)
+  local minD = state.minDrones or 8
+  return M.bankOf(state.banks or {}, sp).pureDrones > minD
+end
+
+function M.hasCarrierPrincess(state, sp) -- nV
+  return ((state.convertible or {})[sp] or 0) >= 1
+end
+
+function M.hasCarrierDrone(state, sp) -- nW
+  return ((state.convertibleDrones or {})[sp] or 0) >= 1
+end
+
+function M.canSupplyPrincess(state, sp)
+  return M.princessSurplus(state, sp) or M.hasCarrierPrincess(state, sp)
+end
+
+function M.canSupplyDrone(state, sp)
+  return M.droneSurplus(state, sp) or M.hasCarrierDrone(state, sp)
+end
+
+-- c2's predicate: target already has a pure princess.
+function M.reachedTarget(state)
+  return M.bankOf(state.banks or {}, state.target).purePrincesses >= 1
+end
+
+-- bpj: one job that raises X's pure PRINCESS count.
+function M.buildPrincessJob(state, X, A, B)
+  local h = M.bankOf(state.banks or {}, X)
+  local haveV, haveW = M.hasCarrierPrincess(state, X), M.hasCarrierDrone(state, X)
+  if h.purePrincesses < 1 and haveV and haveW then return { type = "fix", species = X } end
+  if haveV and h.pureDrones >= 1 then return { type = "convert", to = X } end
+  if haveW and not haveV and M.princessSurplus(state, A) then
+    return { type = "seedPrincess", species = X, princess = A }
+  end
+  if haveV and not haveW and M.droneSurplus(state, B) then
+    return { type = "seedDrone", species = X, drone = B }
+  end
+  if not haveV and not haveW and M.canSupplyPrincess(state, A) and M.canSupplyDrone(state, B) then
+    return { type = "mutate", princess = A, drone = B, result = X }
+  end
+  return nil
+end
+
+-- bdj: one job that raises X's pure DRONE count.
+function M.buildDroneJob(state, X, A, B)
+  local h = M.bankOf(state.banks or {}, X)
+  local haveV, haveW = M.hasCarrierPrincess(state, X), M.hasCarrierDrone(state, X)
+  if h.purePrincesses >= 1 and h.pureDrones >= 1 then return { type = "grow", species = X } end
+  if haveV and haveW then return { type = "fix", species = X } end
+  if haveW and M.princessSurplus(state, X) then return { type = "growDrone", species = X } end
+  if haveV and not haveW and M.droneSurplus(state, B) then
+    return { type = "seedDrone", species = X, drone = B }
+  end
+  if haveW and not haveV and M.princessSurplus(state, A) then
+    return { type = "seedPrincess", species = X, princess = A }
+  end
+  if not haveV and not haveW and M.canSupplyPrincess(state, A) and M.canSupplyDrone(state, B) then
+    return { type = "mutate", princess = A, drone = B, result = X }
+  end
+  return nil
+end
+
+-- c3: Phase 1 — base banks, deterministic (sorted) order. Returns the
+-- FIRST base-species issue found: {type="convert",to=} / {type="blocked",
+-- need=} / {type="grow",species=} — or nil if every used base is already
+-- satisfied (proceed to c4 / Phase 2).
+function M.basePhaseJob(state)
+  local usedBase = {}
+  for _, step in ipairs(state.steps or {}) do
+    if (state.baseSpecies or {})[step.princess] then usedBase[step.princess] = true end
+    if (state.baseSpecies or {})[step.drone] then usedBase[step.drone] = true end
+  end
+
+  for _, b in ipairs(sortedKeys(usedBase)) do
+    local have = M.bankOf(state.banks or {}, b)
+    local minP = state.minPrincesses or 1
+    local _, bd = M.buildTarget(state, b)
+    if have.purePrincesses < minP then
+      if M.hasCarrierPrincess(state, b) and have.pureDrones >= 1 then
+        return { type = "convert", to = b }
+      end
+      return { type = "blocked", need = "pristine princess of '" .. b .. "'" }
+    end
+    if have.pureDrones < bd and have.pureDrones >= 1 then
+      return { type = "grow", species = b }
+    end
+  end
+  return nil
+end
+
+-- c4 (single step): which tier of ONE step is unmet, matching nextJob's
+-- tier order exactly:
+--   1. purePrincesses < hard reserve         -> "princess_reserve" (bpj)
+--   2. X~=target AND pureDrones < sp+surplus -> "drones"           (bdj)
+--   3. purePrincesses < princess-surplus-owed -> "princess_surplus" (bpj)
+-- Returns a tier string, or nil if this step's bank already meets its
+-- build target (X is fully stocked -> Phase 2 should try the NEXT step).
+function M.unmetTier(state, step)
+  local X = step.result
+  local have = M.bankOf(state.banks or {}, X)
+  local rp = (X == state.target) and 1 or (state.minPrincesses or 1)
+  local sp, sd = M.buildTarget(state, X)
+
+  if have.purePrincesses < rp then return "princess_reserve" end
+  if X ~= state.target and have.pureDrones < sd then return "drones" end
+  if have.purePrincesses < sp then return "princess_surplus" end
+  return nil
+end
+
+-- c4 (whole phase): walks steps in topological order exactly like legacy's
+-- Phase 2 loop — for EACH step, determine its tier, build the job for that
+-- tier, and return the first NON-NIL job. Critically, if a step's tier is
+-- unmet but buildPrincessJob/buildDroneJob can't yet act on it (a parent
+-- still needs building), the loop moves on to the NEXT step rather than
+-- blocking immediately — matching legacy's `if job then return job end`
+-- inside the same for-loop (not "stop at the first unmet tier").
+function M.deepestUnmetStep(state)
+  for _, step in ipairs(state.steps or {}) do
+    local tier = M.unmetTier(state, step)
+    if tier then
+      local X, A, B = step.result, step.princess, step.drone
+      local job
+      if tier == "princess_reserve" or tier == "princess_surplus" then
+        job = M.buildPrincessJob(state, X, A, B)
+      else
+        job = M.buildDroneJob(state, X, A, B)
+      end
+      if job then return { step = step, tier = tier, job = job } end
+    end
+    -- this step's bank is satisfied for now (or nothing on hand can
+    -- advance it yet) -> continue up the tree to the next step.
+  end
+  return nil
+end
+
+-- Full nextJob, composed from the phases above — kept for parity testing
+-- against the legacy scheduler's own test suite (ported in
+-- s1_scheduler_core_test.lua) and as a convenience for callers that just
+-- want the final job without walking c0-c4 themselves.
+function M.nextJob(state)
+  if M.reachedTarget(state) then return { type = "done" } end
+
+  local baseJob = M.basePhaseJob(state)
+  if baseJob then return baseJob end
+
+  local unmet = M.deepestUnmetStep(state)
+  if not unmet then return { type = "blocked", need = "no actionable job (replan)" } end
+  return unmet.job
+end
+
+return M

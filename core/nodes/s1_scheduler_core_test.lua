@@ -1,0 +1,230 @@
+--[[
+  s1_scheduler_core_test.lua — unit tests for core/nodes/s1_scheduler_core.lua.
+  Ported 1:1 from legacy/bee_genebank_scheduler_test.lua's scenarios (same
+  Noble tree, same synthetic states) as a PARITY check: the new module's
+  M.nextJob must make the identical decisions the shipped v0.7.5 scheduler
+  does, plus additional tests for the individual phase functions
+  (M.basePhaseJob, M.deepestUnmetStep, M.buildPrincessJob, M.buildDroneJob)
+  now that they're independently callable.
+
+  Run: lua core/nodes/s1_scheduler_core_test.lua
+--]]
+
+package.path = "./?.lua;" .. package.path
+
+local S = require("core.nodes.s1_scheduler_core")
+
+local failures = 0
+local function check(name, cond, detail)
+  if cond then print("OK   " .. name)
+  else failures = failures + 1; print("FAIL " .. name .. (detail and (" -- " .. detail) or "")) end
+end
+
+-- Noble tree: Forest x Wintry -> Common; Common x Forest -> Cultivated;
+--             Common x Cultivated -> Noble.
+local STEPS = {
+  { result = "Common", princess = "Forest", drone = "Wintry" },
+  { result = "Cultivated", princess = "Common", drone = "Forest" },
+  { result = "Noble", princess = "Common", drone = "Cultivated" },
+}
+local BASE = { Forest = true, Wintry = true }
+
+local function stateD(banks, convertible, convertibleDrones)
+  return {
+    banks = banks, convertible = convertible or {}, convertibleDrones = convertibleDrones or {},
+    steps = STEPS, baseSpecies = BASE, target = "Noble",
+    minPrincesses = 1, minDrones = 8,
+  }
+end
+local function state(banks, convertible) return stateD(banks, convertible, {}) end
+local function b(pP, pD) return { purePrincesses = pP, pureDrones = pD } end
+
+local function withReady(extra)
+  local banks = { Forest = b(3, 12), Wintry = b(3, 12) }
+  for k, v in pairs(extra or {}) do banks[k] = v end
+  return banks
+end
+
+-- ============================================================
+-- Reached
+do
+  local j = S.nextJob(state({ Noble = b(1, 0) }))
+  check("done when target has a pure princess", j.type == "done", j.type)
+end
+
+-- ============================================================
+-- Phase 1 -- base banks
+do
+  local j = S.nextJob(state({ Forest = b(0, 5), Wintry = b(1, 8) }, { Forest = 2 }))
+  check("base princess below reserve + carrier -> convert", j.type == "convert" and j.to == "Forest", j.type)
+
+  local j2 = S.nextJob(state({ Forest = b(0, 5), Wintry = b(1, 8) }, { Forest = 0 }))
+  check("base princess below reserve + NOT convertible -> blocked", j2.type == "blocked", j2.type)
+
+  local j3 = S.nextJob(state({ Forest = b(0, 0), Wintry = b(1, 8) }, { Forest = 3 }))
+  check("base princess below reserve but no pure drone -> blocked", j3.type == "blocked", j3.type)
+end
+
+do
+  local j = S.nextJob(state({ Forest = b(1, 3), Wintry = b(1, 9) }))
+  check("base drone bank below target -> grow it", j.type == "grow" and j.species == "Forest", j.type)
+
+  local j2 = S.nextJob(state({ Forest = b(1, 8), Wintry = b(1, 9) }))
+  check("base at drone reserve but below surplus target -> grow the surplus",
+    j2.type == "grow" and j2.species == "Forest", j2.type)
+
+  local j3 = S.nextJob(state({ Forest = b(1, 9), Wintry = b(1, 9) }, { Forest = 2 }))
+  check("base carrier + drone surplus -> mutate (reuse the carrier), not convert-to-base",
+    j3.type == "mutate" and j3.result == "Common", j3.type .. "/" .. tostring(j3.result))
+end
+
+-- ============================================================
+-- Phase 2 -- the climb, bases stocked with surplus
+do
+  local j = S.nextJob(stateD(withReady({ Common = b(0, 0) }), {}, {}))
+  check("Common not made, bases have surplus -> mutate Forest x Wintry -> Common",
+    j.type == "mutate" and j.princess == "Forest" and j.drone == "Wintry" and j.result == "Common", j.type)
+end
+
+do
+  local j = S.nextJob(stateD(withReady({ Common = b(0, 0) }), { Common = 1 }, { Common = 1 }))
+  check("carriers of BOTH roles, no pure -> fix Common", j.type == "fix" and j.species == "Common", j.type)
+end
+
+do
+  local j = S.nextJob(stateD(withReady({ Common = b(0, 0) }), { Common = 1 }, {}))
+  check("only a carrier princess -> seedDrone (V x surplus parent drone)",
+    j.type == "seedDrone" and j.species == "Common" and j.drone == "Wintry", j.type .. "/" .. tostring(j.drone))
+end
+
+do
+  local j = S.nextJob(stateD(withReady({ Common = b(0, 0) }), {}, { Common = 1 }))
+  check("only a carrier drone -> seedPrincess (surplus parent x W)",
+    j.type == "seedPrincess" and j.species == "Common" and j.princess == "Forest", j.type .. "/" .. tostring(j.princess))
+end
+
+do
+  local j = S.nextJob(stateD(withReady({ Common = b(1, 2) }), {}, { Common = 4 }))
+  check("pure Common pair on hand, drones short -> GROW Common, not seedPrincess(Forest)",
+    j.type == "grow" and j.species == "Common", j.type .. "/" .. tostring(j.species))
+end
+
+do
+  local j = S.nextJob(stateD(withReady({ Common = b(2, 0) }), {}, { Common = 1 }))
+  check("surplus princess + carrier drone, no pure drone -> growDrone",
+    j.type == "growDrone" and j.species == "Common", j.type .. "/" .. tostring(j.species))
+end
+
+do
+  local j = S.nextJob(stateD(withReady({ Common = b(1, 8), Cultivated = b(0, 0) }), {}, {}))
+  check("Common at reserve -> BUILD Common (mutate->Common), never spend it toward Cultivated",
+    j.type == "mutate" and j.result == "Common", j.type .. "/" .. tostring(j.result))
+end
+
+do
+  local j = S.nextJob(stateD(withReady({ Common = b(2, 8), Cultivated = b(0, 0) }), {}, {}))
+  check("Common surplus present -> mutate Common x Forest -> Cultivated",
+    j.type == "mutate" and j.princess == "Common" and j.drone == "Forest" and j.result == "Cultivated", j.type)
+end
+
+do
+  local j = S.nextJob(stateD(withReady({ Common = b(2, 8), Cultivated = b(1, 2) }), {}, {}))
+  check("Cultivated drones short -> grow Cultivated, NOT mutate Noble yet",
+    j.type == "grow" and j.species == "Cultivated", j.type)
+end
+
+do
+  local j = S.nextJob(stateD(withReady({ Common = b(2, 8), Cultivated = b(1, 9), Noble = b(0, 0) }), {}, {}))
+  check("all banks ready (with surplus) -> mutate Common x Cultivated -> Noble",
+    j.type == "mutate" and j.princess == "Common" and j.drone == "Cultivated" and j.result == "Noble", j.type)
+end
+
+do
+  local j = S.nextJob(stateD(withReady({ Common = b(2, 8), Cultivated = b(1, 9), Noble = b(1, 0) }), {}, {}))
+  check("target with 1 pure princess (no drones) counts as done", j.type == "done", j.type)
+end
+
+-- ============================================================
+-- REUSE-EVERYTHING-ELSE
+do
+  local banks = { Forest = b(1, 9), Wintry = b(1, 9), Common = b(0, 0) }
+  local j = S.nextJob(stateD(banks, { Forest = 1 }, {}))
+  check("princess only a carrier (drone surplus ready) -> mutate Common, reuse the carrier",
+    j.type == "mutate" and j.result == "Common", j.type .. "/" .. tostring(j.result))
+  check("carrier-mutate is not a convert-toward-base detour", j.type ~= "convert", j.type)
+end
+
+-- ============================================================
+-- Invariant: never spend a species at/below its reserve
+do
+  local j = S.nextJob(stateD(withReady({ Common = b(1, 8), Cultivated = b(0, 0), Noble = b(0, 0) }), {}, {}))
+  local spendsCommon = (j.type == "mutate" and j.princess == "Common")
+    or (j.type == "seedPrincess" and j.princess == "Common")
+  check("reserve invariant: never spend Common while it is at reserve", not spendsCommon,
+    j.type .. "/" .. tostring(j.princess or j.species))
+
+  local j2 = S.nextJob(stateD({ Forest = b(1, 8), Wintry = b(3, 12), Common = b(0, 0) }, {}, {}))
+  local spendsForestReserve = (j2.type == "mutate" and j2.princess == "Forest")
+  check("reserve invariant: Forest at drone-reserve is grown, not spent",
+    j2.type == "grow" and j2.species == "Forest", j2.type .. "/" .. tostring(j2.species))
+  check("reserve invariant: no mutate consuming Forest at reserve", not spendsForestReserve)
+end
+
+-- ============================================================
+-- Determinism
+do
+  local st = stateD(withReady({ Common = b(1, 3) }), {}, {})
+  local j1, j2 = S.nextJob(st), S.nextJob(st)
+  check("nextJob is deterministic", j1.type == j2.type and j1.species == j2.species)
+end
+
+-- ============================================================
+-- Individually-callable phase functions (the new module's split, not
+-- present in legacy -- exercised directly here per the "each conditional
+-- unit-testable" requirement).
+do
+  check("reachedTarget true when target has a pure princess",
+    S.reachedTarget(state({ Noble = b(1, 0) })) == true)
+  check("reachedTarget false otherwise",
+    S.reachedTarget(state({ Noble = b(0, 5) })) == false)
+end
+
+do
+  local st = state({ Forest = b(0, 5), Wintry = b(1, 8) }, { Forest = 2 })
+  local job = S.basePhaseJob(st)
+  check("basePhaseJob standalone matches nextJob's Phase 1 result",
+    job.type == "convert" and job.to == "Forest")
+end
+
+do
+  local st = stateD(withReady({}), {}, {})
+  check("basePhaseJob returns nil when bases are fully satisfied", S.basePhaseJob(st) == nil)
+end
+
+do
+  local st = stateD(withReady({ Common = b(2, 8), Cultivated = b(0, 0) }), {}, {})
+  local unmet = S.deepestUnmetStep(st)
+  check("deepestUnmetStep finds the Cultivated step", unmet.step.result == "Cultivated")
+  check("deepestUnmetStep tier is princess_reserve (0 princesses < reserve 1)",
+    unmet.tier == "princess_reserve", unmet.tier)
+end
+
+do
+  local st = stateD(withReady({ Common = b(1, 2) }), {}, { Common = 4 })
+  local job = S.buildDroneJob(st, "Common", "Forest", "Wintry")
+  check("buildDroneJob standalone: pure pair on hand -> grow", job.type == "grow" and job.species == "Common")
+end
+
+do
+  local st = stateD(withReady({ Common = b(0, 0) }), { Common = 1 }, { Common = 1 })
+  local job = S.buildPrincessJob(st, "Common", "Forest", "Wintry")
+  check("buildPrincessJob standalone: both carriers -> fix", job.type == "fix" and job.species == "Common")
+end
+
+print("")
+if failures == 0 then
+  print("ALL TESTS PASSED")
+else
+  print(failures .. " TEST(S) FAILED")
+  os.exit(1)
+end
