@@ -116,36 +116,14 @@ function M.selectHomozygizeDrone(pool, opts, working, workingTrait)
   return best
 end
 
--- Unified droneScore, exactly as legacy computes it (goodW-dominant, xFit
--- tiebreak) -- kept for the parity test proving q3/q4/q5's split decision
--- matches this single scoring function's winner.
-function M.droneScore(g, opts, working, workingTrait)
-  local w = M.hasGoodWorkingAllele(g, opts, workingTrait) and BIG2 or 0
-  return w + M.xFit(g, opts, working)
-end
-
-function M.selectDroneUnified(pool, opts, working, workingTrait)
-  local best, bestScore
-  for _, g in ipairs(pool) do
-    if not g._princess then
-      local s = M.droneScore(g, opts, working, workingTrait)
-      if not best or s > bestScore then best, bestScore = g, s end
-    end
-  end
-  return best
-end
-
--- q4/q5 dispatcher: runs q3's check and returns the winning drone via
--- whichever branch applies, PLUS which branch was taken (for logging/
--- assertions -- "introduce" | "homozygize" | nil if no drone qualifies).
-function M.selectDrone(pool, opts, working, workingTrait)
-  if M.anyCarrierHasGoodAllele(pool, opts, workingTrait) then
-    local d = M.selectHomozygizeDrone(pool, opts, working, workingTrait)
-    if d then return d, "homozygize" end
-  end
-  local d = M.selectIntroduceDrone(pool, opts, working, workingTrait)
-  if d then return d, "introduce" end
-  return nil, nil
-end
+-- NOTE: no droneScore/selectDroneUnified/selectDrone dispatcher lives in
+-- this module. The registered graph (core/nodes/s2.lua) calls
+-- anyCarrierHasGoodAllele (q3's guard) and selectIntroduceDrone/
+-- selectHomozygizeDrone (q4/q5, via ctx.world in fake_world.lua)
+-- individually -- a unified/dispatcher form here would never be exercised
+-- by production code. The unified-formula PARITY CHECK this note's
+-- predecessor described is still exercised, test-locally, by
+-- s2_pair_select_test.lua's own droneScore/selectDroneUnified/selectDrone
+-- helpers (not part of this module's surface).
 
 return M

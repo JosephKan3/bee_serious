@@ -206,19 +206,13 @@ function M.deepestUnmetStep(state)
   return nil
 end
 
--- Full nextJob, composed from the phases above — kept for parity testing
--- against the legacy scheduler's own test suite (ported in
--- s1_scheduler_core_test.lua) and as a convenience for callers that just
--- want the final job without walking c0-c4 themselves.
-function M.nextJob(state)
-  if M.reachedTarget(state) then return { type = "done" } end
-
-  local baseJob = M.basePhaseJob(state)
-  if baseJob then return baseJob end
-
-  local unmet = M.deepestUnmetStep(state)
-  if not unmet then return { type = "blocked", need = "no actionable job (replan)" } end
-  return unmet.job
-end
+-- NOTE: no composed `nextJob(state)` convenience function lives in this
+-- module. The registered graph (core/nodes/s1.lua) calls reachedTarget/
+-- basePhaseJob/deepestUnmetStep individually (one per mermaid node:
+-- c2/c3/c4), so a composed function here would never be exercised by
+-- production code -- it would only be dead weight. The equivalent
+-- composition IS still exercised, as a legacy-parity check, by
+-- s1_scheduler_core_test.lua's own local `nextJob` helper (test-local,
+-- not part of this module's surface).
 
 return M

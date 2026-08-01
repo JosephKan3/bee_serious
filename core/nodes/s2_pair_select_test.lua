@@ -31,6 +31,38 @@ local function bee(isPrincess, spA, spB, sizeA, sizeB, speedA, speedB, tag)
   }
 end
 
+-- Test-local reconstruction of legacy's UNIFIED droneScore formula
+-- (goodW-dominant, xFit tiebreak) and the q3+q4/q5 dispatcher, used ONLY
+-- by this test file's parity check below -- neither lives in
+-- s2_pair_select.lua itself since production (core/nodes/s2.lua) calls
+-- anyCarrierHasGoodAllele/selectIntroduceDrone/selectHomozygizeDrone
+-- individually, never a unified/dispatcher form. See that module's
+-- trailing note for why.
+local BIG2 = 100 * 100
+local function droneScore(g, opts, working, workingTrait)
+  local w = Select.hasGoodWorkingAllele(g, opts, workingTrait) and BIG2 or 0
+  return w + Select.xFit(g, opts, working)
+end
+local function selectDroneUnified(pool, opts, working, workingTrait)
+  local best, bestScore
+  for _, g in ipairs(pool) do
+    if not g._princess then
+      local s = droneScore(g, opts, working, workingTrait)
+      if not best or s > bestScore then best, bestScore = g, s end
+    end
+  end
+  return best
+end
+local function selectDrone(pool, opts, working, workingTrait)
+  if Select.anyCarrierHasGoodAllele(pool, opts, workingTrait) then
+    local d = Select.selectHomozygizeDrone(pool, opts, working, workingTrait)
+    if d then return d, "homozygize" end
+  end
+  local d = Select.selectIntroduceDrone(pool, opts, working, workingTrait)
+  if d then return d, "introduce" end
+  return nil, nil
+end
+
 -- ---- xAlleles ----
 
 check("xAlleles counts 2 for X/X", Select.xAlleles(bee(true, "X", "X", "bad", "bad", "bad", "bad"), opts) == 2)
@@ -123,7 +155,7 @@ do
   local xCarrierWithAllele = bee(false, "X", "Y", "good", "bad", "bad", "bad", "xcarrier")
   local donor = bee(false, "Y", "Z", "good", "good", "bad", "bad", "donor")
   local pool = { xCarrierWithAllele, donor }
-  local picked, branch = Select.selectDrone(pool, opts, 1, "size")
+  local picked, branch = selectDrone(pool, opts, 1, "size")
   check("selectDrone takes HOMOZYGIZE when a carrier already has the allele", branch == "homozygize")
   check("selectDrone's homozygize pick is the X-carrier, not the donor", picked._tag == "xcarrier")
 end
@@ -132,14 +164,14 @@ do
   local xCarrierNoAllele = bee(false, "X", "Y", "bad", "bad", "bad", "bad")
   local donor = bee(false, "Y", "Z", "good", "good", "bad", "bad", "donor")
   local pool = { xCarrierNoAllele, donor }
-  local picked, branch = Select.selectDrone(pool, opts, 1, "size")
+  local picked, branch = selectDrone(pool, opts, 1, "size")
   check("selectDrone takes INTRODUCE when no carrier has the allele yet", branch == "introduce")
   check("selectDrone's introduce pick is the donor", picked._tag == "donor")
 end
 
 check("selectDrone returns nil,nil when nothing qualifies", (function()
   local princessOnly = bee(true, "X", "X", "good", "good", "good", "good")
-  local picked, branch = Select.selectDrone({ princessOnly }, opts, 1, "size")
+  local picked, branch = selectDrone({ princessOnly }, opts, 1, "size")
   return picked == nil and branch == nil
 end)())
 
@@ -153,8 +185,8 @@ do
   local weakerDonor = bee(false, "Y", "Z", "good", "bad", "bad", "bad", "donor") -- same fitness, 0 xAlleles
   local pool = { xCarrierWithAllele, weakerDonor }
 
-  local splitPick = Select.selectDrone(pool, opts, 1, "size")
-  local unifiedPick = Select.selectDroneUnified(pool, opts, 1, "size")
+  local splitPick = selectDrone(pool, opts, 1, "size")
+  local unifiedPick = selectDroneUnified(pool, opts, 1, "size")
   check("q3/q4/q5 split agrees with unified droneScore in the common (on-pace carrier) case",
     splitPick._tag == unifiedPick._tag, splitPick._tag .. " vs " .. unifiedPick._tag)
 end
