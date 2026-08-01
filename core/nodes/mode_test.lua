@@ -1,7 +1,7 @@
 --[[
   mode_test.lua — unit tests for core/nodes/mode.lua's WIRING using a
   minimal stub world. Confirms mutually-exclusive mode dispatch, the T11
-  gate's two branches, and that Climb/Reach are currently leaves.
+  gate's two branches, and Climb/Reach's resting behavior.
 
   Run: lua core/nodes/mode_test.lua
 --]]
@@ -98,15 +98,28 @@ do
   check("no world calls made when Mode rests", #calls == 0)
 end
 
--- ---- Climb and Reach are leaves ----
+-- ---- Reach is still a leaf (S2/spread loop not migrated yet) ----
 
-for _, leafName in ipairs({ "Climb", "Reach" }) do
+do
   freshMode()
   local calls = {}
   local ctx = { world = stubWorld(calls), state = { config = {} } }
-  local result = Engine.step(ctx, leafName)
-  check(leafName .. " is currently a leaf (no next)", result.next == nil)
-  check(leafName .. " ran its own world call", calls[1] == leafName)
+  local result = Engine.step(ctx, "Reach")
+  check("Reach is currently a leaf (no next)", result.next == nil)
+  check("Reach ran its own world call", calls[1] == "Reach")
+end
+
+-- ---- Climb rests when nothing was popped (no climbSteps), but is NOT
+-- a permanent leaf: its child guard checks currentClimbTarget, which
+-- Visit1/S1 (registered separately, see s1.lua) consumes. ----
+
+do
+  freshMode()
+  local calls = {}
+  local ctx = { world = stubWorld(calls), state = { config = {}, climbSteps = {} } }
+  local result = Engine.step(ctx, "Climb")
+  check("Climb rests when nothing was popped (currentClimbTarget nil)", result.next == nil)
+  check("Climb still ran its own world call", calls[1] == "Climb")
 end
 
 print()

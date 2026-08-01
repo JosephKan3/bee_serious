@@ -46,8 +46,12 @@ do
   check("rainbow: R8 advances to Climb", r1.next == "Climb")
 
   local r2 = Engine.step(ctx, r1.next)
-  check("rainbow->Climb: no climbSteps yet -> rests with informative status",
-    r2.status == "climb_no_steps_pending")
+  check("rainbow->Climb: pops the seeded step as currentClimbTarget",
+    ctx.state.currentClimbTarget == "Common", tostring(ctx.state.currentClimbTarget))
+  -- Climb's next child (Visit1/S1) isn't registered in this mode-only test
+  -- (see s1_integration_test.lua for that) -- just confirm the guard WOULD
+  -- fire (a step was popped) without stepping into the unregistered node.
+  check("rainbow->Climb: reports a step was selected", r2.next == "Visit1")
 end
 
 -- ---- Rainbow mode: all reachable species already banked -> complete. ----

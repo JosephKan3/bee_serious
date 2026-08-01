@@ -18,9 +18,11 @@
     - T11: pure DECISION (perfectBeeBanked() gate, see mode_guards.lua).
     - Climb: ACTION node (selectNextParentSpecies -- an in-memory decision
       the chart still draws as an action, since it "pops" a step off
-      state). Currently a LEAF (no children) -- S1/Visit1 aren't migrated
-      yet, so per Gap #1 this is a legitimate "not yet" resting point, not
-      a bug. Same for Reach (Sel2/spread loop not migrated yet).
+      state), then unconditionally advances into Visit1/S1 (core/nodes/s1.lua)
+      -- see Climb --> Visit1 in the chart.
+    - Reach: ACTION node, still a LEAF (no children) -- Sel2/S2 (the spread
+      loop) aren't migrated yet, so per Gap #1 this is a legitimate "not
+      yet" resting point, not a bug.
 --]]
 
 local Registry = require("core.engine.registry")
@@ -62,10 +64,15 @@ Registry.define({
   children = { { to = "Climb", guard = G.always } },
 })
 
--- Climb: leaf for now -- Visit1/S1 (chooseParentsMutate) land in a later pass.
 Registry.define({
   name = "Climb",
   run = function(ctx) return ctx.world.selectNextParentSpecies(ctx) end,
+  children = {
+    -- Only proceed into Visit1/S1 if a step was actually popped
+    -- (currentClimbTarget set this run). An empty climbSteps list means
+    -- nothing to climb toward this tick -- Climb rests as a leaf (Gap #1).
+    { to = "Visit1", guard = function(ctx) return ctx.state.currentClimbTarget ~= nil end },
+  },
 })
 
 -- Reach: leaf for now -- Sel2/S2 (the spread loop) land in a later pass.

@@ -58,6 +58,13 @@ function M.new(opts)
     bankCensus = opts.bankCensus or {},
     minPrincesses = opts.minPrincesses or 1,
     minDrones = opts.minDrones or 8,
+    -- TOTAL pure stock (bank + working folded together) and hybrid carrier
+    -- counts, maintained by depositToStorage. Feeds S1's scheduler state
+    -- (buildSchedulerState) -- see that method's own header note on why
+    -- this is kept separate from bankCensus.
+    pureCensus = opts.pureCensus or {},
+    carrierCensus = opts.carrierCensus or {}, -- carrier PRINCESSES (V:)
+    carrierDroneCensus = opts.carrierDroneCensus or {}, -- carrier DRONES (W:)
     -- Honey barrel: robot's own analyze-fuel refill source (legacy restockHoney).
     honeyBarrel = { x = opts.honeyBarrelX or -3, z = opts.honeyBarrelZ or 0 },
     honeyRemaining = opts.honeyRemaining or 640,
@@ -68,11 +75,21 @@ function M.new(opts)
     -- Simplified species-graph stand-in for the Mode-dispatch nodes
     -- (R8/R9/T7/Climb/Reach). NOT a port of legacy's full mutation graph
     -- (bee_mutation_graph.lua) -- that's real breeding-path planning and
-    -- belongs to the climb loop (S1), migrated in a later pass. Here it's
-    -- just enough for Mode's target-selection nodes to do real, testable
-    -- work: a fixed list of species this world considers "reachable" (no
-    -- cost/plan computation yet).
+    -- belongs to a later migration pass. Here it's just enough for Mode's
+    -- target-selection nodes to do real, testable work: a fixed list of
+    -- species this world considers "reachable" (no cost/plan computation
+    -- yet).
     reachableSpecies = opts.reachableSpecies or { "Forest", "Meadows", "Common" },
+    -- S1's breeding-tree PLAN (legacy bee_mutation_graph.planBreedingTree's
+    -- output shape: topological steps + base species). Fixed/seeded here
+    -- (not derived from reachableSpecies) since real tree-planning is the
+    -- same later migration pass mutation_graph.lua belongs to; S1 only
+    -- needs A plan to exercise nextJob's tier logic honestly.
+    breedingSteps = opts.breedingSteps or {},
+    baseSpecies = opts.baseSpecies or {},
+    -- Per-apiary in-progress breeding pair, written by enqueueBreedingJob
+    -- (swapQueen+swapDrone equivalent). Keyed by currentSite pos.
+    apiarySlots = {},
     stats = { moves = 0, slotQueries = 0 },
   }
 
@@ -84,6 +101,25 @@ function M.new(opts)
       [1] = { name = "forestry:bee_princess", species = "Forest", pure = true, size = 1 },
       [2] = { name = "forestry:bee_drone", species = "Forest", pure = true, size = 3 },
     }
+  end
+  -- Keep world.pureCensus consistent with the pre-seeded working store
+  -- above (depositToStorage only updates it on FUTURE deposits -- initial
+  -- stock needs the same bookkeeping done once, here, or buildSchedulerState
+  -- would report 0 Forest despite 2 sitting in the working store).
+  if not opts.pureCensus then
+    for _, p in ipairs(world.storagePositions) do
+      local slots = world.storageSlots[posKey(p.x, p.z)]
+      for _, stack in pairs(slots) do
+        if stack.pure then
+          local sp = stack.species or stack.name
+          local isPrincess = stack.name and stack.name:find("princess") ~= nil
+          local role = isPrincess and "purePrincesses" or "pureDrones"
+          local total = world.pureCensus[sp] or { purePrincesses = 0, pureDrones = 0 }
+          total[role] = total[role] + 1
+          world.pureCensus[sp] = total
+        end
+      end
+    end
   end
 
   for _, p in ipairs(world.bankPositions) do
@@ -115,6 +151,11 @@ function M.newBackend(opts)
     shortestMutatePathToPerfectAlleles = M.shortestMutatePathToPerfectAlleles,
     selectNextParentSpecies = M.selectNextParentSpecies,
     getAllReachableSpecies = M.getAllReachableSpecies,
+    buildSchedulerState = M.buildSchedulerState,
+    fetchJobParents = M.fetchJobParents,
+    enqueueBreedingJob = M.enqueueBreedingJob,
+    targetSpeciesMetBankingReq = M.targetSpeciesMetBankingReq,
+    buildPerfectBeeBank = M.buildPerfectBeeBank,
   }
   return backend
 end
@@ -250,6 +291,15 @@ end
 -- tops the bank up first; everything else (surplus pure, every hybrid)
 -- lands in a working store. Bank and working are separate physical stores
 -- (Gap #5), each costing one move + one slot-query per deposited stack.
+--
+-- ALSO maintains world.pureCensus (TOTAL pure count, bank+working folded
+-- together) and world.carrierCensus/carrierDroneCensus (hybrid carrier
+-- counts per allele) -- these feed S1's scheduler (buildSchedulerState),
+-- matching legacy's documented convention that "the scheduler's surplus
+-- math is unchanged -- pure counts still fold bank + working together"
+-- (decision_flow.md, Physical BANK CHEST section) while world.bankCensus
+-- alone continues to drive the deposit-routing decision above (bank-only,
+-- so the reserve-fill check doesn't double-count working surplus as room).
 function M.depositToStorage(ctx)
   local world = ctx.world._fake
   local bankKey = world._posKey(world.bankPositions[1].x, world.bankPositions[1].z)
@@ -264,11 +314,24 @@ function M.depositToStorage(ctx)
     local stack = world.cargo[slot]
     if stack then
       local sp = stack.species or stack.name
-      local census = world.bankCensus[sp] or { purePrincesses = 0, pureDrones = 0 }
       local isPrincess = stack.name and stack.name:find("princess") ~= nil
       local role = isPrincess and "purePrincesses" or "pureDrones"
+
+      if stack.pure then
+        local total = world.pureCensus[sp] or { purePrincesses = 0, pureDrones = 0 }
+        total[role] = total[role] + 1
+        world.pureCensus[sp] = total
+      else
+        -- hybrid: bump carrier counts for every allele it carries (V:/W:).
+        local carrierMap = isPrincess and world.carrierCensus or world.carrierDroneCensus
+        for _, allele in ipairs(stack.alleles or {}) do
+          carrierMap[allele] = (carrierMap[allele] or 0) + 1
+        end
+      end
+
+      local bankCensusEntry = world.bankCensus[sp] or { purePrincesses = 0, pureDrones = 0 }
       local reserve = isPrincess and world.minPrincesses or world.minDrones
-      local roomInBank = stack.pure and (census[role] < reserve)
+      local roomInBank = stack.pure and (bankCensusEntry[role] < reserve)
 
       if roomInBank then
         if not visitedBank then world.stats.moves = world.stats.moves + 1; visitedBank = true end
@@ -276,8 +339,8 @@ function M.depositToStorage(ctx)
         local dest = firstFreeSlot(bankSlots, world.bankSlotCount)
         if dest then
           bankSlots[dest] = stack
-          census[role] = census[role] + 1
-          world.bankCensus[sp] = census
+          bankCensusEntry[role] = bankCensusEntry[role] + 1
+          world.bankCensus[sp] = bankCensusEntry
           world.cargo[slot] = nil
           ctx.state.cargo[slot] = nil
           toBank = toBank + 1
@@ -395,8 +458,10 @@ end
 -- ctx.world.rainbowCollect(ctx) -- ported from legacy rainbowTarget
 -- (bee_keeper_manager.lua:1720) + Rainbow.nextTarget (bee_rainbow.lua:58).
 -- Picks the next reachable-but-not-yet-banked species as ctx.state.target
--- (lexicographically lowest, matching the legacy tie-break). No banked
--- target remaining -> "rainbow_complete".
+-- (lexicographically lowest, matching the legacy tie-break); ALSO seeds
+-- ctx.state.climbSteps so Climb's pop mechanism (see selectNextParentSpecies
+-- below) works identically regardless of which mode fed it. No banked
+-- target remaining -> "rainbow_complete", climbSteps left empty.
 function M.rainbowCollect(ctx)
   local world = ctx.world._fake
   local candidates = {}
@@ -407,24 +472,29 @@ function M.rainbowCollect(ctx)
 
   if #candidates == 0 then
     ctx.state.target = nil
+    ctx.state.climbSteps = {}
     return "rainbow_complete"
   end
 
   ctx.state.target = candidates[1]
+  ctx.state.climbSteps = { candidates[1] }
   return string.format("rainbow target: %s (%d remaining)", candidates[1], #candidates)
 end
 
 -- ctx.world.speciesClimb(ctx) -- mutate toward ONE chosen target species
 -- (ctx.state.config.targetSpecies), per the "Species Crossing" mode. Unlike
 -- rainbowCollect this does NOT pick among candidates -- the target is fixed
--- by config; this just reports whether it's already banked.
+-- by config; this just reports whether it's already banked (and seeds
+-- climbSteps like rainbowCollect does, unless already banked).
 function M.speciesClimb(ctx)
   local target = ctx.state.config and ctx.state.config.targetSpecies
   if not target then return "species_climb_no_target_configured" end
   ctx.state.target = target
   if isBanked(ctx, target) then
+    ctx.state.climbSteps = {}
     return string.format("species target '%s' already banked", target)
   end
+  ctx.state.climbSteps = { target }
   return string.format("species climbing toward '%s'", target)
 end
 
@@ -450,6 +520,7 @@ end
 function M.selectNextParentSpecies(ctx)
   local steps = ctx.state.climbSteps
   if not steps or #steps == 0 then
+    ctx.state.currentClimbTarget = nil -- no stale target from a prior pop
     return "climb_no_steps_pending"
   end
   local step = table.remove(steps) -- pop deepest (last pushed)
@@ -467,6 +538,167 @@ function M.getAllReachableSpecies(ctx)
     ctx.state.reachable[sp] = true
   end
   return string.format("reachable species: %d", #world.reachableSpecies)
+end
+
+-- ---------------------------------------------------------------------
+-- S1 methods (c0 / fetchTrip / Enq1 / Chk1 / Bank) -- see core/nodes/s1.lua.
+-- ---------------------------------------------------------------------
+
+-- ctx.world.buildSchedulerState(ctx) -- c0: assembles s1_scheduler_core's
+-- `state` shape from the census world.depositToStorage already maintains
+-- (world.pureCensus/carrierCensus/carrierDroneCensus) plus the seeded
+-- breeding plan (world.breedingSteps/baseSpecies) and the target Climb
+-- just popped (ctx.state.currentClimbTarget). Free -- re-derives from
+-- data already gathered, no new travel/query, per the cost model.
+function M.buildSchedulerState(ctx)
+  local world = ctx.world._fake
+  ctx.state.s1 = {
+    banks = world.pureCensus,
+    convertible = world.carrierCensus,
+    convertibleDrones = world.carrierDroneCensus,
+    steps = world.breedingSteps,
+    baseSpecies = world.baseSpecies,
+    target = ctx.state.currentClimbTarget,
+    minPrincesses = world.minPrincesses,
+    minDrones = world.minDrones,
+  }
+  return string.format("scheduler state built for target '%s'", tostring(ctx.state.currentClimbTarget))
+end
+
+-- Census key for a stack: "P:"/"D:" for a pure princess/drone, "V:"/"W:"
+-- for a hybrid carrying an allele (one entry per allele it carries) --
+-- matches the legacy convention documented in s1_parent_spec.lua.
+local function censusKeysFor(stack)
+  local isPrincess = stack.name and stack.name:find("princess") ~= nil
+  if stack.pure then
+    return { (isPrincess and "P:" or "D:") .. (stack.species or stack.name) }
+  end
+  local keys = {}
+  local prefix = isPrincess and "V:" or "W:"
+  for _, allele in ipairs(stack.alleles or {}) do
+    keys[#keys + 1] = prefix .. allele
+  end
+  return keys
+end
+
+-- Scans a slot map (working store, bank store, or cargo) and appends
+-- { pos, stack, dest } entries to `slotsByKey` under every census key each
+-- occupied stack matches. Costs one slot-query per slot scanned (this IS
+-- the real trip's expense) unless `free` is true (cargo -- no query cost,
+-- matching VISIT's own cargo-is-free convention).
+local function indexSlots(world, slotMap, slotCount, pos, slotsByKey, free)
+  for slot = 1, slotCount do
+    if not free then world.stats.slotQueries = world.stats.slotQueries + 1 end
+    local stack = slotMap[slot]
+    if stack then
+      for _, key in ipairs(censusKeysFor(stack)) do
+        slotsByKey[key] = slotsByKey[key] or {}
+        table.insert(slotsByKey[key], { pos = pos, stack = stack, slot = slot })
+      end
+    end
+  end
+end
+
+-- ctx.world.fetchJobParents(ctx) -- fetchTrip: the REAL storage trip (N-slot
+-- query + walk) for a job whose parents are NOT both cargo-resident. Scans
+-- cargo (free) + the working store (real cost) + the bank ONLY if the job
+-- is `grow` (readsBank -- see the cost model's bank-skip rule), then
+-- resolves via s1_fetch's pick()/resolveParents (ported legacy logic) and
+-- pulls each resolved entry into cargo -- one move per distinct store
+-- actually visited, one slot-query per slot scanned.
+function M.fetchJobParents(ctx)
+  local world = ctx.world._fake
+  local Fetch = require("core.nodes.s1_fetch")
+  local spec = ctx.state.currentJobSpec
+  if not spec then return "fetch_failed: no spec" end
+
+  local readsBank = ctx.state.currentJob and ctx.state.currentJob.type == "grow"
+
+  local slotsByKey = {}
+  indexSlots(world, ctx.state.cargo or {}, world.cargoSize, "cargo", slotsByKey, true)
+
+  world.stats.moves = world.stats.moves + 1 -- walk to the working store
+  local workingKey = world._posKey(world.storagePositions[1].x, world.storagePositions[1].z)
+  indexSlots(world, world.storageSlots[workingKey], world.storageSlotCount, "working", slotsByKey, false)
+
+  if readsBank then
+    world.stats.moves = world.stats.moves + 1 -- walk to the bank (grow only)
+    local bankKey = world._posKey(world.bankPositions[1].x, world.bankPositions[1].z)
+    indexSlots(world, world.bankSlots[bankKey], world.bankSlotCount, "bank", slotsByKey, false)
+  end
+
+  ctx.state.slotsByKey = slotsByKey -- observable for tests/logging
+
+  local a, b, reason = Fetch.resolveParents(spec, slotsByKey, readsBank)
+  if not a or not b then
+    ctx.state.parentsReady = false
+    return "fetch_failed: " .. tostring(reason)
+  end
+
+  -- Pull each resolved entry into cargo (no-op if already cargo-resident --
+  -- pick() may have returned a cargo entry for one parent while the other
+  -- forced the trip).
+  local function pull(entry)
+    if entry.pos == "cargo" then return end
+    local dest = firstFreeSlot(world.cargo, world.cargoSize)
+    if dest and entry.stack then
+      if entry.pos == "working" then world.storageSlots[workingKey][entry.slot] = nil
+      elseif entry.pos == "bank" then
+        local bankKey = world._posKey(world.bankPositions[1].x, world.bankPositions[1].z)
+        world.bankSlots[bankKey][entry.slot] = nil
+      end
+      world.cargo[dest] = entry.stack
+      ctx.state.cargo[dest] = entry.stack
+    end
+  end
+  pull(a)
+  pull(b)
+
+  ctx.state.parentsReady = true
+  return string.format("fetched %s + %s from %s/%s", spec.pKey, spec.dKey, a.pos, b.pos)
+end
+
+-- ctx.world.enqueueBreedingJob(ctx) -- Enq1: swapQueen+swapDrone at the
+-- current apiary (ported concept from legacy's executeJobAtApiary). Since
+-- real pairing/genetics resolution isn't modeled yet, this just records
+-- that a job was committed at the site -- enough for Chk1/Bank to have
+-- something real to check against ctx.state.bank in a later pass.
+function M.enqueueBreedingJob(ctx)
+  local world = ctx.world._fake
+  local site = ctx.state.currentSite
+  local key = site and world._posKey(site.x, site.z) or "unknown"
+  world.apiarySlots[key] = { job = ctx.state.currentJob, parentsReady = ctx.state.parentsReady }
+  return string.format("enqueued %s at %s", tostring(ctx.state.currentJob and ctx.state.currentJob.type), key)
+end
+
+-- ctx.world.targetSpeciesMetBankingReq(ctx) -- Chk1's gate. No legacy
+-- function of this exact name exists (same gap class as T11's
+-- perfectBeeBanked -- see mode_guards.lua); defined concretely here as
+-- the same reserve rule (purePrincesses>=minP AND pureDrones>=minD),
+-- applied to ctx.state.currentClimbTarget rather than a fixed species.
+function M.targetSpeciesMetBankingReq(ctx)
+  local world = ctx.world._fake
+  local target = ctx.state.currentClimbTarget
+  if not target then return "no_target" end
+  local rec = world.pureCensus[target]
+  local met = rec ~= nil and rec.purePrincesses >= world.minPrincesses and rec.pureDrones >= world.minDrones
+  return met
+end
+
+-- ctx.world.buildPerfectBeeBank(ctx) -- Bank: stocks the perfect-bee
+-- candidate's reserve once its target allele is reached. No legacy
+-- function of this exact name exists either (Gap: same class as #8) --
+-- the real effect ("build the bank") is the emergent result of repeated
+-- nextJob grow/fix jobs (see s1_scheduler_core.lua); this node marks the
+-- climb-loop target as banked in ctx.state.bank so Mode/T11's
+-- perfectBeeBanked() gate (mode_guards.lua) sees it on the next tick.
+function M.buildPerfectBeeBank(ctx)
+  local world = ctx.world._fake
+  local target = ctx.state.currentClimbTarget
+  if not target then return "bank_no_target" end
+  ctx.state.bank = ctx.state.bank or {}
+  ctx.state.bank[target] = world.pureCensus[target] or { purePrincesses = 0, pureDrones = 0 }
+  return string.format("banked perfect-bee candidate: %s", target)
 end
 
 return M
