@@ -24,6 +24,67 @@
 
 local M = {}
 
+-- Census key for a stack: "P:"/"D:" for a pure princess/drone, "V:"/"W:"
+-- for a hybrid carrying an allele (one entry per allele it carries) --
+-- matches the legacy convention documented in s1_parent_spec.lua. Defined
+-- here (top of file, before M.new) because M.new needs it too, to seed
+-- world.workingSlotsByKey/bankSlotsByKey from the initial storage stock --
+-- see M.fetchJobParents' header note on why those persistent indices
+-- exist at all (avoiding a full rescan on every fetch).
+local function censusKeysFor(stack)
+  local isPrincess = stack.name and stack.name:find("princess") ~= nil
+  if stack.pure then
+    return { (isPrincess and "P:" or "D:") .. (stack.species or stack.name) }
+  end
+  local keys = {}
+  local prefix = isPrincess and "V:" or "W:"
+  for _, allele in ipairs(stack.alleles or {}) do
+    keys[#keys + 1] = prefix .. allele
+  end
+  return keys
+end
+
+-- Adds ONE stack's census-key entries to a persistent (working/bank)
+-- index. Used both at world-init seeding time (M.new) and incrementally
+-- by depositToStorage/fetchJobParents' pull, so the index never needs a
+-- full rescan to stay accurate.
+local function indexAdd(index, pos, slot, stack)
+  for _, key in ipairs(censusKeysFor(stack)) do
+    index[key] = index[key] or {}
+    table.insert(index[key], { pos = pos, stack = stack, slot = slot })
+  end
+end
+
+-- Removes one slot's entries from a persistent index (by pos+slot
+-- identity) -- called when a stack is pulled/moved out from under it, so
+-- a stale entry can never be handed back on a later fetch.
+local function indexRemove(index, pos, slot)
+  for _, entries in pairs(index) do
+    for i = #entries, 1, -1 do
+      if entries[i].pos == pos and entries[i].slot == slot then
+        table.remove(entries, i)
+      end
+    end
+  end
+end
+
+-- Builds a FRESH cargoKeys index from ctx.state.cargo -- cargo-local, no
+-- travel, no slot-query cost (matches VISIT's own cargo-is-free
+-- convention), so this is cheap enough to rebuild every time c0 runs.
+-- This is what makes S1's rescheck/canFetchFree residency check
+-- (core/nodes/s1_fetch.lua) actually see resident parents instead of
+-- always reading a nil/stale index.
+local function buildCargoKeys(ctx)
+  local keys = {}
+  for slot, stack in pairs(ctx.state.cargo or {}) do
+    for _, key in ipairs(censusKeysFor(stack)) do
+      keys[key] = keys[key] or {}
+      table.insert(keys[key], { pos = "cargo", stack = stack, slot = slot })
+    end
+  end
+  return keys
+end
+
 -- Builds a small fixed world: 2 apiaries, 1 storage chest (a handful of
 -- occupied slots + the rest empty, like a real chest), empty cargo. Good
 -- enough to prove the init/scan chain end-to-end; richer seeding (bees with
@@ -141,6 +202,26 @@ function M.new(opts)
 
   for _, p in ipairs(world.bankPositions) do
     world.bankSlots[posKey(p.x, p.z)] = {}
+  end
+
+  -- PERSISTENT census-key indices over the working/bank stores, seeded
+  -- once here from the initial stock and kept incrementally in sync
+  -- thereafter by depositToStorage (adds) and fetchJobParents (removes
+  -- on pull) -- see M.fetchJobParents' header note. This is what lets
+  -- fetchTrip avoid a full per-slot rescan on every single fetch.
+  world.workingSlotsByKey = {}
+  for _, p in ipairs(world.storagePositions) do
+    local key = posKey(p.x, p.z)
+    for slot, stack in pairs(world.storageSlots[key]) do
+      indexAdd(world.workingSlotsByKey, "working", slot, stack)
+    end
+  end
+  world.bankSlotsByKey = {}
+  for _, p in ipairs(world.bankPositions) do
+    local key = posKey(p.x, p.z)
+    for slot, stack in pairs(world.bankSlots[key]) do
+      indexAdd(world.bankSlotsByKey, "bank", slot, stack)
+    end
   end
 
   world._posKey = posKey
@@ -369,6 +450,9 @@ function M.depositToStorage(ctx)
           ctx.state.cargo[slot] = nil
           toBank = toBank + 1
           deposited = deposited + 1
+          -- Keep the persistent bank census-key index in sync incrementally
+          -- (see M.fetchJobParents' header note) -- no full rescan needed.
+          indexAdd(world.bankSlotsByKey, "bank", dest, stack)
         end
       else
         if not visitedWorking then world.stats.moves = world.stats.moves + 1; visitedWorking = true end
@@ -380,6 +464,8 @@ function M.depositToStorage(ctx)
           ctx.state.cargo[slot] = nil
           toWorking = toWorking + 1
           deposited = deposited + 1
+          -- Same incremental sync for the working store's index.
+          indexAdd(world.workingSlotsByKey, "working", dest, stack)
         end
       end
     end
@@ -566,14 +652,19 @@ end
 
 -- ---------------------------------------------------------------------
 -- S1 methods (c0 / fetchTrip / Enq1 / Chk1 / Bank) -- see core/nodes/s1.lua.
+-- (censusKeysFor / indexAdd / indexRemove / buildCargoKeys are defined at
+-- the TOP of this file, not here -- M.new needs them too, to seed
+-- world.workingSlotsByKey/bankSlotsByKey from the initial storage stock.)
 -- ---------------------------------------------------------------------
 
 -- ctx.world.buildSchedulerState(ctx) -- c0: assembles s1_scheduler_core's
 -- `state` shape from the census world.depositToStorage already maintains
 -- (world.pureCensus/carrierCensus/carrierDroneCensus) plus the seeded
 -- breeding plan (world.breedingSteps/baseSpecies) and the target Climb
--- just popped (ctx.state.currentClimbTarget). Free -- re-derives from
--- data already gathered, no new travel/query, per the cost model.
+-- just popped (ctx.state.currentClimbTarget). ALSO rebuilds
+-- ctx.state.cargoKeys (free -- see buildCargoKeys) so rescheck's
+-- residency check has real data to read. Free -- re-derives from data
+-- already gathered, no new travel/query, per the cost model.
 function M.buildSchedulerState(ctx)
   local world = ctx.world._fake
   ctx.state.s1 = {
@@ -586,50 +677,21 @@ function M.buildSchedulerState(ctx)
     minPrincesses = world.minPrincesses,
     minDrones = world.minDrones,
   }
+  ctx.state.cargoKeys = buildCargoKeys(ctx)
   return string.format("scheduler state built for target '%s'", tostring(ctx.state.currentClimbTarget))
 end
 
--- Census key for a stack: "P:"/"D:" for a pure princess/drone, "V:"/"W:"
--- for a hybrid carrying an allele (one entry per allele it carries) --
--- matches the legacy convention documented in s1_parent_spec.lua.
-local function censusKeysFor(stack)
-  local isPrincess = stack.name and stack.name:find("princess") ~= nil
-  if stack.pure then
-    return { (isPrincess and "P:" or "D:") .. (stack.species or stack.name) }
-  end
-  local keys = {}
-  local prefix = isPrincess and "V:" or "W:"
-  for _, allele in ipairs(stack.alleles or {}) do
-    keys[#keys + 1] = prefix .. allele
-  end
-  return keys
-end
-
--- Scans a slot map (working store, bank store, or cargo) and appends
--- { pos, stack, dest } entries to `slotsByKey` under every census key each
--- occupied stack matches. Costs one slot-query per slot scanned (this IS
--- the real trip's expense) unless `free` is true (cargo -- no query cost,
--- matching VISIT's own cargo-is-free convention).
-local function indexSlots(world, slotMap, slotCount, pos, slotsByKey, free)
-  for slot = 1, slotCount do
-    if not free then world.stats.slotQueries = world.stats.slotQueries + 1 end
-    local stack = slotMap[slot]
-    if stack then
-      for _, key in ipairs(censusKeysFor(stack)) do
-        slotsByKey[key] = slotsByKey[key] or {}
-        table.insert(slotsByKey[key], { pos = pos, stack = stack, slot = slot })
-      end
-    end
-  end
-end
-
--- ctx.world.fetchJobParents(ctx) -- fetchTrip: the REAL storage trip (N-slot
--- query + walk) for a job whose parents are NOT both cargo-resident. Scans
--- cargo (free) + the working store (real cost) + the bank ONLY if the job
--- is `grow` (readsBank -- see the cost model's bank-skip rule), then
--- resolves via s1_fetch's pick()/resolveParents (ported legacy logic) and
--- pulls each resolved entry into cargo -- one move per distinct store
--- actually visited, one slot-query per slot scanned.
+-- ctx.world.fetchJobParents(ctx) -- fetchTrip: the REAL storage trip for a
+-- job whose parents are NOT both cargo-resident (rescheck already ruled
+-- that out before this runs). Reuses world.workingSlotsByKey/
+-- bankSlotsByKey -- PERSISTENT indices kept incrementally in sync by
+-- depositToStorage and this function's own pull step (see indexAdd/
+-- indexRemove above and M.new's initial seeding) -- merged with a fresh
+-- (free) cargoKeys rebuild, INSTEAD OF a full per-slot rescan of the
+-- store every call. This matches the cost model's caching mandate: a
+-- full indexSlots rescan only happens as a genuine self-heal, when the
+-- cached index's promise doesn't actually resolve (mirrors legacy's
+-- fetchJobParents-misses-once-then-rescans convention).
 function M.fetchJobParents(ctx)
   local world = ctx.world._fake
   local Fetch = require("core.nodes.s1_fetch")
@@ -637,39 +699,79 @@ function M.fetchJobParents(ctx)
   if not spec then return "fetch_failed: no spec" end
 
   local readsBank = ctx.state.currentJob and ctx.state.currentJob.type == "grow"
-
-  local slotsByKey = {}
-  indexSlots(world, ctx.state.cargo or {}, world.cargoSize, "cargo", slotsByKey, true)
-
-  world.stats.moves = world.stats.moves + 1 -- walk to the working store
   local workingKey = world._posKey(world.storagePositions[1].x, world.storagePositions[1].z)
-  indexSlots(world, world.storageSlots[workingKey], world.storageSlotCount, "working", slotsByKey, false)
+  local bankKey = world._posKey(world.bankPositions[1].x, world.bankPositions[1].z)
 
-  if readsBank then
-    world.stats.moves = world.stats.moves + 1 -- walk to the bank (grow only)
-    local bankKey = world._posKey(world.bankPositions[1].x, world.bankPositions[1].z)
-    indexSlots(world, world.bankSlots[bankKey], world.bankSlotCount, "bank", slotsByKey, false)
+  local function mergedSlotsByKey()
+    local merged = buildCargoKeys(ctx)
+    for key, entries in pairs(world.workingSlotsByKey) do
+      merged[key] = merged[key] or {}
+      for _, e in ipairs(entries) do table.insert(merged[key], e) end
+    end
+    if readsBank then
+      for key, entries in pairs(world.bankSlotsByKey) do
+        merged[key] = merged[key] or {}
+        for _, e in ipairs(entries) do table.insert(merged[key], e) end
+      end
+    end
+    return merged
+  end
+
+  local function rescan()
+    -- Genuine cache miss/self-heal ONLY: rebuild the persistent indices
+    -- from the real store contents. This is the expensive path (one move
+    -- + one slot-query per slot) -- reached at most once per fetch, never
+    -- on the common "the cache was already right" path.
+    world.stats.moves = world.stats.moves + 1
+    world.workingSlotsByKey = {}
+    for slot = 1, world.storageSlotCount do
+      world.stats.slotQueries = world.stats.slotQueries + 1
+      local stack = world.storageSlots[workingKey][slot]
+      if stack then indexAdd(world.workingSlotsByKey, "working", slot, stack) end
+    end
+    if readsBank then
+      world.stats.moves = world.stats.moves + 1
+      world.bankSlotsByKey = {}
+      for slot = 1, world.bankSlotCount do
+        world.stats.slotQueries = world.stats.slotQueries + 1
+        local stack = world.bankSlots[bankKey][slot]
+        if stack then indexAdd(world.bankSlotsByKey, "bank", slot, stack) end
+      end
+    end
+  end
+
+  local slotsByKey = mergedSlotsByKey()
+  local a, b, reason = Fetch.resolveParents(spec, slotsByKey, readsBank)
+  if not a or not b then
+    -- Cache said this parent should exist but resolveParents still came
+    -- up empty (or the cache was simply never seeded for this key) --
+    -- rescan once and retry, exactly like legacy's fetch-miss self-heal.
+    rescan()
+    slotsByKey = mergedSlotsByKey()
+    a, b, reason = Fetch.resolveParents(spec, slotsByKey, readsBank)
+    if not a or not b then
+      ctx.state.parentsReady = false
+      return "fetch_failed: " .. tostring(reason)
+    end
   end
 
   ctx.state.slotsByKey = slotsByKey -- observable for tests/logging
 
-  local a, b, reason = Fetch.resolveParents(spec, slotsByKey, readsBank)
-  if not a or not b then
-    ctx.state.parentsReady = false
-    return "fetch_failed: " .. tostring(reason)
-  end
-
   -- Pull each resolved entry into cargo (no-op if already cargo-resident --
   -- pick() may have returned a cargo entry for one parent while the other
-  -- forced the trip).
+  -- forced the trip). Also removes the pulled slot from whichever
+  -- persistent index it came from, so the index can never hand back a
+  -- stale/already-moved entry on a later fetch.
   local function pull(entry)
     if entry.pos == "cargo" then return end
     local dest = firstFreeSlot(world.cargo, world.cargoSize)
     if dest and entry.stack then
-      if entry.pos == "working" then world.storageSlots[workingKey][entry.slot] = nil
+      if entry.pos == "working" then
+        world.storageSlots[workingKey][entry.slot] = nil
+        indexRemove(world.workingSlotsByKey, "working", entry.slot)
       elseif entry.pos == "bank" then
-        local bankKey = world._posKey(world.bankPositions[1].x, world.bankPositions[1].z)
         world.bankSlots[bankKey][entry.slot] = nil
+        indexRemove(world.bankSlotsByKey, "bank", entry.slot)
       end
       world.cargo[dest] = entry.stack
       ctx.state.cargo[dest] = entry.stack
