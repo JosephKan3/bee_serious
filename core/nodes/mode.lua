@@ -20,9 +20,8 @@
       the chart still draws as an action, since it "pops" a step off
       state), then unconditionally advances into Visit1/S1 (core/nodes/s1.lua)
       -- see Climb --> Visit1 in the chart.
-    - Reach: ACTION node, still a LEAF (no children) -- Sel2/S2 (the spread
-      loop) aren't migrated yet, so per Gap #1 this is a legitimate "not
-      yet" resting point, not a bug.
+    - Reach: ACTION node, then unconditionally advances into Sel2/S2
+      (core/nodes/s2.lua) -- see Reach --> Sel2 in the chart.
 --]]
 
 local Registry = require("core.engine.registry")
@@ -75,8 +74,8 @@ Registry.define({
   },
 })
 
--- Reach: leaf for now -- Sel2/S2 (the spread loop) land in a later pass.
 Registry.define({
   name = "Reach",
   run = function(ctx) return ctx.world.getAllReachableSpecies(ctx) end,
+  children = { { to = "Sel2", guard = G.always } },
 })

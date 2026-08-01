@@ -90,6 +90,23 @@ function M.new(opts)
     -- Per-apiary in-progress breeding pair, written by enqueueBreedingJob
     -- (swapQueen+swapDrone equivalent). Keyed by currentSite pos.
     apiarySlots = {},
+    -- S2 (spread loop) inputs -- ported concept from legacy's
+    -- combineOpts/gatherCombinePool (bee_keeper_manager.lua, runPerfectSite).
+    -- combinePools[species] = the cargo-resident bee-genotype pool for that
+    -- spread target (shape matches s2_combine_core.lua's g = {species=,
+    -- [trait]=} genotypes). combineOptsBySpecies[species] = { traitOrder,
+    -- isGood, speciesKey } (target is filled in per-species by
+    -- computeWorkingTrait). Seeded directly here (not derived from cargo)
+    -- since real cargo-genotype gathering is a later migration pass; S2
+    -- only needs A pool to exercise its selection logic honestly.
+    combinePools = opts.combinePools or {},
+    combineTraitOrder = opts.combineTraitOrder or {},
+    combineIsGood = opts.combineIsGood or function(_trait, val) return val == "good" end,
+    combineSpeciesKey = opts.combineSpeciesKey or function(v) return v end,
+    -- Round-robin cursor over reachable species for Sel2.
+    spreadCursor = 0,
+    -- Per-species "already spread onto" tracking -- Chk2/targetSpeciesBanked.
+    spreadBanked = opts.spreadBanked or {},
     stats = { moves = 0, slotQueries = 0 },
   }
 
@@ -156,6 +173,13 @@ function M.newBackend(opts)
     enqueueBreedingJob = M.enqueueBreedingJob,
     targetSpeciesMetBankingReq = M.targetSpeciesMetBankingReq,
     buildPerfectBeeBank = M.buildPerfectBeeBank,
+    selectNextTargetSpecies = M.selectNextTargetSpecies,
+    computeWorkingTrait = M.computeWorkingTrait,
+    selectImprintPrincess = M.selectImprintPrincess,
+    selectIntroduceDrone = M.selectIntroduceDrone,
+    selectHomozygizeDrone = M.selectHomozygizeDrone,
+    targetSpeciesBanked = M.targetSpeciesBanked,
+    crossbreedPerfectOntoTarget = M.crossbreedPerfectOntoTarget,
   }
   return backend
 end
@@ -658,17 +682,29 @@ function M.fetchJobParents(ctx)
   return string.format("fetched %s + %s from %s/%s", spec.pKey, spec.dKey, a.pos, b.pos)
 end
 
--- ctx.world.enqueueBreedingJob(ctx) -- Enq1: swapQueen+swapDrone at the
--- current apiary (ported concept from legacy's executeJobAtApiary). Since
--- real pairing/genetics resolution isn't modeled yet, this just records
--- that a job was committed at the site -- enough for Chk1/Bank to have
--- something real to check against ctx.state.bank in a later pass.
+-- ctx.world.enqueueBreedingJob(ctx) -- Enq1 AND Enq2 both call this (shared
+-- swapQueen+swapDrone concept, ported from legacy's executeJobAtApiary).
+-- The two callers populate different ctx.state shapes -- S1's
+-- ctx.state.currentJob (a scheduler job table) vs. S2's
+-- ctx.state.imprintPrincess/imprintDrone (selected genotypes) -- so this
+-- records whichever is present rather than assuming one shape.
 function M.enqueueBreedingJob(ctx)
   local world = ctx.world._fake
   local site = ctx.state.currentSite
   local key = site and world._posKey(site.x, site.z) or "unknown"
-  world.apiarySlots[key] = { job = ctx.state.currentJob, parentsReady = ctx.state.parentsReady }
-  return string.format("enqueued %s at %s", tostring(ctx.state.currentJob and ctx.state.currentJob.type), key)
+
+  if ctx.state.currentJob then
+    world.apiarySlots[key] = { job = ctx.state.currentJob, parentsReady = ctx.state.parentsReady }
+    return string.format("enqueued %s at %s", ctx.state.currentJob.type, key)
+  end
+
+  if ctx.state.imprintPrincess or ctx.state.imprintDrone then
+    world.apiarySlots[key] = { imprint = { princess = ctx.state.imprintPrincess, drone = ctx.state.imprintDrone } }
+    return string.format("enqueued imprint pairing at %s", key)
+  end
+
+  world.apiarySlots[key] = { job = nil }
+  return string.format("enqueued nothing (no job/imprint pairing set) at %s", key)
 end
 
 -- ctx.world.targetSpeciesMetBankingReq(ctx) -- Chk1's gate. No legacy
@@ -699,6 +735,114 @@ function M.buildPerfectBeeBank(ctx)
   ctx.state.bank = ctx.state.bank or {}
   ctx.state.bank[target] = world.pureCensus[target] or { purePrincesses = 0, pureDrones = 0 }
   return string.format("banked perfect-bee candidate: %s", target)
+end
+
+-- ---------------------------------------------------------------------
+-- S2 methods (Sel2 / Visit2 / q1 / q2 / q4 / q5 / Enq2 / Chk2 / Cross2) --
+-- see core/nodes/s2.lua.
+-- ---------------------------------------------------------------------
+
+-- ctx.world.selectNextTargetSpecies(ctx) -- Sel2: pop the next reachable
+-- species off a round-robin cursor (ported concept from legacy's
+-- perfectTarget -- lexicographically-lowest species not yet spread-banked).
+-- Sets ctx.state.currentSpreadTarget, ctx.state.combinePool, and
+-- ctx.state.combineOpts (target filled in for this species) so q1/q2/q4/q5
+-- have everything they need without any additional world call.
+function M.selectNextTargetSpecies(ctx)
+  local world = ctx.world._fake
+  local reachable = {}
+  for sp in pairs(ctx.state.reachable or {}) do reachable[#reachable + 1] = sp end
+  table.sort(reachable)
+
+  local candidates = {}
+  for _, sp in ipairs(reachable) do
+    if not world.spreadBanked[sp] then candidates[#candidates + 1] = sp end
+  end
+
+  if #candidates == 0 then
+    ctx.state.currentSpreadTarget = nil
+    return "spread_complete"
+  end
+
+  local target = candidates[1]
+  ctx.state.currentSpreadTarget = target
+  ctx.state.combinePool = world.combinePools[target] or {}
+  ctx.state.combineOpts = {
+    target = target,
+    traitOrder = world.combineTraitOrder,
+    isGood = world.combineIsGood,
+    speciesKey = world.combineSpeciesKey,
+  }
+  return string.format("spread target: %s (%d remaining)", target, #candidates)
+end
+
+-- ctx.world.computeWorkingTrait(ctx) -- q1: workingTrait = leftmost
+-- not-yet-fixed trait, via s2_combine_core.workingTrait over the current
+-- spread target's pool. Sets ctx.state.workingTrait/workingIndex/combineStage.
+-- Free -- pure in-memory computation over data already gathered.
+function M.computeWorkingTrait(ctx)
+  local Combine = require("core.nodes.s2_combine_core")
+  local trait, working, stage = Combine.workingTrait(ctx.state.combinePool or {}, ctx.state.combineOpts)
+  ctx.state.workingTrait = trait
+  ctx.state.workingIndex = working
+  ctx.state.combineStage = stage
+  if not trait then return "combine already done for " .. tostring(ctx.state.currentSpreadTarget) end
+  return string.format("working trait: %s (stage %d)", trait, stage)
+end
+
+-- ctx.world.selectImprintPrincess(ctx) -- q2: prefer an X-carrier, else
+-- best-fit. Sets ctx.state.imprintPrincess.
+function M.selectImprintPrincess(ctx)
+  local Select = require("core.nodes.s2_pair_select")
+  local princess = Select.selectPrincess(ctx.state.combinePool or {}, ctx.state.combineOpts, ctx.state.workingIndex)
+  ctx.state.imprintPrincess = princess
+  if not princess then return "perfect_need_princess:restock" end
+  return string.format("princess selected (xAlleles=%d)", Select.xAlleles(princess, ctx.state.combineOpts))
+end
+
+-- ctx.world.selectIntroduceDrone(ctx) -- q4: the perfect donor. Sets
+-- ctx.state.imprintDrone.
+function M.selectIntroduceDrone(ctx)
+  local Select = require("core.nodes.s2_pair_select")
+  local drone = Select.selectIntroduceDrone(ctx.state.combinePool or {}, ctx.state.combineOpts,
+    ctx.state.workingIndex, ctx.state.workingTrait)
+  ctx.state.imprintDrone = drone
+  if not drone then return "perfect_need_drone:restock" end
+  return "introduce drone selected (donor carries the good allele)"
+end
+
+-- ctx.world.selectHomozygizeDrone(ctx) -- q5: best X-carrier that has the
+-- allele. Sets ctx.state.imprintDrone.
+function M.selectHomozygizeDrone(ctx)
+  local Select = require("core.nodes.s2_pair_select")
+  local drone = Select.selectHomozygizeDrone(ctx.state.combinePool or {}, ctx.state.combineOpts,
+    ctx.state.workingIndex, ctx.state.workingTrait)
+  ctx.state.imprintDrone = drone
+  if not drone then return "perfect_need_drone:restock" end
+  return "homozygize drone selected (X-carrier with the good allele)"
+end
+
+-- ctx.world.targetSpeciesBanked(ctx) -- Chk2's gate. No legacy function of
+-- this exact name exists (same gap class as T11/Chk1); defined concretely
+-- as: the current spread target's combine pool has reached isDone (a
+-- perfect species-pure bee exists in the pool).
+function M.targetSpeciesBanked(ctx)
+  local Combine = require("core.nodes.s2_combine_core")
+  if not ctx.state.currentSpreadTarget then return false end
+  return Combine.isDone(ctx.state.combinePool or {}, ctx.state.combineOpts)
+end
+
+-- ctx.world.crossbreedPerfectOntoTarget(ctx) -- Cross2: bank the perfected
+-- species. Marks the current spread target as spread-banked (so Sel2's
+-- round-robin cursor advances past it) and records it in ctx.state.bank.
+function M.crossbreedPerfectOntoTarget(ctx)
+  local world = ctx.world._fake
+  local target = ctx.state.currentSpreadTarget
+  if not target then return "cross2_no_target" end
+  world.spreadBanked[target] = true
+  ctx.state.bank = ctx.state.bank or {}
+  ctx.state.bank[target] = ctx.state.bank[target] or { purePrincesses = 1, pureDrones = 0 }
+  return string.format("crossbred perfect traits onto %s -- banked", target)
 end
 
 return M

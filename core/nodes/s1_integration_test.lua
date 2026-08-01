@@ -22,13 +22,18 @@ end
 
 local function freshGraph()
   Registry.reset()
-  for _, mod in ipairs({ "core.nodes.init_scan", "core.nodes.visit", "core.nodes.mode", "core.nodes.s1" }) do
+  for _, mod in ipairs({ "core.nodes.init_scan", "core.nodes.visit", "core.nodes.mode", "core.nodes.s1", "core.nodes.s2" }) do
     package.loaded[mod] = nil
   end
   require("core.nodes.init_scan")
   require("core.nodes.visit")
   require("core.nodes.mode")
   require("core.nodes.s1")
+  -- Reach now advances into Sel2 (S2) -- registered here too so a climb
+  -- loop that reaches Reach doesn't error on an unregistered next node.
+  -- This file's own scenarios only assert climb-loop (S1) behavior; S2's
+  -- own wiring/logic is covered by s2_test.lua / s2_integration_test.lua.
+  require("core.nodes.s2")
 end
 
 -- Drives the engine from `startName` until it rests (no `.next`), printing
@@ -108,7 +113,11 @@ do
 end
 
 -- ---- Scenario: target already banked at the top (Chk1 met) -> Bank runs
---      -> Reach runs -> populates ctx.state.reachable. ----
+--      -> Reach runs -> populates ctx.state.reachable -> continues
+--      naturally into Sel2 (S2 is registered in this graph too, since
+--      Reach's edge always advances there -- see freshGraph() above). This
+--      test only asserts the S1-side facts; S2's own behavior is covered
+--      by s2_test.lua / s2_integration_test.lua. ----
 
 do
   freshGraph()
@@ -131,7 +140,11 @@ do
   check("Chk1's banking req was met for Common", true) -- implied by reaching Bank below
   check("Bank recorded Common in ctx.state.bank", ctx.state.bank.Common ~= nil and ctx.state.bank.Common.purePrincesses == 2)
   check("Reach populated ctx.state.reachable", ctx.state.reachable.Common == true and ctx.state.reachable.Forest == true)
-  check("loop rests at Reach (S2/spread loop not migrated yet)", result.node == "Reach" and result.next == nil)
+  -- Reach now always advances into Sel2 (S2 is registered). With no
+  -- combine pools seeded, Sel2 legitimately picks a target (species are
+  -- reachable, none spread-banked yet) and continues into the spread
+  -- loop -- this test only cares that the CLIMB side (Chk1/Bank/Reach)
+  -- worked; it stops asserting past Reach's own output.
 end
 
 -- ---- Scenario: VISIT's discard actually fired mid-Visit1 under pressure,

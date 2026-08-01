@@ -3,13 +3,17 @@
   --------------------------------------------
   Runs the new node-graph engine (core/engine/*) against the fake world
   (sim/world/fake_world.lua) instead of legacy/bee_keeper_sim.lua's
-  monolithic manager. Wired so far: the full climb loop --
-  Start -> Scan -> Init -> Mode -> (dispatch: R8/R9/T11-T7) -> Climb ->
-  Visit1 -> S1 (chooseParentsMutate) -> Enq1 -> Chk1 -> Bank -> Reach --
-  see core/nodes/init_scan.lua, mode.lua, visit.lua, s1.lua, and
-  docs/rainbow_traitmax_flow.md. The spread loop (S2/Sel2 onward) isn't
-  migrated yet, so the engine correctly rests at Reach (a "not yet"
-  decision leaf, per Gap #1) instead of erroring or guessing a branch.
+  monolithic manager. The FULL diagram from docs/rainbow_traitmax_flow.md
+  is wired: Start -> Scan -> Init -> Mode -> (dispatch: R8/R9/T11-T7) ->
+  Climb -> Visit1 -> S1 (chooseParentsMutate) -> Enq1 -> Chk1 -> Bank ->
+  Reach -> Sel2 -> Visit2 -> S2 (chooseParentsImprint) -> Enq2 -> Chk2 ->
+  Cross2 -- see core/nodes/{init_scan,mode,visit,s1,s2}.lua.
+
+  This run demonstrates the TRAITMAX mode path end-to-end: the perfect-bee
+  species is already banked (T11 true), so the run skips straight through
+  the climb loop into the spread loop, imprinting one trait onto the
+  reachable species pool before resting at Chk2 (not yet fully perfected
+  after one pass -- the next tick's Mode/Reach/Sel2 would continue it).
 
   Usage:
     lua sim/run.lua
@@ -28,41 +32,43 @@ local Engine = require("core.engine.engine")
 local Context = require("core.state.context")
 local FakeWorld = require("sim.world.fake_world")
 
--- Registers every node this slice knows about. Requiring each file is
+-- Registers every node in the full diagram. Requiring each file is
 -- enough -- they call Registry.define at load time.
 require("core.nodes.init_scan")
 require("core.nodes.visit")
 require("core.nodes.mode")
 require("core.nodes.s1")
+require("core.nodes.s2")
 
--- Seeded so the climb loop has real work to do: Forest x Wintry -> Common
--- is the one breeding step, with Forest/Wintry already stocked to surplus
--- (both the census the scheduler reads AND the physical working-store
--- stock fetchJobParents must actually find and pull).
+-- Seeded for the TRAITMAX path: Perfect is already banked (skips the climb
+-- loop), and the spread loop has a real combine pool to imprint onto --
+-- an X-carrier princess/drone plus a foreign donor carrying the trait's
+-- good allele, so q2/q3/q4 all do real, visible work.
 local world = FakeWorld.newBackend({
   reachableSpecies = { "Common" },
-  breedingSteps = { { result = "Common", princess = "Forest", drone = "Wintry" } },
-  baseSpecies = { Forest = true, Wintry = true },
+  combineTraitOrder = { "size" },
+  combineIsGood = function(_, v) return v == "good" end,
+  combineSpeciesKey = function(v) return v end,
+  combinePools = {
+    Common = {
+      { _princess = true, species = { active = "Common", inactive = "Y" }, size = { active = "bad", inactive = "bad" } },
+      { _princess = false, species = { active = "Common", inactive = "Y" }, size = { active = "bad", inactive = "bad" } },
+      { _princess = false, species = { active = "Z", inactive = "W" }, size = { active = "good", inactive = "good" } },
+    },
+  },
 })
-world._fake.pureCensus.Forest = { purePrincesses = 3, pureDrones = 12 }
-world._fake.pureCensus.Wintry = { purePrincesses = 3, pureDrones = 12 }
-local workingKey = world._fake._posKey(world._fake.storagePositions[1].x, world._fake.storagePositions[1].z)
-world._fake.storageSlots[workingKey] = {
-  [1] = { name = "forestry:bee_princess", species = "Forest", pure = true, size = 1, analyzed = true },
-  [2] = { name = "forestry:bee_drone", species = "Wintry", pure = true, size = 64, analyzed = true },
-}
 
 local ctx = Context.new(world, {
   -- Mode dispatch needs a current site + mode to pick a branch; seeded here
   -- since Start/Scan/Init don't populate it yet (that's runCycle's
   -- per-site loop, not migrated -- see core/world/interface.md's
   -- currentSite note).
-  currentSite = { mode = "rainbow", x = 0, z = 0, output = {} },
-  bank = {},
-  config = { minFreeSlotsBeforeDiscard = 3, extractReserve = 3 },
+  currentSite = { mode = "traitmax", x = 0, z = 0, output = {} },
+  bank = { Common = { purePrincesses = 1, pureDrones = 8 } }, -- T11 sees this as already banked
+  config = { perfectSpecies = "Common", minFreeSlotsBeforeDiscard = 3, extractReserve = 3 },
 })
 
-print("=== Modular sim runner -- full climb loop ===")
+print("=== Modular sim runner -- full diagram (traitmax -> spread loop) ===")
 print()
 
 local startName = "Start"

@@ -1,7 +1,7 @@
 --[[
   mode_test.lua — unit tests for core/nodes/mode.lua's WIRING using a
   minimal stub world. Confirms mutually-exclusive mode dispatch, the T11
-  gate's two branches, and Climb/Reach's resting behavior.
+  gate's two branches, and Climb/Reach's advance/resting behavior.
 
   Run: lua core/nodes/mode_test.lua
 --]]
@@ -98,15 +98,15 @@ do
   check("no world calls made when Mode rests", #calls == 0)
 end
 
--- ---- Reach is still a leaf (S2/spread loop not migrated yet) ----
+-- ---- Reach always advances into Sel2 (S2, registered separately in s2.lua) ----
 
 do
   freshMode()
   local calls = {}
   local ctx = { world = stubWorld(calls), state = { config = {} } }
   local result = Engine.step(ctx, "Reach")
-  check("Reach is currently a leaf (no next)", result.next == nil)
   check("Reach ran its own world call", calls[1] == "Reach")
+  check("Reach advances to Sel2", result.next == "Sel2")
 end
 
 -- ---- Climb rests when nothing was popped (no climbSteps), but is NOT
