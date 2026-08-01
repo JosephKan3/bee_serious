@@ -1,0 +1,122 @@
+# Structure Map
+
+Canonical architecture map for the bee-breeding robot refactor. Read at the
+start of any session touching `core/`, `sim/`, or `legacy/`. Update this file
+in the same change set as any change to module boundaries, node wiring, or
+data flow. If it drifts from the code, that's a defect.
+
+## Big picture
+
+Two generations of the codebase currently coexist:
+
+- **`legacy/`** — the original monolithic OpenComputers Lua program (v0.7.5,
+  shipped, currently in use in-game). `beeManager.lua` is the entrypoint;
+  `bee_keeper_manager.lua` (3163 lines) is the brain. Frozen except for
+  reference/porting purposes — no new features land here.
+- **`core/` + `sim/`** — the in-progress modular rewrite. Every node/decision
+  in `docs/rainbow_traitmax_flow.md`'s mermaid chart becomes one small,
+  independently unit-testable Lua module, wired together as **data** (a node
+  registry), not nested `if/else`. This is what active development targets.
+
+The rewrite's entire point is architectural: `legacy/bee_keeper_manager.lua`
+mixes decision logic, world I/O, and control flow in one file, so changing one
+rule risks silently breaking another. The new structure separates **what to
+decide** (pure predicate modules), **what to do** (action modules that call a
+swappable world backend), and **how nodes connect** (the registry + engine),
+so a sim backend and a future Minecraft backend run the identical node graph.
+
+## Directory layout
+
+```
+core/
+  engine/
+    registry.lua      -- node definitions as data; duplicate/shape validation
+    engine.lua         -- pure traversal (decide) + one-step execution (step)
+    guards.lua         -- reusable guard predicates for children[i].guard
+    engine_test.lua    -- unit tests for registry+engine mechanics only
+  state/
+    context.lua        -- ctx = { world, state, log } factory + log recorder
+  world/
+    interface.md        -- world backend method contract (doc, not code)
+  nodes/
+    <chart-node-name>.lua        -- one file per mermaid node or tight cluster
+    <chart-node-name>_test.lua   -- unit test co-located with its node file
+sim/
+  world/
+    fake_world.lua      -- first world backend: honest per-slot/per-position
+                            costs, no batch inventory reads (matches real
+                            inventory_controller hardware limits)
+  run.lua                -- runs the full engine graph against fake_world.lua
+docs/
+  rainbow_traitmax_flow.md  -- the mermaid chart + node->function map + gaps;
+                                source of truth for what core/nodes/* must do
+  decision_flow.md          -- describes the SHIPPED legacy behavior; used as
+                                the ground-truth reference when porting logic
+legacy/
+  *.lua                -- frozen v0.7.5 implementation, read for porting only
+```
+
+## Node graph model (core/engine)
+
+- A **node** is plain data: `{ name, run?, children? }`, registered once via
+  `Registry.define`. `name` must match the mermaid chart's node id exactly —
+  grepping the chart and grepping this codebase land in the same place.
+- **Decision node** (`children` only): a pure predicate ladder. `guard(ctx)`
+  functions are evaluated in priority order (first match wins); the engine
+  auto-descends through a whole chain of these for free in one `decide()`
+  call (no world I/O, no stopping).
+- **Action node** (`run` present): does one unit of real work via
+  `ctx.world.<method>(ctx)`, returns a status string. Always a stopping point
+  for `decide()` — real work is never silently chained through. May also
+  carry `children` to say what follows it (consulted only by `step`, after
+  `run`, since a guard may need to see state `run` just mutated).
+- **Leaf**: a decision node whose current `children` don't match, or one with
+  an explicit empty `children = {}`. Per the design doc's goal-stack model, a
+  leaf **pops** — the caller (the graph's next tick, i.e. the sim/MC
+  orchestrator re-entering from a stable root) naturally redescends into
+  whichever branch state still calls for. No explicit "return" edges/nodes
+  exist anywhere in the graph — see `docs/rainbow_traitmax_flow.md` Gap #1.
+
+Dependency direction: `nodes/*` depend on `engine/*` (Registry, guards) and
+`state/context.lua`'s shape, and call `ctx.world.*` — never `component`,
+`sides`, or any backend-specific table directly. `sim/world/fake_world.lua`
+implements the `ctx.world` contract from `core/world/interface.md`; a future
+Minecraft backend is a drop-in with the same method names, no node changes.
+
+## Where business logic lives vs. infrastructure
+
+- **Business logic** (breeding priority ladders, reserve/discard thresholds,
+  species selection): pure functions in `core/nodes/*.lua`'s `run`/guard
+  closures, ported from `legacy/bee_keeper_manager.lua` /
+  `legacy/bee_genebank_scheduler.lua` / `legacy/bee_combine.lua` /
+  `legacy/bee_rainbow.lua`. Each port is documented in
+  `docs/rainbow_traitmax_flow.md`'s "Node → function map".
+- **Infrastructure** (inventory queries, movement, per-slot cost accounting):
+  isolated behind `ctx.world.*` in `core/world/interface.md`'s contract, so
+  swapping sim for real hardware never touches a node file.
+- **Wiring** (what runs after what, under which condition): lives ONLY in
+  each node's `children` table in `core/nodes/*.lua` — never hardcoded into
+  an action's `run` function.
+
+## Active architectural decisions
+
+- No batch inventory read exists on this robot's `inventory_controller`
+  (only on the separate `transposer` component it doesn't have) — every
+  world-backend inventory method must cost one call per slot. See
+  `docs/rainbow_traitmax_flow.md`'s "Cost model" section; `fake_world.lua`
+  enforces this honestly via `stats.slotQueries`/`stats.moves` counters.
+- Genebank reserve (`minPrincesses`/`minDrones`) is inviolable capital — only
+  `grow` jobs read the bank; every other job spends surplus only.
+- Breeding is directional: princess = allele1 (species A), drone = allele2
+  (species B) — not symmetric.
+- Never `git push`; commit locally only when explicitly asked.
+
+## Extension points
+
+- New mermaid node → new file in `core/nodes/`, registered via
+  `Registry.define`, wired into an existing node's `children` list. No other
+  file needs to change.
+- New world backend → new module implementing `core/world/interface.md`'s
+  method contract; swap it into `Context.new(world, ...)` at the call site
+  (`sim/run.lua` today; a future MC runner later). Node files unaffected.
+</content>
