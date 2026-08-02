@@ -23,6 +23,32 @@
 --]]
 
 local M = {}
+local NavCore = require("core.nodes.nav_core")
+
+-- Walks the tracked robot position to (x,z), costing REAL Manhattan
+-- distance in world.stats.moves — not a flat "+1 per call" placeholder.
+-- Ported concept from legacy Nav.gotoXZ (bee_keeper_nav.lua:169): exact
+-- position tracking, cost proportional to blocks actually walked. A
+-- call to the SAME position the robot is already at costs 0, matching
+-- gotoXZ's own early-return when dx==0 and dz==0 (bee_keeper_nav.lua:176).
+-- Every "walk to X" call site in this file goes through this one helper
+-- so the cost model stays centralized and consistent.
+local function walkTo(world, x, z)
+  local d = NavCore.manhattanDistance(world.navPos.x, world.navPos.z, x, z)
+  world.stats.moves = world.stats.moves + d
+  world.navPos = { x = x, z = z }
+  return d
+end
+M._walkTo = walkTo -- exposed for tests that want to assert on movement cost directly
+
+-- ctx.world.getNavPosition(ctx) -- a free getter (no cost, no travel):
+-- reports the robot's currently tracked position. Used by Cycle
+-- (core/nodes/cycle.lua) to proximity-order the site sweep from wherever
+-- the robot actually is right now, mirroring Nav.getPos() (bee_keeper_nav.lua:72).
+function M.getNavPosition(ctx)
+  local world = ctx.world._fake
+  return { x = world.navPos.x, z = world.navPos.z }
+end
 
 -- Census key for a stack: "P:"/"D:" for a pure princess/drone, "V:"/"W:"
 -- for a hybrid carrying an allele (one entry per allele it carries) --
@@ -168,6 +194,15 @@ function M.new(opts)
     spreadCursor = 0,
     -- Per-species "already spread onto" tracking -- Chk2/targetSpeciesBanked.
     spreadBanked = opts.spreadBanked or {},
+    -- Real tracked robot position (Manhattan-grid, ported concept from
+    -- legacy Nav's pos, bee_keeper_nav.lua:46). Starts at "home" (0,0),
+    -- same convention as Nav.setHome (bee_keeper_nav.lua:79-85).
+    navPos = { x = opts.navStartX or 0, z = opts.navStartZ or 0 },
+    -- Energy tracking for needCharge/chargeAtHome (mirrors computer.energy()/
+    -- maxEnergy(), bee_keeper_nav.lua:257-264). Starts full.
+    energy = opts.energy or 100,
+    maxEnergy = opts.maxEnergy or 100,
+    chargerPos = opts.chargerPos or { x = 0, z = 0 },
     stats = { moves = 0, slotQueries = 0 },
   }
 
@@ -261,6 +296,11 @@ function M.newBackend(opts)
     selectHomozygizeDrone = M.selectHomozygizeDrone,
     targetSpeciesBanked = M.targetSpeciesBanked,
     crossbreedPerfectOntoTarget = M.crossbreedPerfectOntoTarget,
+    getNavPosition = M.getNavPosition,
+    consolidateCargo = M.consolidateCargo,
+    restockFromStorage = M.restockFromStorage,
+    needCharge = M.needCharge,
+    chargeAtHome = M.chargeAtHome,
   }
   return backend
 end
@@ -292,8 +332,11 @@ function M.scanAllStorage(ctx)
   local slotsByKey, census = {}, {}
   local totalOccupied, totalSlots = 0, 0
 
-  for _, pos in ipairs(world.storagePositions) do
-    world.stats.moves = world.stats.moves + 1 -- one walk to this position
+  -- Real proximity-ordered walk between storage positions, not a flat
+  -- "+1 per position" placeholder -- see walkTo's header note.
+  local orderedPositions = NavCore.orderByProximity(world.storagePositions, world.navPos.x, world.navPos.z)
+  for _, pos in ipairs(orderedPositions) do
+    walkTo(world, pos.x, pos.z)
     local key = world._posKey(pos.x, pos.z)
     local slots = world.storageSlots[key] or {}
     for slot = 1, world.storageSlotCount do
@@ -331,8 +374,11 @@ function M.visitAllApiaries(ctx)
     return nil
   end
 
-  for _, a in ipairs(world.apiaries) do
-    world.stats.moves = world.stats.moves + 1 -- one walk to this apiary
+  -- Real proximity-ordered walk between apiaries (mirrors Nav.orderByProximity,
+  -- bee_keeper_nav.lua:229), not a flat "+1 per apiary" placeholder.
+  local orderedApiaries = NavCore.orderByProximity(world.apiaries, world.navPos.x, world.navPos.z)
+  for _, a in ipairs(orderedApiaries) do
+    walkTo(world, a.x, a.z)
     local key = world._posKey(a.x, a.z)
 
     for _, item in ipairs(a.output) do
@@ -373,7 +419,7 @@ function M.extractInputOutputBees(ctx)
   local site = ctx.state.currentSite
   if not site then return "extract_no_current_site" end
 
-  world.stats.moves = world.stats.moves + 1 -- walk to the site
+  walkTo(world, site.x or world.navPos.x, site.z or world.navPos.z) -- real walk to the site
   local extracted = 0
 
   for _, item in ipairs(site.output or {}) do
@@ -439,7 +485,10 @@ function M.depositToStorage(ctx)
       local roomInBank = stack.pure and (bankCensusEntry[role] < reserve)
 
       if roomInBank then
-        if not visitedBank then world.stats.moves = world.stats.moves + 1; visitedBank = true end
+        if not visitedBank then
+          walkTo(world, world.bankPositions[1].x, world.bankPositions[1].z)
+          visitedBank = true
+        end
         world.stats.slotQueries = world.stats.slotQueries + 1
         local dest = firstFreeSlot(bankSlots, world.bankSlotCount)
         if dest then
@@ -455,7 +504,10 @@ function M.depositToStorage(ctx)
           indexAdd(world.bankSlotsByKey, "bank", dest, stack)
         end
       else
-        if not visitedWorking then world.stats.moves = world.stats.moves + 1; visitedWorking = true end
+        if not visitedWorking then
+          walkTo(world, world.storagePositions[1].x, world.storagePositions[1].z)
+          visitedWorking = true
+        end
         world.stats.slotQueries = world.stats.slotQueries + 1
         local dest = firstFreeSlot(workingSlots, world.storageSlotCount)
         if dest then
@@ -501,7 +553,7 @@ end
 -- scan, per the cost model -- no free remote refill).
 function M.refuelFromHoneyBarrel(ctx)
   local world = ctx.world._fake
-  world.stats.moves = world.stats.moves + 1 -- walk to the honey barrel
+  walkTo(world, world.honeyBarrel.x, world.honeyBarrel.z) -- real walk to the barrel
   world.stats.slotQueries = world.stats.slotQueries + 1 -- scan the barrel slot
 
   if world.honeyRemaining <= 0 then
@@ -719,10 +771,10 @@ function M.fetchJobParents(ctx)
 
   local function rescan()
     -- Genuine cache miss/self-heal ONLY: rebuild the persistent indices
-    -- from the real store contents. This is the expensive path (one move
-    -- + one slot-query per slot) -- reached at most once per fetch, never
-    -- on the common "the cache was already right" path.
-    world.stats.moves = world.stats.moves + 1
+    -- from the real store contents. This is the expensive path (one real
+    -- walk + one slot-query per slot) -- reached at most once per fetch,
+    -- never on the common "the cache was already right" path.
+    walkTo(world, world.storagePositions[1].x, world.storagePositions[1].z)
     world.workingSlotsByKey = {}
     for slot = 1, world.storageSlotCount do
       world.stats.slotQueries = world.stats.slotQueries + 1
@@ -730,7 +782,7 @@ function M.fetchJobParents(ctx)
       if stack then indexAdd(world.workingSlotsByKey, "working", slot, stack) end
     end
     if readsBank then
-      world.stats.moves = world.stats.moves + 1
+      walkTo(world, world.bankPositions[1].x, world.bankPositions[1].z)
       world.bankSlotsByKey = {}
       for slot = 1, world.bankSlotCount do
         world.stats.slotQueries = world.stats.slotQueries + 1
@@ -759,11 +811,20 @@ function M.fetchJobParents(ctx)
 
   -- Pull each resolved entry into cargo (no-op if already cargo-resident --
   -- pick() may have returned a cargo entry for one parent while the other
-  -- forced the trip). Also removes the pulled slot from whichever
-  -- persistent index it came from, so the index can never hand back a
-  -- stale/already-moved entry on a later fetch.
+  -- forced the trip). A cache HIT still requires a real walk to the
+  -- physical store before grabbing -- rescan() (if it ran) already walked
+  -- there, but on the common cache-hit path nothing has walked yet, so
+  -- pull does the walk itself (walkTo is a no-op cost if already there,
+  -- e.g. both parents in the same store). Also removes the pulled slot
+  -- from whichever persistent index it came from, so the index can never
+  -- hand back a stale/already-moved entry on a later fetch.
   local function pull(entry)
     if entry.pos == "cargo" then return end
+    if entry.pos == "working" then
+      walkTo(world, world.storagePositions[1].x, world.storagePositions[1].z)
+    elseif entry.pos == "bank" then
+      walkTo(world, world.bankPositions[1].x, world.bankPositions[1].z)
+    end
     local dest = firstFreeSlot(world.cargo, world.cargoSize)
     if dest and entry.stack then
       if entry.pos == "working" then
@@ -945,6 +1006,98 @@ function M.crossbreedPerfectOntoTarget(ctx)
   ctx.state.bank = ctx.state.bank or {}
   ctx.state.bank[target] = ctx.state.bank[target] or { purePrincesses = 1, pureDrones = 0 }
   return string.format("crossbred perfect traits onto %s -- banked", target)
+end
+
+-- ---------------------------------------------------------------------
+-- Cycle methods (post-sweep bookkeeping) -- see core/nodes/cycle.lua.
+-- Ported from legacy's end-of-runCycle steps (bee_keeper_manager.lua:
+-- 3355-3394): consolidateCargo, restockFromStorage (only if the sweep
+-- signaled starvation), needCharge/chargeAtHome.
+-- ---------------------------------------------------------------------
+
+-- ctx.world.consolidateCargo(ctx) -- cargo-local bookkeeping, no travel:
+-- merges any two cargo stacks that could combine but haven't (mirrors
+-- legacy M.consolidateCargo, bee_keeper_manager.lua:3003 -- there, two
+-- SEPARATE analyze events could each land a matching stack in a
+-- different slot; here, since scanNewBees processes the whole cargo
+-- array in one pass, this mostly catches a fetchJobParents pull landing
+-- next to an already-matching stack). Matches on name+species+pure+analyzed.
+function M.consolidateCargo(ctx)
+  local world = ctx.world._fake
+  local function matches(a, b)
+    return a.name == b.name and a.species == b.species and a.pure == b.pure and a.analyzed == b.analyzed
+  end
+  local merged = 0
+  for i = 1, world.cargoSize do
+    local a = world.cargo[i]
+    if a then
+      for j = i + 1, world.cargoSize do
+        local b = world.cargo[j]
+        if b and matches(a, b) then
+          a.size = (a.size or 1) + (b.size or 1)
+          world.cargo[j] = nil
+          ctx.state.cargo[j] = nil
+          merged = merged + 1
+        end
+      end
+    end
+  end
+  return string.format("consolidated %d cargo stack(s)", merged)
+end
+
+-- ctx.world.restockFromStorage(ctx) -- ONE bounded trip pulling analyzed
+-- bees back from the working store into free cargo slots (mirrors legacy
+-- M.restockFromStorage, bee_keeper_manager.lua:2698). Only called by
+-- Cycle when the sweep actually logged a starvation signal this pass
+-- (blocked / fetch_failed) -- see cycle.lua's guard -- never a per-site
+-- reflex, matching the cost model's "one bounded trip per cycle" rule.
+function M.restockFromStorage(ctx)
+  local world = ctx.world._fake
+  local hasFreeSlot = false
+  for slot = 1, world.cargoSize do
+    if not world.cargo[slot] then hasFreeSlot = true; break end
+  end
+  if not hasFreeSlot then return "restock_skipped: cargo full" end
+
+  walkTo(world, world.storagePositions[1].x, world.storagePositions[1].z)
+  local workingKey = world._posKey(world.storagePositions[1].x, world.storagePositions[1].z)
+  local workingSlots = world.storageSlots[workingKey]
+
+  local restocked = 0
+  for slot = 1, world.storageSlotCount do
+    world.stats.slotQueries = world.stats.slotQueries + 1
+    local stack = workingSlots[slot]
+    if stack then
+      local dest = firstFreeSlot(world.cargo, world.cargoSize)
+      if not dest then break end
+      world.cargo[dest] = stack
+      ctx.state.cargo[dest] = stack
+      workingSlots[slot] = nil
+      indexRemove(world.workingSlotsByKey, "working", slot)
+      restocked = restocked + 1
+    end
+  end
+  return string.format("restocked %d bee(s) from storage", restocked)
+end
+
+-- ctx.world.needCharge(ctx) -- mirrors Nav.needCharge (bee_keeper_nav.lua:
+-- 257): energy fraction below config.chargeThreshold (default 0.2). Free
+-- (no travel) -- just reads the tracked energy level.
+function M.needCharge(ctx)
+  local world = ctx.world._fake
+  local threshold = (ctx.state.config and ctx.state.config.chargeThreshold) or 0.2
+  return (world.energy / world.maxEnergy) < threshold
+end
+
+-- ctx.world.chargeAtHome(ctx) -- walks to the charger and refills energy
+-- to full in one call (mirrors Nav.chargeAtHome's wait-until-charged loop,
+-- bee_keeper_nav.lua:269-276, minus the real-time sleep -- a sim tick
+-- charges instantly once arrived).
+function M.chargeAtHome(ctx)
+  local world = ctx.world._fake
+  walkTo(world, world.chargerPos.x, world.chargerPos.z)
+  world.energy = world.maxEnergy
+  return string.format("charged to full at (%d,%d)", world.chargerPos.x, world.chargerPos.z)
 end
 
 return M

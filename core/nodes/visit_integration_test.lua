@@ -61,7 +61,11 @@ do
 
   local r2 = Engine.step(ctx, r1.next)
   check("scenario1: newb with honeyCount=0 routes to honey", r2.next == "honey")
-  check("scenario1: world recorded at least one move", world._fake.stats.moves >= 1)
+  -- ex's site (0,0) IS the robot's tracked start position, so ex's own walk
+  -- costs 0 real moves (already there) -- moves become nonzero once honey
+  -- (a separate position) actually runs, which this test doesn't step into.
+  -- Slot queries, though, are unconditional per product item regardless of
+  -- travel distance.
   check("scenario1: world recorded at least one slot query", world._fake.stats.slotQueries >= 1)
 end
 
