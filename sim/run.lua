@@ -72,9 +72,16 @@ local combinePool = {
   { _princess = false, species = { active = "Common", inactive = "Y" }, size = { active = "bad", inactive = "bad" } },
   { _princess = false, species = { active = "Z", inactive = "W" }, size = { active = "good", inactive = "good" } },
 }
+-- Real graph has 18 base leaves; each needs its own princess+drone slot in
+-- the working store, so the storage chest needs enough room for all of
+-- them plus headroom for mutation output -- well above the usual 27-slot
+-- single-chest default.
+local storageSlotCount = realGraph and 64 or 27
+
 local world = FakeWorld.newBackend({
   apiaries = {}, -- Init's own apiary walk isn't the focus of this demo
   storagePositions = { { x = -5, z = 0 } },
+  storageSlotCount = storageSlotCount,
   mutationGraph = realGraph, -- nil-safe: fake_world falls back to reachableSpecies if this is nil
   reachableSpecies = { "Common" }, -- fallback list, only consulted if realGraph didn't load
   combineTraitOrder = { "size" },
@@ -83,13 +90,38 @@ local world = FakeWorld.newBackend({
   combinePools = { Common = combinePool },
 })
 
--- Seed a few base leaves as owned pure stock so R8 has real base species
--- to build from (matches the real graph's actual leaf names -- see
--- mutation_graph_core_test.lua's "real graph has 18 leaf species" check).
+-- Seed EVERY base leaf as owned pure stock, BOTH in the census (what the
+-- scheduler/target-selector reads) AND as real physical stock in the
+-- working store (what fetchJobParents actually pulls from) -- both are
+-- required, or a job can be planned but never fetched. Also gives each
+-- leaf a healthy drone reserve (12, above the scheduler's default
+-- minDrones=8) so the very first job is a real `mutate`, not a `grow`
+-- bootstrapping step (see s1_scheduler_core.lua's tier logic -- a species
+-- below reserve is grown before ever being spent toward a mutation).
+--
+-- BUG FIXED (previously): this only ever set pureCensus for the FIRST
+-- leaf found (a stray `break`), and even after fixing that to cover all
+-- 18 leaves, pureCensus alone was never enough -- the census and the
+-- physical storage slots fetchJobParents reads are two SEPARATE data
+-- structures (see fake_world.lua's own header note on why), and only
+-- the census was being seeded. A real mutate job could be PLANNED (the
+-- scheduler saw enough census reserve) but never FETCHED (no physical
+-- stack existed to pull), so parentsReady stayed false and breeding
+-- silently never happened -- exactly what you saw.
 if realGraph then
+  local workingKey = world._fake._posKey(world._fake.storagePositions[1].x, world._fake.storagePositions[1].z)
+  local slot = 1
   for leaf in pairs(realGraph.leaves) do
-    world._fake.pureCensus[leaf] = { purePrincesses = 1, pureDrones = 1 }
-    break -- just one base leaf is enough to demonstrate real target selection
+    world._fake.pureCensus[leaf] = { purePrincesses = 3, pureDrones = 12 }
+
+    local princessStack = { name = "forestry:bee_princess", species = leaf, pure = true, size = 1, analyzed = true }
+    local droneStack = { name = "forestry:bee_drone", species = leaf, pure = true, size = 64, analyzed = true }
+    world._fake.storageSlots[workingKey][slot] = princessStack
+    world._fake.workingSlotsByKey["P:" .. leaf] = { { pos = "working", stack = princessStack, slot = slot } }
+    slot = slot + 1
+    world._fake.storageSlots[workingKey][slot] = droneStack
+    world._fake.workingSlotsByKey["D:" .. leaf] = { { pos = "working", stack = droneStack, slot = slot } }
+    slot = slot + 1
   end
 end
 
