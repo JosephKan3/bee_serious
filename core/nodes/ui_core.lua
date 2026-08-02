@@ -1,0 +1,233 @@
+--[[
+  ui_core.lua — the live grid dashboard's pure layout engine, ported from
+  legacy/bee_keeper_ui.lua's M.renderBuffer/M.summarizeStack (already a
+  pure, no-term/gpu function — see that file's own header on why it was
+  built that way: testable without a real screen).
+
+  ADAPTED, not verbatim: legacy's summarizeStack reads the legacy stack
+  shape (`stack.individual.active.species`, a nested Forestry-genome
+  table). This sim's world backends use a simpler shape throughout
+  (`{name=, species=, pure=, alleles=, analyzed=}` — see
+  sim/world/fake_world.lua and core/world/interface.md's stack
+  convention), so summarizeStack is rewritten against THAT shape instead.
+  Every other function (project/boundingBox/renderBuffer's layout math)
+  is unchanged — pure grid geometry, no stack-shape dependency at all.
+
+  M.renderBuffer is a PURE function: world state in, array-of-strings +
+  placements out — no I/O. sim/ui_draw.lua is the thin terminal-writing
+  wrapper (this module's equivalent of legacy M.draw), separated the same
+  way legacy split them, so the actual layout/scaling/symbol logic stays
+  testable without a real terminal.
+--]]
+
+local M = {}
+
+M.SYMBOLS = {
+  traitmax = "T",
+  species = "S",
+  rainbow = "R", -- this codebase's mode name for legacy's "mutation"
+  mutation = "M", -- kept for any caller still using the legacy mode name
+  storage = "$",
+  bank = "B", -- this sim has a separate bank store legacy didn't
+  trash = "X",
+  charger = "C",
+  drone = "@",
+}
+
+-- Packed 24-bit RGB, same format a real component.gpu.setForeground (or
+-- an ANSI 24-bit escape, see sim/ui_draw.lua) expects.
+M.COLORS = {
+  apiary = 0xE0C000, -- yellow, ALL apiaries regardless of mode
+  storage = 0x00CFCF, -- cyan
+  bank = 0xFFA500, -- orange (distinct from working storage's cyan)
+  trash = 0xFF00FF, -- magenta
+  charger = 0x00E000, -- light green
+  drone = 0xE03030, -- red
+  default = 0x707070, -- dim grey for the map's empty "." cells
+  text = 0xE0E0E0, -- header/footer/panel text
+}
+
+-- Reserves this many rows for the action header (+ separator) at the top
+-- and the position/charge footer (+ separator) at the bottom.
+M.STATUS_ROWS = 4
+
+-- How much of the width the map gets; the rest is the side panel.
+M.MAP_WIDTH_FRACTION = 0.55
+
+-- Cap on cargo lines in the side panel, so a full hold can't push the
+-- storage section off the bottom of the screen.
+M.MAX_CARGO_LINES = 6
+
+local function padRight(s, width)
+  if #s >= width then return s:sub(1, width) end
+  return s .. string.rep(" ", width - #s)
+end
+
+-- Computes the (minX,minZ)-(maxX,maxZ) bounding box across every point of
+-- interest, so the drone is always visible even if it's currently outside
+-- the sites' own bounding box (e.g. flying home to charge).
+local function boundingBox(points)
+  local minX, maxX, minZ, maxZ = nil, nil, nil, nil
+  for _, p in ipairs(points) do
+    if minX == nil or p.x < minX then minX = p.x end
+    if maxX == nil or p.x > maxX then maxX = p.x end
+    if minZ == nil or p.z < minZ then minZ = p.z end
+    if maxZ == nil or p.z > maxZ then maxZ = p.z end
+  end
+  return minX or 0, maxX or 0, minZ or 0, maxZ or 0
+end
+
+-- Maps a world (x,z) to a (col,row) within a mapWidth x mapHeight grid, ONE
+-- CHARACTER PER BLOCK -- not stretched/scaled to fill the available area.
+-- Clipped (not scaled) if the real area is larger than the available
+-- space, so a huge area still degrades gracefully instead of erroring.
+local function project(x, z, minX, minZ, mapWidth, mapHeight)
+  local col = math.max(1, math.min(mapWidth, x - minX + 1))
+  local row = math.max(1, math.min(mapHeight, z - minZ + 1))
+  return col, row
+end
+
+-- One-line summary of an inventory stack for the cargo/storage panel:
+-- species name for an analyzed bee (marked "*" if it's a hybrid/carrier,
+-- matching this sim's {species=,pure=,alleles=} shape), a generic marker
+-- for an unanalyzed one, or the item's own name (honey, etc.) otherwise.
+function M.summarizeStack(stack)
+  if not stack then return nil end
+  -- A bee-shaped stack in this sim always has a `species` or `alleles`
+  -- field (see sim/world/fake_world.lua's stacks) -- anything else (honey
+  -- drops, etc.) falls through to the plain item-name case below.
+  if stack.species ~= nil or stack.alleles ~= nil then
+    if stack.analyzed == false then return "unanalyzed bee" end
+    local species = stack.species
+    if not species and stack.alleles then species = stack.alleles[1] end
+    if not species then return "bee" end
+    if stack.pure == false then return species .. "*" end -- hybrid/carrier marker
+    return species
+  end
+  return stack.name or "item"
+end
+
+-- Builds the full dashboard as an array of `height` strings, each exactly
+-- `width` characters, PLUS a sparse list of colored cells to paint over
+-- that base text. Pure -- no I/O -- so both are fully testable without a
+-- real terminal.
+--
+-- sites: array of { name, x, z, mode }
+-- dronePos: { x, z }
+-- extras: optional { chargerPos={x,z}, storagePos={x,z}, bankPos={x,z},
+--   trashPos={x,z} }
+-- statusInfo: { step = string, history = {string, ...} }
+-- chargePercent: 0..1 or nil
+-- droneInventory: optional array of { slot = N, stack = rawStack } for
+--   occupied cargo slots
+-- storageInventory: optional, same shape, for the working store -- nil
+--   means "not visited yet" (there's no way to know an inventory's
+--   contents without physically being there)
+--
+-- Returns rows, placements, mapWidth. placements is an array of
+-- { row, col, char, colorKey } -- row/col are 1-indexed positions within
+-- `rows` (row already accounts for the header offset), colorKey indexes
+-- M.COLORS.
+function M.renderBuffer(sites, dronePos, extras, statusInfo, chargePercent, width, height, droneInventory, storageInventory)
+  extras = extras or {}
+  width = width or 50
+  height = height or 16
+  local contentHeight = math.max(1, height - M.STATUS_ROWS)
+  local mapWidth = math.max(10, math.floor(width * M.MAP_WIDTH_FRACTION))
+  local panelWidth = width - mapWidth - 1 -- 1-col gap between map and panel
+  local rowOffset = 2 -- STEP + separator rows come before the map/panel row
+
+  local points = { { x = dronePos.x, z = dronePos.z } }
+  for _, s in ipairs(sites) do table.insert(points, { x = s.x, z = s.z }) end
+  if extras.chargerPos then table.insert(points, extras.chargerPos) end
+  if extras.storagePos then table.insert(points, extras.storagePos) end
+  if extras.bankPos then table.insert(points, extras.bankPos) end
+  if extras.trashPos then table.insert(points, extras.trashPos) end
+
+  local minX, maxX, minZ, maxZ = boundingBox(points)
+
+  local spanX = math.max(1, math.min(mapWidth, maxX - minX + 1))
+  local spanZ = math.max(1, math.min(contentHeight, maxZ - minZ + 1))
+
+  local grid = {}
+  for r = 1, contentHeight do
+    grid[r] = {}
+    for c = 1, mapWidth do
+      grid[r][c] = (r <= spanZ and c <= spanX) and "." or " "
+    end
+  end
+
+  local placements = {}
+  local function place(x, z, symbol, colorKey)
+    local col, row = project(x, z, minX, minZ, spanX, spanZ)
+    grid[row][col] = symbol
+    table.insert(placements, { row = row + rowOffset, col = col, char = symbol, colorKey = colorKey })
+  end
+
+  if extras.storagePos then place(extras.storagePos.x, extras.storagePos.z, M.SYMBOLS.storage, "storage") end
+  if extras.bankPos then place(extras.bankPos.x, extras.bankPos.z, M.SYMBOLS.bank, "bank") end
+  if extras.trashPos then place(extras.trashPos.x, extras.trashPos.z, M.SYMBOLS.trash, "trash") end
+  if extras.chargerPos then place(extras.chargerPos.x, extras.chargerPos.z, M.SYMBOLS.charger, "charger") end
+  for _, s in ipairs(sites) do
+    place(s.x, s.z, M.SYMBOLS[s.mode] or "?", "apiary")
+  end
+  place(dronePos.x, dronePos.z, M.SYMBOLS.drone, "drone")
+
+  -- Side panel: per-apiary progress, then cargo, then storage.
+  local panelLines = {}
+  local function panelLine(text) table.insert(panelLines, padRight(text, panelWidth)) end
+
+  panelLine("Apiaries:")
+  for _, s in ipairs(sites) do
+    local pct = s.progress and string.format("%3.0f%%", s.progress * 100) or "  --"
+    panelLine(string.format(" %s %4s %-6s %s",
+      M.SYMBOLS[s.mode] or "?", pct, s.name or "?", s.modeLabel or s.mode or "?"))
+  end
+  if #sites == 0 then panelLine(" (none)") end
+
+  panelLine("")
+  panelLine("Cargo:")
+  local cargoShown = 0
+  for _, entry in ipairs(droneInventory or {}) do
+    if cargoShown >= M.MAX_CARGO_LINES then
+      panelLine(string.format(" ...+%d more", #droneInventory - cargoShown))
+      break
+    end
+    panelLine(string.format(" %2d: %s", entry.slot, M.summarizeStack(entry.stack) or "?"))
+    cargoShown = cargoShown + 1
+  end
+  if not droneInventory or #droneInventory == 0 then
+    panelLine(" (empty)")
+  end
+
+  panelLine("")
+  panelLine("Storage:")
+  if storageInventory == nil then
+    panelLine(" (not visited yet)")
+  elseif #storageInventory == 0 then
+    panelLine(" (empty)")
+  else
+    for _, entry in ipairs(storageInventory) do
+      panelLine(string.format(" %2d: %s", entry.slot, M.summarizeStack(entry.stack) or "?"))
+    end
+  end
+
+  local rows = {}
+
+  table.insert(rows, padRight("STEP: " .. (statusInfo and statusInfo.step or "idle"), width))
+  table.insert(rows, padRight(string.rep("-", width), width))
+
+  for r = 1, contentHeight do
+    local mapText = table.concat(grid[r])
+    local panelText = panelLines[r] or string.rep(" ", panelWidth)
+    table.insert(rows, mapText .. " " .. panelText)
+  end
+
+  table.insert(rows, padRight(string.rep("-", width), width))
+  local chargeText = chargePercent and string.format("%.0f%%", chargePercent * 100) or "?"
+  table.insert(rows, padRight(string.format("Pos: (%d,%d)  Charge: %s", dronePos.x, dronePos.z, chargeText), width))
+
+  return rows, placements, mapWidth
+end
+
+return M
