@@ -166,6 +166,96 @@ do
     slot ~= nil and slot.job ~= nil and slot.bredOffspring == nil)
 end
 
+-- ---- Scenario: S2's imprint pairing (Enq2) also breeds real offspring
+--      via genetics_core.crossRaw -- Mendelian crossing, no mutation
+--      graph needed (imprinting concentrates traits onto an already-
+--      fixed target species; it never changes species). ----
+
+local function bee(isPrincess, spA, spB, sizeA, sizeB)
+  return { _princess = isPrincess, species = { active = spA, inactive = spB }, size = { active = sizeA, inactive = sizeB } }
+end
+
+do
+  freshGraph()
+  local xCarrierPrincess = bee(true, "Common", "Y", "bad", "bad")
+  local xCarrierDroneNoAllele = bee(false, "Common", "Y", "bad", "bad")
+  local donorDrone = bee(false, "Z", "W", "good", "good")
+
+  local world = FakeWorld.newBackend({
+    reachableSpecies = { "Common" },
+    combineTraitOrder = { "size" },
+    combineIsGood = function(_, v) return v == "good" end,
+    combineSpeciesKey = function(v) return v end,
+    combinePools = { Common = { xCarrierPrincess, xCarrierDroneNoAllele, donorDrone } },
+  })
+
+  local ctx = Context.new(world, {
+    cargoSize = world._fake.cargoSize, cargo = {}, honeyCount = 5,
+    currentSite = { mode = "traitmax", x = 0, z = 0, output = {} },
+    bank = { Common = { purePrincesses = 1, pureDrones = 8 } },
+    config = { perfectSpecies = "Common", minFreeSlotsBeforeDiscard = 3, extractReserve = 3 },
+  })
+
+  local before = countCargo(ctx)
+  runToRest(ctx, "Mode", 200)
+  local after = countCargo(ctx)
+
+  check("S2 selected the X-carrier princess and the donor drone (INTRODUCE)",
+    ctx.state.imprintPrincess == xCarrierPrincess and ctx.state.imprintDrone == donorDrone)
+  check("S2 real breeding produced offspring (cargo count increased)", after > before,
+    string.format("before=%d after=%d", before, after))
+
+  local slot = world._fake.apiarySlots["0:0"]
+  check("apiarySlots recorded the bred offspring", slot ~= nil and slot.bredOffspring ~= nil)
+  -- crossRaw picks ONE random allele from each parent's OWN two alleles
+  -- (princess is Common/Y -> either could be picked; drone is Z/W ->
+  -- either could be picked), so the offspring's alleles are always a
+  -- 2-of-4 subset of {Common,Y,Z,W} -- not deterministically "Common",
+  -- since Y is just as valid a Mendelian pick from the princess side.
+  local validAlleles = { Common = true, Y = true, Z = true, W = true }
+  local a1 = slot.bredOffspring.pure and slot.bredOffspring.species or (slot.bredOffspring.alleles and slot.bredOffspring.alleles[1])
+  local a2 = slot.bredOffspring.pure and slot.bredOffspring.species or (slot.bredOffspring.alleles and slot.bredOffspring.alleles[2])
+  check("bred offspring's alleles are a valid Mendelian pick from both parents' allele pools",
+    validAlleles[a1] and validAlleles[a2], "got " .. tostring(a1) .. "," .. tostring(a2))
+end
+
+-- ---- Scenario: dominance resolution works correctly across S2's
+--      plain-string species shape (not genetics_core's native table
+--      shape) -- verifies the bridge conversion, not just that SOMETHING
+--      got bred. Deterministic seed so the dominant allele is known. ----
+
+do
+  freshGraph()
+  local Genetics = require("core.nodes.genetics_core")
+  local dom = (Genetics.speciesDominanceRank("Wintry") > Genetics.speciesDominanceRank("Forest"))
+    and "Wintry" or "Forest"
+
+  local princess = bee(true, "Forest", "Forest", "bad", "bad") -- pure Forest
+  local drone = bee(false, "Wintry", "Wintry", "good", "good") -- pure Wintry, has the good allele
+
+  local world = FakeWorld.newBackend({
+    reachableSpecies = { "Forest" },
+    combineTraitOrder = { "size" },
+    combineIsGood = function(_, v) return v == "good" end,
+    combineSpeciesKey = function(v) return v end,
+    combinePools = { Forest = { princess, drone } },
+  })
+
+  local ctx = Context.new(world, {
+    cargoSize = world._fake.cargoSize, cargo = {}, honeyCount = 5,
+    currentSite = { mode = "traitmax", x = 0, z = 0, output = {} },
+    bank = { Forest = { purePrincesses = 1, pureDrones = 8 } },
+    config = { perfectSpecies = "Forest", minFreeSlotsBeforeDiscard = 3, extractReserve = 3 },
+  })
+
+  runToRest(ctx, "Mode", 200)
+
+  local slot = world._fake.apiarySlots["0:0"]
+  check("bred offspring exists", slot ~= nil and slot.bredOffspring ~= nil)
+  check("dominance resolution worked across the plain-string bridge: dominant allele is active",
+    slot.bredOffspring.species == dom, "expected active=" .. dom .. " got=" .. tostring(slot.bredOffspring.species))
+end
+
 print()
 if failures == 0 then
   print("All genetics integration tests passed.")

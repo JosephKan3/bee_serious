@@ -150,12 +150,14 @@ Minecraft backend is a drop-in with the same method names, no node changes.
   — nil-safe fallback to the earlier fixed-list behavior for every
   pre-existing seeded-world test). `sim/run.lua` loads the real committed
   `legacy/bee_mutations.dat`.
-- ~~**No real bee genetics**~~ **PARTIALLY CLOSED.** `core/nodes/genetics_core.lua`
-  (real Mendelian crossing/mutation rolls) is wired into `enqueueBreedingJob`
-  for S1's `mutate` job type when `world.mutationGraph` is set — real
-  offspring, not just recorded intent. Scope narrowed: only the `species`
-  trait is tracked (not full per-trait genotypes), and S2's combine-pool
-  bees remain hand-seeded (see `core/world/interface.md`'s fuller note).
+- ~~**No real bee genetics**~~ **CLOSED for both breeding paths.**
+  `core/nodes/genetics_core.lua` (real Mendelian crossing/mutation rolls)
+  is wired into `enqueueBreedingJob` (shared by Enq1/Enq2) for BOTH S1's
+  `mutate` job (`genetics_core.mate`, opt-in via `world.mutationGraph`) and
+  S2's imprint pairing (`genetics_core.crossRaw`, no graph needed) — real
+  offspring, not just recorded intent, either way. Scope narrowed: only
+  the `species` trait is tracked (not full per-trait genotypes); see
+  `core/world/interface.md`'s fuller note.
 - **VISIT's `onNewBees` callback isn't a real parameter** — `Visit1`/`Visit2`
   are two hardcoded copies, not one parameterized function (harmless with
   only two call sites today).

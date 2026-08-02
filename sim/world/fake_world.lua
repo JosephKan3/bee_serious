@@ -1057,6 +1057,40 @@ local function pureRawGenotype(speciesName)
   return { species = { active = sp, inactive = sp } }
 end
 
+-- genetics_core.crossRaw/mate compare species alleles via `.name`
+-- (`a.name`/`b.name`, see that module's dominance-resolution logic) --
+-- it expects species values to be TABLES ({name=...}), matching
+-- pureRawGenotype above and legacy's real Forestry species-allele shape.
+-- S2's combine-pool genotypes (core/nodes/s2_pair_select.lua's selection
+-- output, seeded by s2_integration_test.lua/sim's demo data) instead use
+-- PLAIN STRINGS for species (`{active="Common", inactive="Y"}`) --
+-- matching s2_combine_core.lua's own speciesKey/isGood convention, which
+-- only ever compares strings, never expects a .name field. Both
+-- conventions are real and correct for their own subsystem; this
+-- bridges S2's shape into genetics_core's expected shape ON THE WAY IN
+-- (a shallow, one-off conversion -- never mutates the original pool
+-- genotype), so crossRaw's dominance resolution actually works instead
+-- of silently comparing `nil` on a plain string and producing a
+-- species-less offspring stack.
+local function toSpeciesTable(v)
+  if type(v) == "table" then return v end
+  return { name = v, uid = "sim." .. tostring(v):lower() }
+end
+local function normalizeSpeciesForGenetics(rawGenotype)
+  if type(rawGenotype.species.active) == "table" and type(rawGenotype.species.inactive) == "table" then
+    return rawGenotype -- already table-shaped, nothing to bridge
+  end
+  local copy = {}
+  for trait, alleles in pairs(rawGenotype) do
+    if trait == "species" then
+      copy.species = { active = toSpeciesTable(alleles.active), inactive = toSpeciesTable(alleles.inactive) }
+    else
+      copy[trait] = alleles
+    end
+  end
+  return copy
+end
+
 -- ctx.world.enqueueBreedingJob(ctx) -- Enq1 AND Enq2 both call this (shared
 -- swapQueen+swapDrone concept, ported from legacy's executeJobAtApiary).
 -- The two callers populate different ctx.state shapes -- S1's
@@ -1118,9 +1152,69 @@ function M.enqueueBreedingJob(ctx)
     return string.format("enqueued %s at %s", job.type, key)
   end
 
+  -- REAL GENETICS (S2/imprint pairing, opt-in via world.mutationGraph):
+  -- when both an imprint princess AND drone were actually selected (q2 and
+  -- q4/q5 both succeeded -- see s2.lua's guards; a "need princess/drone:
+  -- restock" miss means one side is nil), actually cross them via
+  -- genetics_core.crossRaw and deposit the resulting offspring into
+  -- cargo -- not just recording the pairing intent. Uses crossRaw (plain
+  -- Mendelian inheritance), NOT mate() (which additionally rolls a
+  -- species-changing mutation attempt) -- imprinting concentrates QUALITY
+  -- TRAIT alleles onto an already-species-FIXED target (ctx.state.
+  -- combineOpts.target), it never changes what species is being bred, so
+  -- there's no "result species" for a mutation roll to produce. The
+  -- imprint pool's genotypes (from s2_pair_select.lua's selection) are
+  -- ALREADY in genetics_core's raw shape ({species={active=,inactive=},
+  -- [trait]={active=,inactive=}}) -- no conversion needed, unlike S1's
+  -- mutate path which has to construct pure raw genotypes from plain
+  -- species-name strings first.
+  if ctx.state.imprintPrincess and ctx.state.imprintDrone then
+    -- Only include a trait if BOTH parents actually carry it -- crossRaw
+    -- indexes parentA[trait]/parentB[trait] directly with no nil guard
+    -- (a reasonable contract for a pure genetics primitive: it trusts its
+    -- caller to pass well-formed genotypes), so this bridge is what
+    -- enforces that contract against whatever combineOpts.traitOrder
+    -- happens to list, protecting against a trait configured for the
+    -- spread target but missing from one specific pool bee.
+    local traitList = {}
+    for _, t in ipairs((ctx.state.combineOpts and ctx.state.combineOpts.traitOrder) or {}) do
+      if ctx.state.imprintPrincess[t] and ctx.state.imprintDrone[t] then
+        traitList[#traitList + 1] = t
+      end
+    end
+    traitList[#traitList + 1] = "species"
+
+    local Genetics = require("core.nodes.genetics_core")
+    -- Bridge S2's plain-string species shape into genetics_core's
+    -- expected table shape (see normalizeSpeciesForGenetics's own header
+    -- note) -- without this, crossRaw's dominance resolution silently
+    -- compares nil.name and produces a species-less offspring.
+    local princessRaw = normalizeSpeciesForGenetics(ctx.state.imprintPrincess)
+    local droneRaw = normalizeSpeciesForGenetics(ctx.state.imprintDrone)
+    local offspringRaw = Genetics.crossRaw(traitList, princessRaw, droneRaw)
+    local offspringStack = rawGenotypeToStack(offspringRaw, true)
+
+    local slot = { imprint = { princess = ctx.state.imprintPrincess, drone = ctx.state.imprintDrone } }
+    local dest = firstFreeSlot(world.cargo, world.cargoSize)
+    if dest then
+      world.cargo[dest] = offspringStack
+      ctx.state.cargo[dest] = offspringStack
+      slot.bredOffspring = offspringStack
+      world.apiarySlots[key] = slot
+      return string.format("enqueued imprint pairing at %s -- bred real offspring: %s (pure=%s)",
+        key, offspringStack.species, tostring(offspringStack.pure))
+    end
+    slot.bredOffspring = offspringStack
+    slot.offspringLost = "cargo full"
+    world.apiarySlots[key] = slot
+    return string.format("enqueued imprint pairing at %s -- bred offspring but cargo was full (lost)", key)
+  end
+
   if ctx.state.imprintPrincess or ctx.state.imprintDrone then
+    -- Only one side selected (a restock miss on the other) -- nothing to
+    -- actually breed this pass, matches the prior intent-only behavior.
     world.apiarySlots[key] = { imprint = { princess = ctx.state.imprintPrincess, drone = ctx.state.imprintDrone } }
-    return string.format("enqueued imprint pairing at %s", key)
+    return string.format("enqueued imprint pairing at %s (incomplete pair -- one side missing)", key)
   end
 
   world.apiarySlots[key] = { job = nil }

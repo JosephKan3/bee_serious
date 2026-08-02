@@ -48,22 +48,37 @@ needs — never stash world-shaped data anywhere else.
   `breedingSteps`/`baseSpecies`) still exists for worlds that don't set
   `mutationGraph` — every pre-existing seeded-world test keeps working
   unchanged.
-- ~~**No real bee genetics.**~~ **PARTIALLY CLOSED.** `core/nodes/genetics_core.lua`
-  ports legacy `bee_keeper_sim.lua:161-343`'s `crossRaw`/`mate`/`attemptMutation`/
-  `applyMutation`, and `enqueueBreedingJob` (Enq1) now actually breeds a
-  `mutate` job's offspring via a real Mendelian mutation roll against
-  `world.mutationGraph`'s recipe pairs, depositing the result into cargo —
-  when `world.mutationGraph` is set and parents are resident. **Scope
-  narrowed, documented:** only the `species` trait is tracked through this
-  bridge (not full per-trait genotypes — fertility/speed/etc. would need
-  every other census/storage method in `fake_world.lua` to understand raw
-  genotypes instead of the simplified `{species,pure,alleles}` stack shape
-  already used throughout); and only S1's `mutate` job type breeds for real
-  (the other job types — grow/fix/convert/seedPrincess/seedDrone/growDrone —
-  still only record intent, since they cross same-species/carrier stock
-  where the "real" outcome is reserve bookkeeping, not a genuinely uncertain
-  mutation roll). S2's `imprint` combine-pool bees remain hand-seeded plain
-  data (a different, richer per-trait shape that this bridge doesn't cover).
+- ~~**No real bee genetics.**~~ **CLOSED for both breeding paths.**
+  `core/nodes/genetics_core.lua` ports legacy `bee_keeper_sim.lua:161-343`'s
+  `crossRaw`/`mate`/`attemptMutation`/`applyMutation`. `enqueueBreedingJob`
+  (shared by Enq1 AND Enq2) now actually breeds real offspring for BOTH:
+  S1's `mutate` job via `genetics_core.mate` (a real Mendelian mutation
+  roll against `world.mutationGraph`'s recipe pairs, opt-in — needs a
+  graph), and S2's imprint pairing via `genetics_core.crossRaw` (plain
+  Mendelian crossing, no graph needed — imprinting concentrates quality-
+  trait alleles onto an already-species-fixed target, it never changes
+  species). Both deposit the resulting offspring stack into cargo, not
+  just recorded intent.
+
+  S2's combine-pool genotypes use a PLAIN-STRING species convention
+  (`{active="Common", inactive="Y"}`, matching `s2_combine_core.lua`'s own
+  `speciesKey`/`isGood` contract) while `genetics_core`'s dominance
+  resolution expects species-as-a-TABLE (`{name=...}`, matching real
+  Forestry/S1's convention) — `fake_world.lua`'s
+  `normalizeSpeciesForGenetics` bridges the two shapes on the way into
+  `crossRaw`, without mutating the original pool genotype or requiring
+  either subsystem to change its own native convention.
+
+  **Scope still narrowed, documented:** only the `species` trait is
+  tracked through this bridge (not full per-trait genotypes —
+  fertility/speed/etc. would need every other census/storage method in
+  `fake_world.lua` to understand raw genotypes instead of the simplified
+  `{species,pure,alleles}` stack shape already used throughout); and only
+  S1's `mutate` job type breeds for real among S1's job types (the other
+  job types — grow/fix/convert/seedPrincess/seedDrone/growDrone — still
+  only record intent, since they cross same-species/carrier stock where
+  the "real" outcome is reserve bookkeeping, not a genuinely uncertain
+  mutation roll).
 - ~~**VISIT's `onNewBees` callback isn't a real parameter.**~~ **CLOSED,
   with a scope correction.** The literal duplication (`Visit1`/`Visit2` each
   hand-rolling the same "drive VISIT to a leaf via `Engine.step` in a loop"
