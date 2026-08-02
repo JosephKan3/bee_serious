@@ -220,6 +220,98 @@ do
     ctx.state.parentsReady == true)
 end
 
+-- ---- Scenario: R9 (species mode) validates the configured target
+--      against the real graph and reports it clearly when unreachable
+--      (previously R9 never validated at all -- a target with no valid
+--      breeding path would silently "climb" toward nothing). ----
+
+do
+  freshGraph()
+  local graph = synthGraph()
+  local world = FakeWorld.newBackend({ mutationGraph = graph })
+  -- Owns Forest only (no Wintry/Meadows) -- Sib needs Meadows, which isn't owned.
+  world._fake.pureCensus.Forest = { purePrincesses = 1, pureDrones = 1 }
+
+  local ctx = Context.new(world, {
+    currentSite = { mode = "species" },
+    bank = {},
+    config = { targetSpecies = "Sib" },
+  })
+
+  local r = Engine.step(ctx, "Mode")
+  check("R9 dispatches for species mode", r.node == "R9")
+  check("R9 reports the target unreachable from currently owned leaves",
+    r.status:find("unreachable", 1, true) ~= nil, r.status)
+  check("R9 leaves climbSteps empty when unreachable", #ctx.state.climbSteps == 0)
+  check("R9 advances to Climb (its own always-guard edge)", r.next == "Climb")
+
+  local r2 = Engine.step(ctx, r.next)
+  check("Climb finds nothing to pop and rests as a leaf (Gap #1)", r2.next == nil)
+end
+
+-- ---- Scenario: R9 seeds the target name, Climb pops it, and c0 computes
+--      the REAL multi-step topological plan (Common needed before
+--      Cultivated) -- matching R8/T7's own "seed the name, let c0 expand
+--      the tree" convention exactly, not a pre-expanded plan in climbSteps. ----
+
+do
+  freshGraph()
+  local graph = synthGraph()
+  local world = FakeWorld.newBackend({ mutationGraph = graph })
+  world._fake.pureCensus.Forest = { purePrincesses = 3, pureDrones = 12 }
+  world._fake.pureCensus.Wintry = { purePrincesses = 3, pureDrones = 12 }
+
+  local ctx = Context.new(world, {
+    currentSite = { mode = "species" },
+    bank = {},
+    config = { targetSpecies = "Cultivated" }, -- needs Common first (2-step plan)
+  })
+
+  local r = Engine.step(ctx, "Mode")
+  check("R9 dispatches for species mode", r.node == "R9")
+  check("R9 seeded climbSteps with just the target name", #ctx.state.climbSteps == 1 and ctx.state.climbSteps[1] == "Cultivated")
+  check("R9 advances to Climb", r.next == "Climb")
+
+  local r2 = Engine.step(ctx, r.next)
+  check("Climb pops Cultivated as the current climb target", ctx.state.currentClimbTarget == "Cultivated")
+  check("Climb advances into Visit1", r2.next == "Visit1")
+
+  local r3 = Engine.step(ctx, r2.next) -- Visit1 (drives VISIT internally, rests here)
+  check("Visit1 advances into c0", r3.next == "c0")
+
+  local r4 = Engine.step(ctx, r3.next) -- c0 runs, rests at c3 or beyond (auto-descends)
+  check("c0 computed the REAL 2-step plan (Common needed first, then Cultivated)",
+    ctx.state.climbPlan ~= nil and #ctx.state.climbPlan.steps == 2,
+    ctx.state.climbPlan and #ctx.state.climbPlan.steps)
+  check("plan's steps are Forest x Wintry -> Common, then Common x Forest -> Cultivated",
+    ctx.state.climbPlan.steps[1].result == "Common" and ctx.state.climbPlan.steps[2].result == "Cultivated")
+end
+
+-- ---- Scenario: R9's target is a base leaf itself -- passes the
+--      reachability check trivially (buildPlan's alreadyOwned case has
+--      zero missingLeaves), seeds climbSteps normally so Climb can still
+--      pop it -- c0/reachedTarget is what actually recognizes "already
+--      banked" once the climb loop gets there, same as any other target. ----
+
+do
+  freshGraph()
+  local graph = synthGraph()
+  local world = FakeWorld.newBackend({ mutationGraph = graph })
+  world._fake.pureCensus.Forest = { purePrincesses = 1, pureDrones = 1 }
+
+  local ctx = Context.new(world, {
+    currentSite = { mode = "species" },
+    bank = {},
+    config = { targetSpecies = "Forest" }, -- Forest IS a base leaf
+  })
+
+  local r = Engine.step(ctx, "Mode")
+  check("R9 does not falsely reject a base-leaf target as unreachable",
+    not r.status:find("unreachable", 1, true), r.status)
+  check("R9 seeds climbSteps with the base-leaf target normally", #ctx.state.climbSteps == 1
+    and ctx.state.climbSteps[1] == "Forest")
+end
+
 print()
 if failures == 0 then
   print("All real-graph integration tests passed.")

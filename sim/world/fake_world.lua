@@ -713,18 +713,58 @@ function M.rainbowCollect(ctx)
 end
 
 -- ctx.world.speciesClimb(ctx) -- mutate toward ONE chosen target species
--- (ctx.state.config.targetSpecies), per the "Species Crossing" mode. Unlike
--- rainbowCollect this does NOT pick among candidates -- the target is fixed
--- by config; this just reports whether it's already banked (and seeds
--- climbSteps like rainbowCollect does, unless already banked).
+-- (ctx.state.config.targetSpecies), per the "Species Crossing" mode.
+-- Ported from legacy's mode dispatch (bee_keeper_manager.lua:3329-3331,
+-- 3335-3337): "species"/"mutation" mode single-target-driven climb, as
+-- opposed to rainbowCollect's pick-among-candidates search. Unlike
+-- rainbowCollect this does NOT pick among candidates -- the target is
+-- fixed by config.
+--
+-- REAL PATH (world.mutationGraph set): validates the configured target
+-- against the real graph -- reports it clearly if no owned leaf can ever
+-- reach it (matches R8/Reach/T7's own real-path treatment; previously
+-- this was the ONE Mode-dispatch method that never validated against the
+-- graph at all, silently "climbing toward" a species that could never
+-- actually be produced). Otherwise seeds ctx.state.climbSteps with just
+-- the target's name -- matching R8/T7's OWN convention exactly:
+-- climbSteps is a queue of TARGET NAMES (not pre-expanded plan steps);
+-- c0/buildSchedulerState is what computes the full topologically-ordered
+-- tree fresh, for whichever single target Climb pops next (see that
+-- method's own real-path branch). Re-deriving the plan here too would
+-- just be dead work thrown away the moment c0 runs.
+-- FALLBACK PATH (no graph): the earlier behavior, unchanged, for every
+-- seeded-world test that doesn't provide a real graph.
 function M.speciesClimb(ctx)
+  local world = ctx.world._fake
   local target = ctx.state.config and ctx.state.config.targetSpecies
   if not target then return "species_climb_no_target_configured" end
   ctx.state.target = target
+
   if isBanked(ctx, target) then
     ctx.state.climbSteps = {}
     return string.format("species target '%s' already banked", target)
   end
+
+  if world.mutationGraph then
+    local MG = require("core.nodes.mutation_graph_core")
+    local owned = ownedLeaves(ctx, world, world.mutationGraph)
+    -- Reachability check only (discards the tree -- c0 recomputes it for
+    -- real once Climb pops this target, same as R8/T7's own convention).
+    -- MUST use the same missingLeaves check rainbow_core.reachableTargets
+    -- does: a bare cost[target]~=nil is NOT sufficient, since
+    -- computeCosts treats every UNOWNED leaf as acquirable at a fixed
+    -- cost too -- cost[target] is non-nil for anything graph-connected
+    -- at all, owned or not. Only buildPlan's missingLeaves list actually
+    -- distinguishes "reachable from what we hold right now" from
+    -- "reachable in principle if we also went and got some other leaf."
+    local costs = MG.computeCosts(world.mutationGraph, owned)
+    local plan = MG.buildPlan(owned, target, costs)
+    if not plan.reachable or #plan.missingLeaves > 0 then
+      ctx.state.climbSteps = {}
+      return string.format("species target '%s' is unreachable from currently owned leaves", target)
+    end
+  end
+
   ctx.state.climbSteps = { target }
   return string.format("species climbing toward '%s'", target)
 end
