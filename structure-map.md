@@ -41,6 +41,13 @@ core/
   nodes/
     <chart-node-name>.lua        -- one file per mermaid node or tight cluster
     <chart-node-name>_test.lua   -- unit test co-located with its node file
+    nav_core.lua                 -- pure Nav geometry (distance/ordering),
+                                     ported from legacy bee_keeper_nav.lua's
+                                     non-hardware pieces; backs fake_world's
+                                     walkTo and cycle.lua's site ordering
+    cycle.lua                    -- Init->Cycle->Mode: the real multi-site
+                                     proximity-ordered sweep (mirrors legacy
+                                     runCycle), entered from Start
 sim/
   world/
     fake_world.lua      -- first world backend: honest per-slot/per-position
@@ -105,11 +112,33 @@ Minecraft backend is a drop-in with the same method names, no node changes.
   world-backend inventory method must cost one call per slot. See
   `docs/rainbow_traitmax_flow.md`'s "Cost model" section; `fake_world.lua`
   enforces this honestly via `stats.slotQueries`/`stats.moves` counters.
+- Movement costs real Manhattan distance, not a flat per-call counter.
+  `core/nodes/nav_core.lua` (pure geometry: `manhattanDistance`,
+  `orderByProximity`) backs `fake_world.lua`'s `walkTo` helper, which every
+  "walk to X" call site routes through — a call to the position the robot
+  is already at costs 0, matching real hardware's `gotoXZ` early-return.
+- The full diagram is entered at `Start`, not `Mode` — `core/nodes/cycle.lua`
+  (`Init → Cycle → Mode`) proximity-orders `ctx.state.config.sites` and runs
+  each site's `Mode` descent to a full rest before the once-per-sweep
+  bookkeeping (consolidate/restock/charge), mirroring legacy `runCycle`'s
+  multi-site loop. `ctx.state.currentSite` is set by `Cycle` per iteration,
+  not hand-seeded by the harness.
 - Genebank reserve (`minPrincesses`/`minDrones`) is inviolable capital — only
   `grow` jobs read the bank; every other job spends surplus only.
 - Breeding is directional: princess = allele1 (species A), drone = allele2
   (species B) — not symmetric.
 - Never `git push`; commit locally only when explicitly asked.
+
+## Known gaps in the current sim (see `core/world/interface.md`'s own
+"Known gaps" section for full detail)
+
+- **No real mutation-graph/donor-set planner** — Mode dispatch's R8/R9/T7
+  pick from a fixed species list, not a computed reachability fixpoint.
+- **No real bee genetics** — cargo/combine-pool bees are hand-seeded plain
+  data; no Mendelian crossing/mutation simulation exists yet.
+- **VISIT's `onNewBees` callback isn't a real parameter** — `Visit1`/`Visit2`
+  are two hardcoded copies, not one parameterized function (harmless with
+  only two call sites today).
 
 ## Extension points
 
