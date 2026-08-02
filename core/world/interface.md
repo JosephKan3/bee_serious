@@ -31,7 +31,7 @@ needs — never stash world-shaped data anywhere else.
 | `refuelFromHoneyBarrel(ctx)` | `honey` (VISIT subgraph) | `refuelFromHoneyBarrel()` | Ported from legacy `restockHoney` (`bee_keeper_manager.lua:2841`). Refills `ctx.state.honeyCount` from the honey barrel (one real walk + one slot scan). Returns a short status string. |
 | `discardSurplus(ctx)` | `disc` (VISIT subgraph) | `discardSurplus()` | Ported from legacy `dumpDiscards`/`partitionDiscards`/`cullBankedHybrids` (`bee_keeper_manager.lua:2555-2660`). Only called when `newb`'s pressure guard passes (`free < minFreeSlotsBeforeDiscard`). Trashes cargo hybrids every one of whose species alleles already has a self-sustaining pure set in `ctx.state.bank` (`purePrincesses>=1 and pureDrones>=1`); everything else is preserved. Returns a short status string. |
 | `rainbowCollect` / `speciesClimb` / `shortestMutatePathToPerfectAlleles` / `selectNextParentSpecies` / `getAllReachableSpecies` | `R8` / `R9` / `T7` / `Climb` / `Reach` (Mode dispatch) | see `core/nodes/mode.lua` | **REAL PATH** when `world.mutationGraph` is set (a `mutation_graph_core.build()` result): R8/Reach/T7 compute real target/donor-set selection via `rainbow_core.lua`/`traitmax_core.lua` over the actual AND-OR cost fixpoint (`mutation_graph_core.lua`, ported from legacy `bee_mutation_graph.lua`/`bee_rainbow.lua`/`bee_traitmax.lua` — closes the gap this table used to flag). **FALLBACK PATH** when `mutationGraph` is nil: the earlier simplified fixed species list (`world.reachableSpecies`) — kept for backward compatibility with every seeded-world test that doesn't provide a real graph. Populate `ctx.state.target`/`climbSteps`/`reachable`/`traitmaxPlan`. |
-| `buildSchedulerState` / `fetchJobParents` / `enqueueBreedingJob` / `targetSpeciesMetBankingReq` / `buildPerfectBeeBank` | `c0` / `fetchTrip` / `Enq1` / `Chk1` / `Bank` (S1 subgraph) | see `core/nodes/s1.lua` | `buildSchedulerState` (c0) computes a REAL topologically-ordered breeding plan via `mutation_graph_core.planBreedingTree` when `world.mutationGraph` is set (populates `ctx.state.climbPlan`), else falls back to the fixed `world.breedingSteps`/`baseSpecies`. `fetchJobParents` is the real storage trip: reuses persistent census-key indices (`world.workingSlotsByKey`/`bankSlotsByKey`) kept incrementally in sync by `depositToStorage`, only rescanning (real walk + N slot-queries) on a genuine cache miss. Real Manhattan-distance walk cost, not a flat counter. |
+| `buildSchedulerState` / `fetchJobParents` / `enqueueBreedingJob` / `targetSpeciesMetBankingReq` / `buildPerfectBeeBank` | `c0` / `fetchTrip` / `Enq1` / `Chk1` / `Bank` (S1 subgraph) | see `core/nodes/s1.lua` | `buildSchedulerState` (c0) computes a REAL topologically-ordered breeding plan via `mutation_graph_core.planBreedingTree` when `world.mutationGraph` is set (populates `ctx.state.climbPlan`), else falls back to the fixed `world.breedingSteps`/`baseSpecies`. `fetchJobParents` is the real storage trip: reuses persistent census-key indices (`world.workingSlotsByKey`/`bankSlotsByKey`) kept incrementally in sync by `depositToStorage`, only rescanning (real walk + N slot-queries) on a genuine cache miss. Real Manhattan-distance walk cost, not a flat counter. `enqueueBreedingJob` (Enq1) actually BREEDS a `mutate` job's offspring via `genetics_core.mate` against `world.mutationGraph`'s real recipe pairs when `world.mutationGraph` is set and parents are resident — a genuine Mendelian/mutation-roll outcome deposited into cargo, not just a recorded intent (see `genetics_core.lua`'s scope note: only the `species` trait is tracked through this bridge; other job types still only record intent). Falls back to intent-only recording with no `mutationGraph`. |
 | `selectNextTargetSpecies` / `computeWorkingTrait` / `selectImprintPrincess` / `selectIntroduceDrone` / `selectHomozygizeDrone` / `targetSpeciesBanked` / `crossbreedPerfectOntoTarget` | `Sel2` / `q1` / `q2` / `q4` / `q5` / `Chk2` / `Cross2` (S2 subgraph) | see `core/nodes/s2.lua` | Free in-memory selection over `ctx.state.combinePool` (hand-seeded genotype data — real cargo-genotype gathering + Mendelian breeding simulation isn't ported yet, see the "known gaps" note below). |
 
 ## Known gaps (not yet ported — see the audit this file's own history references)
@@ -48,12 +48,22 @@ needs — never stash world-shaped data anywhere else.
   `breedingSteps`/`baseSpecies`) still exists for worlds that don't set
   `mutationGraph` — every pre-existing seeded-world test keeps working
   unchanged.
-- **No real bee genetics.** Every cargo/combine-pool "bee" is a hand-written
-  plain table (species/trait fields set directly by a test/harness) — there is
-  no Mendelian crossing/mutation-roll simulation anywhere in `core/`/`sim/`
-  (legacy `bee_keeper_sim.lua:161-343`'s `crossRaw`/`mate`/`attemptMutation`
-  have no counterpart yet). `enqueueBreedingJob` only *records* a job/pairing
-  intent; nothing produces an actual offspring stack with computed alleles.
+- ~~**No real bee genetics.**~~ **PARTIALLY CLOSED.** `core/nodes/genetics_core.lua`
+  ports legacy `bee_keeper_sim.lua:161-343`'s `crossRaw`/`mate`/`attemptMutation`/
+  `applyMutation`, and `enqueueBreedingJob` (Enq1) now actually breeds a
+  `mutate` job's offspring via a real Mendelian mutation roll against
+  `world.mutationGraph`'s recipe pairs, depositing the result into cargo —
+  when `world.mutationGraph` is set and parents are resident. **Scope
+  narrowed, documented:** only the `species` trait is tracked through this
+  bridge (not full per-trait genotypes — fertility/speed/etc. would need
+  every other census/storage method in `fake_world.lua` to understand raw
+  genotypes instead of the simplified `{species,pure,alleles}` stack shape
+  already used throughout); and only S1's `mutate` job type breeds for real
+  (the other job types — grow/fix/convert/seedPrincess/seedDrone/growDrone —
+  still only record intent, since they cross same-species/carrier stock
+  where the "real" outcome is reserve bookkeeping, not a genuinely uncertain
+  mutation roll). S2's `imprint` combine-pool bees remain hand-seeded plain
+  data (a different, richer per-trait shape that this bridge doesn't cover).
 - **VISIT's `onNewBees` callback isn't a real parameter.** `Visit1`/`Visit2`
   (`core/nodes/s1.lua` / `s2.lua`) are two separate hardcoded copies of "drive
   VISIT to a leaf, then advance to a fixed next node," not one function

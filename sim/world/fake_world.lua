@@ -165,6 +165,15 @@ function M.new(opts)
     -- test keeps using the simplified fixed-list fallback (reachableSpecies/
     -- breedingSteps/baseSpecies) unchanged, so this is purely additive.
     mutationGraph = opts.mutationGraph,
+    -- Multiplier on mutation chance (models Forestry mutation-boosting
+    -- frames), consulted by enqueueBreedingJob's real-genetics path.
+    -- Default 1 (no boost) -- matches genetics_core.mate's own default.
+    mutationBoost = opts.mutationBoost or 1,
+    -- Symmetric princess|drone -> recipes index, lazily built once from
+    -- mutationGraph the first time enqueueBreedingJob needs it (see
+    -- genetics_core.buildMutationPairIndex) -- cached here so repeated
+    -- mutate jobs don't rebuild it every single time.
+    mutationPairIndex = nil,
     -- Species whose default templates carry a good allele per trait (T7's
     -- traitmax donor planning, core/nodes/traitmax_core.lua). Only
     -- consulted when mutationGraph is also set.
@@ -963,20 +972,94 @@ function M.fetchJobParents(ctx)
   return string.format("fetched %s + %s from %s/%s", spec.pKey, spec.dKey, a.pos, b.pos)
 end
 
+-- Converts a genetics_core raw genotype (only the "species" trait is
+-- tracked in this bridge -- see M.enqueueBreedingJob's scope note) back
+-- into this world's simplified stack shape ({name, species, pure,
+-- alleles}), so real breeding results can re-enter the existing
+-- storage/census system without requiring every other method in this
+-- file to understand full raw genotypes.
+local function rawGenotypeToStack(raw, isPrincess)
+  local activeName = raw.species.active.name
+  local inactiveName = raw.species.inactive.name
+  local pure = (activeName == inactiveName)
+  return {
+    name = isPrincess and "forestry:bee_princess" or "forestry:bee_drone",
+    species = activeName,
+    pure = pure,
+    alleles = pure and nil or { activeName, inactiveName },
+    size = isPrincess and 1 or 1,
+    analyzed = true,
+  }
+end
+
+-- Builds a pure raw genotype (genetics_core shape) for a plain species
+-- name -- this bridge only tracks the "species" trait (see
+-- M.enqueueBreedingJob's scope note), so a "pure Forest" input is simply
+-- { species = { active = Forest, inactive = Forest } }.
+local function pureRawGenotype(speciesName)
+  local sp = { name = speciesName, uid = "sim." .. speciesName:lower() }
+  return { species = { active = sp, inactive = sp } }
+end
+
 -- ctx.world.enqueueBreedingJob(ctx) -- Enq1 AND Enq2 both call this (shared
 -- swapQueen+swapDrone concept, ported from legacy's executeJobAtApiary).
 -- The two callers populate different ctx.state shapes -- S1's
 -- ctx.state.currentJob (a scheduler job table) vs. S2's
 -- ctx.state.imprintPrincess/imprintDrone (selected genotypes) -- so this
 -- records whichever is present rather than assuming one shape.
+--
+-- REAL GENETICS (S1/`mutate` jobs only, opt-in via world.mutationGraph):
+-- when the current job is a `mutate` (the only job type with two DIFFERENT
+-- named parent species -- see s1_scheduler_core.lua), this actually rolls
+-- the mating via genetics_core.mate against world.mutationGraph's real
+-- recipe pairs, and deposits the resulting offspring into cargo as real
+-- breeding output -- not just a recorded intent. SCOPE NOTE (documented,
+-- deliberate): only the "species" trait is tracked through this bridge
+-- (see rawGenotypeToStack/pureRawGenotype above) -- full per-trait
+-- genotype tracking through the storage/census layer (fertility, speed,
+-- etc.) would require every other method in this file to understand raw
+-- genotypes instead of the simplified {species,pure,alleles} stack shape
+-- already used throughout, which is out of scope for closing this one
+-- gap. Other job types (grow/fix/convert/seedPrincess/seedDrone/
+-- growDrone) still only record intent -- they cross same-species or
+-- carrier stock where the "real" outcome is more about reserve
+-- bookkeeping than a genuinely uncertain mutation roll, and adding them
+-- doesn't demonstrate anything mate() doesn't already cover.
 function M.enqueueBreedingJob(ctx)
   local world = ctx.world._fake
   local site = ctx.state.currentSite
   local key = site and world._posKey(site.x, site.z) or "unknown"
 
   if ctx.state.currentJob then
-    world.apiarySlots[key] = { job = ctx.state.currentJob, parentsReady = ctx.state.parentsReady }
-    return string.format("enqueued %s at %s", ctx.state.currentJob.type, key)
+    local job = ctx.state.currentJob
+    local slot = { job = job, parentsReady = ctx.state.parentsReady }
+
+    if world.mutationGraph and job.type == "mutate" and ctx.state.parentsReady then
+      local Genetics = require("core.nodes.genetics_core")
+      world.mutationPairIndex = world.mutationPairIndex or Genetics.buildMutationPairIndex(world.mutationGraph)
+      local princessRaw = pureRawGenotype(job.princess)
+      local droneRaw = pureRawGenotype(job.drone)
+      local offspringRaw = Genetics.mate({ "species" }, princessRaw, droneRaw, world.mutationPairIndex, nil, world.mutationBoost or 1)
+      local offspringStack = rawGenotypeToStack(offspringRaw, true)
+
+      local dest = firstFreeSlot(world.cargo, world.cargoSize)
+      if dest then
+        world.cargo[dest] = offspringStack
+        ctx.state.cargo[dest] = offspringStack
+        slot.bredOffspring = offspringStack
+        world.apiarySlots[key] = slot
+        return string.format("enqueued mutate %s x %s at %s -- bred real offspring: %s (pure=%s)",
+          job.princess, job.drone, key, offspringStack.species, tostring(offspringStack.pure))
+      end
+      slot.bredOffspring = offspringStack
+      slot.offspringLost = "cargo full"
+      world.apiarySlots[key] = slot
+      return string.format("enqueued mutate %s x %s at %s -- bred offspring but cargo was full (lost)",
+        job.princess, job.drone, key)
+    end
+
+    world.apiarySlots[key] = slot
+    return string.format("enqueued %s at %s", job.type, key)
   end
 
   if ctx.state.imprintPrincess or ctx.state.imprintDrone then

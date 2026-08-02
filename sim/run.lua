@@ -155,3 +155,18 @@ print(string.format("apiaries visited: %d", (function()
   for _ in pairs(ctx.state.apiaries or {}) do n = n + 1 end
   return n
 end)()))
+print(string.format("bred offspring this run: %s", (function()
+  -- enqueueBreedingJob (Enq1) actually breeds real offspring for `mutate`
+  -- jobs via genetics_core.mate when a real mutationGraph is set and both
+  -- parents were resident -- see core/nodes/genetics_core.lua and
+  -- genetics_integration_test.lua for scenarios that reliably reach this
+  -- (this particular demo run may or may not have reached a mutate job,
+  -- depending on which real donor/rainbow path the fixpoint picked).
+  for _, slot in pairs(world._fake.apiarySlots) do
+    if slot.bredOffspring then
+      return string.format("yes -- species=%s pure=%s", tostring(slot.bredOffspring.species),
+        tostring(slot.bredOffspring.pure))
+    end
+  end
+  return "none this run (see genetics_integration_test.lua for a scenario that reliably reaches one)"
+end)()))

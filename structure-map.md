@@ -56,6 +56,9 @@ core/
                                      target selection, from bee_rainbow.lua
     traitmax_core.lua            -- real donor-set set-cover planning, from
                                      bee_traitmax_mutation.lua/bee_traitmax.lua
+    genetics_core.lua            -- real Mendelian crossing/mutation rolls,
+                                     from bee_keeper_sim.lua's genetics
+                                     section; wired into enqueueBreedingJob
 sim/
   world/
     fake_world.lua      -- first world backend: honest per-slot/per-position
@@ -147,8 +150,12 @@ Minecraft backend is a drop-in with the same method names, no node changes.
   — nil-safe fallback to the earlier fixed-list behavior for every
   pre-existing seeded-world test). `sim/run.lua` loads the real committed
   `legacy/bee_mutations.dat`.
-- **No real bee genetics** — cargo/combine-pool bees are hand-seeded plain
-  data; no Mendelian crossing/mutation simulation exists yet.
+- ~~**No real bee genetics**~~ **PARTIALLY CLOSED.** `core/nodes/genetics_core.lua`
+  (real Mendelian crossing/mutation rolls) is wired into `enqueueBreedingJob`
+  for S1's `mutate` job type when `world.mutationGraph` is set — real
+  offspring, not just recorded intent. Scope narrowed: only the `species`
+  trait is tracked (not full per-trait genotypes), and S2's combine-pool
+  bees remain hand-seeded (see `core/world/interface.md`'s fuller note).
 - **VISIT's `onNewBees` callback isn't a real parameter** — `Visit1`/`Visit2`
   are two hardcoded copies, not one parameterized function (harmless with
   only two call sites today).
