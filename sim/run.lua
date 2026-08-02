@@ -122,21 +122,25 @@ local world = FakeWorld.newBackend({
   combinePools = { Common = combinePool },
 })
 
--- Seed EVERY base leaf as owned pure stock, BOTH in the census (what the
--- scheduler/target-selector reads) AND as real physical stock in the
--- working store (what fetchJobParents actually pulls from) -- both are
--- required, or a job can be planned but never fetched. Also gives each
--- leaf a healthy drone reserve (12, above the scheduler's default
--- minDrones=8) so the very first job is a real `mutate`, not a `grow`
+-- Seed EVERY base leaf as owned pure stock, as REAL PHYSICAL STOCK in the
+-- working store (what fetchJobParents actually pulls from). world.pureCensus
+-- is NOT hand-set separately anymore -- Scan (core/world/interface.md's
+-- scanAllStorage) now rebuilds the real P/D/V/W census from this physical
+-- stock itself (a genuine fix, not a demo-only shortcut: previously
+-- pureCensus was seeded by hand to {3,12} while only 1 physical princess
+-- stack existed, which the scheduler correctly refused to ever spend
+-- toward a mutation once Scan started deriving census honestly from real
+-- stock instead of trusting the hand-set numbers -- a real bug this
+-- Scan fix surfaced). Princess stack size 3 (above minPrincesses=1) and
+-- drone stack size 12 (above minDrones=8) give the scheduler real surplus
+-- to spend, so the very first job is a real `mutate`, not a `grow`
 -- bootstrapping step (see s1_scheduler_core.lua's tier logic).
 if realGraph then
   local workingKey = world._fake._posKey(world._fake.storagePositions[1].x, world._fake.storagePositions[1].z)
   local slot = 1
   for leaf in pairs(realGraph.leaves) do
-    world._fake.pureCensus[leaf] = { purePrincesses = 3, pureDrones = 12 }
-
-    local princessStack = { name = "forestry:bee_princess", species = leaf, pure = true, size = 1, analyzed = true }
-    local droneStack = { name = "forestry:bee_drone", species = leaf, pure = true, size = 64, analyzed = true }
+    local princessStack = { name = "forestry:bee_princess", species = leaf, pure = true, size = 3, analyzed = true }
+    local droneStack = { name = "forestry:bee_drone", species = leaf, pure = true, size = 12, analyzed = true }
     world._fake.storageSlots[workingKey][slot] = princessStack
     world._fake.workingSlotsByKey["P:" .. leaf] = { { pos = "working", stack = princessStack, slot = slot } }
     slot = slot + 1

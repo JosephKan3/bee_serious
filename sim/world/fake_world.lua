@@ -341,40 +341,102 @@ function M.initializeInventory(ctx)
   return string.format("cargo scanned: %d/%d slots occupied", occupied, world.cargoSize)
 end
 
--- ctx.world.scanAllStorage(ctx) -- visits every storage position, per-slot.
--- Populates ctx.state.storage.slotsByKey (species -> list of {x,z,slot})
--- and ctx.state.storage.census (species -> occupied-slot count). This is
--- the EXPENSIVE case the cost model warns about: one move per position,
--- one query per slot in that position, no shortcut available.
+-- ctx.world.scanAllStorage(ctx) -- visits every storage AND bank position,
+-- per-slot, and builds the REAL P/D/V/W census (pure princess/drone
+-- counts, hybrid carrier counts) -- ported from legacy's newCensus/
+-- scanStorageCensus (bee_keeper_manager.lua:1157-1213), not just an
+-- occupied-slot counter. This is the EXPENSIVE case the cost model warns
+-- about: one move per position, one query per slot in that position, no
+-- shortcut available.
+--
+-- REBUILDS (self-heals) world.pureCensus/carrierCensus/carrierDroneCensus
+-- and world.workingSlotsByKey/bankSlotsByKey from the REAL current
+-- storage contents -- the same fields depositToStorage/fetchJobParents
+-- already maintain incrementally on every deposit/pull (see those
+-- methods' own header notes). Matches legacy's own documented
+-- convention: "the first full scan builds [the cache], and a periodic
+-- full re-scan self-heals any missed delta" (bee_keeper_manager.lua:1234
+-- 's comment on M.censusApplyStack). Bank slots are tagged (mirrors
+-- legacy's `isBank` flag) so fetchJobParents' bank-skip rule (only `grow`
+-- may draw the bank) still works after a fresh scan, same as before.
+--
+-- ctx.state.storage.{slotsByKey,census} (species -> list of {x,z,slot} /
+-- species -> occupied-slot count) is ALSO still populated, unchanged in
+-- shape, for any caller that only wants a simple occupancy view (e.g.
+-- sim/run.lua's snapshot printout) -- this is a real by-product of the
+-- same walk, not a separate cost.
 function M.scanAllStorage(ctx)
   local world = ctx.world._fake
   local slotsByKey, census = {}, {}
   local totalOccupied, totalSlots = 0, 0
 
-  -- Real proximity-ordered walk between storage positions, not a flat
-  -- "+1 per position" placeholder -- see walkTo's header note.
-  local orderedPositions = NavCore.orderByProximity(world.storagePositions, world.navPos.x, world.navPos.z)
-  for _, pos in ipairs(orderedPositions) do
-    walkTo(world, pos.x, pos.z)
-    local key = world._posKey(pos.x, pos.z)
-    local slots = world.storageSlots[key] or {}
-    for slot = 1, world.storageSlotCount do
-      world.stats.slotQueries = world.stats.slotQueries + 1 -- one getStackInSlot-equivalent
-      totalSlots = totalSlots + 1
-      local stack = slots[slot]
-      if stack then
-        totalOccupied = totalOccupied + 1
-        local species = stack.species or stack.name
-        slotsByKey[species] = slotsByKey[species] or {}
-        table.insert(slotsByKey[species], { x = pos.x, z = pos.z, slot = slot })
-        census[species] = (census[species] or 0) + 1
+  local freshPure, freshCarrier, freshCarrierDrone = {}, {}, {}
+  local freshWorkingIndex, freshBankIndex = {}, {}
+  local freshBankCensus = {} -- bank-ONLY pure counts, for depositToStorage's room check
+
+  local function scanStore(positions, isBank, indexOut)
+    local ordered = NavCore.orderByProximity(positions, world.navPos.x, world.navPos.z)
+    for _, pos in ipairs(ordered) do
+      walkTo(world, pos.x, pos.z)
+      local key = world._posKey(pos.x, pos.z)
+      local slotMap = isBank and world.bankSlots[key] or world.storageSlots[key]
+      local slotCount = isBank and world.bankSlotCount or world.storageSlotCount
+      slotMap = slotMap or {}
+      for slot = 1, slotCount do
+        world.stats.slotQueries = world.stats.slotQueries + 1 -- one getStackInSlot-equivalent
+        totalSlots = totalSlots + 1
+        local stack = slotMap[slot]
+        if stack then
+          totalOccupied = totalOccupied + 1
+
+          -- Simple occupancy view (ctx.state.storage), unchanged shape.
+          local simpleKey = stack.species or stack.name
+          slotsByKey[simpleKey] = slotsByKey[simpleKey] or {}
+          table.insert(slotsByKey[simpleKey], { x = pos.x, z = pos.z, slot = slot })
+          census[simpleKey] = (census[simpleKey] or 0) + 1
+
+          -- Real P/D/V/W census, mirroring legacy's newCensus.add exactly:
+          -- pure counts fold bank+working together (so the scheduler's
+          -- surplus math is unchanged); carrier (hybrid) counts are
+          -- separate; a bank slot is tagged so fetchTrip's bank-skip rule
+          -- still applies to it after this rebuild.
+          local isPrincess = stack.name and stack.name:find("princess") ~= nil
+          if stack.pure then
+            local sp = stack.species or stack.name
+            local role = isPrincess and "purePrincesses" or "pureDrones"
+            local rec = freshPure[sp] or { purePrincesses = 0, pureDrones = 0 }
+            rec[role] = rec[role] + (stack.size or 1)
+            freshPure[sp] = rec
+            if isBank then
+              local bankRec = freshBankCensus[sp] or { purePrincesses = 0, pureDrones = 0 }
+              bankRec[role] = bankRec[role] + (stack.size or 1)
+              freshBankCensus[sp] = bankRec
+            end
+          else
+            local carrierMap = isPrincess and freshCarrier or freshCarrierDrone
+            for _, allele in ipairs(stack.alleles or {}) do
+              carrierMap[allele] = (carrierMap[allele] or 0) + (stack.size or 1)
+            end
+          end
+          indexAdd(indexOut, isBank and "bank" or "working", slot, stack)
+        end
       end
     end
   end
 
+  scanStore(world.storagePositions, false, freshWorkingIndex)
+  scanStore(world.bankPositions, true, freshBankIndex)
+
+  world.pureCensus = freshPure
+  world.carrierCensus = freshCarrier
+  world.carrierDroneCensus = freshCarrierDrone
+  world.workingSlotsByKey = freshWorkingIndex
+  world.bankSlotsByKey = freshBankIndex
+  world.bankCensus = freshBankCensus
+
   ctx.state.storage = { slotsByKey = slotsByKey, census = census }
   return string.format("storage scanned: %d position(s), %d/%d slots occupied",
-    #world.storagePositions, totalOccupied, totalSlots)
+    #world.storagePositions + #world.bankPositions, totalOccupied, totalSlots)
 end
 
 -- ctx.world.visitAllApiaries(ctx) -- visits every apiary once: extracts any

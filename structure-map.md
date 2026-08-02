@@ -158,9 +158,24 @@ Minecraft backend is a drop-in with the same method names, no node changes.
   offspring, not just recorded intent, either way. Scope narrowed: only
   the `species` trait is tracked (not full per-trait genotypes); see
   `core/world/interface.md`'s fuller note.
-- **VISIT's `onNewBees` callback isn't a real parameter** — `Visit1`/`Visit2`
-  are two hardcoded copies, not one parameterized function (harmless with
-  only two call sites today).
+- ~~**VISIT's `onNewBees` callback isn't a real parameter**~~ **CLOSED.**
+  `Visit1`/`Visit2` both call one shared `Visit.runToRest` driver
+  (`core/nodes/visit.lua`) — see that module's own header note (the
+  "callback" framing itself didn't apply: `chooseParentsMutate`/
+  `chooseParentsImprint` were design-doc names, never actual legacy
+  functions, for what S1's/S2's own node chains already do on pop-back).
+- ~~**Scan only counted occupied slots**~~ **CLOSED.** `scanAllStorage`
+  now rebuilds the REAL P/D/V/W census (`world.pureCensus`/`carrierCensus`/
+  `carrierDroneCensus`/`workingSlotsByKey`/`bankSlotsByKey`/`bankCensus`)
+  from actual physical storage/bank contents, ported from legacy
+  `newCensus` — previously Scan only tracked a simple occupied-slot
+  counter nothing downstream actually read; the real census was
+  maintained separately (only incrementally, by `depositToStorage`), so
+  Scan's own work was disconnected from what the scheduler consumes.
+  Fixing this surfaced a real pre-existing bug in `sim/run.lua`'s demo
+  seeding (hand-set `pureCensus` values that didn't match physical
+  stock — harmless only because nothing previously re-derived census
+  from reality to catch the mismatch); fixed alongside this change.
 
 ## Extension points
 
