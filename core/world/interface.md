@@ -64,12 +64,17 @@ needs — never stash world-shaped data anywhere else.
   where the "real" outcome is reserve bookkeeping, not a genuinely uncertain
   mutation roll). S2's `imprint` combine-pool bees remain hand-seeded plain
   data (a different, richer per-trait shape that this bridge doesn't cover).
-- **VISIT's `onNewBees` callback isn't a real parameter.** `Visit1`/`Visit2`
-  (`core/nodes/s1.lua` / `s2.lua`) are two separate hardcoded copies of "drive
-  VISIT to a leaf, then advance to a fixed next node," not one function
-  parameterized by which chooser runs after a visit, per the design doc's
-  `visitApiary(onNewBees)` signature. Harmless today (only two call sites);
-  would need addressing if a third variant is ever needed.
+- ~~**VISIT's `onNewBees` callback isn't a real parameter.**~~ **CLOSED,
+  with a scope correction.** The literal duplication (`Visit1`/`Visit2` each
+  hand-rolling the same "drive VISIT to a leaf via `Engine.step` in a loop"
+  code) is gone -- both now call one shared `Visit.runToRest(ctx, "ex")`
+  (`core/nodes/visit.lua`). The "callback parameter" framing itself doesn't
+  apply, though: `chooseParentsMutate`/`chooseParentsImprint` were never
+  actual legacy functions to begin with -- they're design-doc NAMES for
+  what S1's/S2's own registered node chains (`core/nodes/s1.lua`/`s2.lua`)
+  already do once VISIT pops back to them via each caller's own `children`
+  wiring, not something that needs threading through `visit.lua` as a
+  literal function value.
 
 ## Backends
 

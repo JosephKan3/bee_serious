@@ -17,15 +17,50 @@
 
   `onNewBees` (the mermaid subgraph's parameter — chooseParentsMutate for the
   climb loop, chooseParentsImprint for the spread loop, a no-op for Init) is
-  NOT wired here. Per the chart, `newb`'s three branches are honey/insert/
-  discard; what happens on the "ok, no pressure" pop is the CALLER's
-  concern (the next node the popped stack resumes into), not newb's own
-  children. This file only registers VISIT's five internal nodes.
+  NOT wired here as a literal callback. NOTE ON SCOPE (documented,
+  deliberate): neither `chooseParentsMutate` nor `chooseParentsImprint` is
+  an actual legacy function — those are design-doc NAMES for what S1/S2
+  (core/nodes/s1.lua's/s2.lua's own registered node chains) already do
+  once VISIT pops back to them. Per the chart, `newb`'s three branches are
+  honey/insert/discard; what happens on the "ok, no pressure" pop is the
+  CALLER's concern (the next node the popped stack resumes into, wired via
+  each caller's own `children`), not newb's own children or a callback
+  parameter threaded through this file. This file only registers VISIT's
+  five internal nodes.
+
+  M.runToRest(ctx, startName) is the ONE shared "drive VISIT to a rest"
+  driver — the actual concrete duplication the design doc's Gap #2 calls
+  out (three near-identical extract/scan/honey clusters in the original
+  sketch) is this loop, which core/nodes/s1.lua's Visit1 and
+  core/nodes/s2.lua's Visit2 both need. Exporting it here, once, instead
+  of each caller hand-rolling its own copy of the same while-loop.
 --]]
 
 local Registry = require("core.engine.registry")
+local Engine = require("core.engine.engine")
 local G = require("core.engine.guards")
 local VG = require("core.nodes.visit_guards")
+
+local M = {}
+
+-- Drives the VISIT subgraph (ex -> ... -> a VISIT leaf) via Engine.step in
+-- a loop, starting from `startName` (always "ex" in practice — every
+-- caller enters VISIT the same way). Returns the number of internal steps
+-- taken. Shared by Visit1 (core/nodes/s1.lua) and Visit2 (core/nodes/s2.lua)
+-- so the loop body exists exactly once, not duplicated per caller.
+function M.runToRest(ctx, startName)
+  local steps = 0
+  local name = startName
+  while name do
+    local result = Engine.step(ctx, name)
+    steps = steps + 1
+    name = result.next
+    if steps > 32 then -- guards a mis-wired VISIT cycle; VISIT has 5 nodes
+      error("visit.runToRest: VISIT sub-traversal exceeded 32 steps -- check visit.lua for a cycle")
+    end
+  end
+  return steps
+end
 
 Registry.define({
   name = "ex",
@@ -64,3 +99,5 @@ Registry.define({
   run = function(ctx) return ctx.world.discardSurplus(ctx) end,
   -- leaf: pops to caller, per Gap #1.
 })
+
+return M

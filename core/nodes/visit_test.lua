@@ -13,6 +13,7 @@ package.path = "./?.lua;" .. package.path
 
 local Registry = require("core.engine.registry")
 local Engine = require("core.engine.engine")
+local Visit = require("core.nodes.visit")
 
 local failures = 0
 local function check(name, cond, detail)
@@ -146,6 +147,53 @@ for _, leafName in ipairs({ "ins", "honey", "disc" }) do
   local result = Engine.step(ctx, leafName)
   check(leafName .. " is a leaf (no next)", result.next == nil)
   check(leafName .. " ran its own world call", calls[1] == leafName)
+end
+
+-- ---- Visit.runToRest: the shared driver Visit1/Visit2 both call ----
+
+do
+  -- Room to spare, honey ok -> ex -> newb -> rests (2 internal steps).
+  freshRegistry()
+  local calls = {}
+  local ctx = {
+    world = stubWorld(calls),
+    state = {
+      cargoSize = 10, cargo = {},
+      honeyCount = 5,
+      config = { minFreeSlotsBeforeDiscard = 3 },
+    },
+  }
+  local steps = Visit.runToRest(ctx, "ex")
+  check("runToRest drives ex then newb (2 steps) when there's room and honey", steps == 2,
+    "steps=" .. steps)
+  check("runToRest actually ran both world calls in order", calls[1] == "ex" and calls[2] == "newb")
+end
+
+do
+  -- Cargo full -> ex routes straight to ins -> rests (2 internal steps).
+  freshRegistry()
+  local calls = {}
+  local ctx = {
+    world = stubWorld(calls),
+    state = { cargoSize = 2, cargo = { [1] = { name = "a" }, [2] = { name = "b" } }, config = {} },
+  }
+  local steps = Visit.runToRest(ctx, "ex")
+  check("runToRest drives ex then ins (2 steps) when cargo starts full", steps == 2, "steps=" .. steps)
+  check("runToRest ran ex then ins in order", calls[1] == "ex" and calls[2] == "ins")
+end
+
+do
+  -- No honey -> ex -> newb -> honey -> rests (3 internal steps).
+  freshRegistry()
+  local calls = {}
+  local ctx = {
+    world = stubWorld(calls),
+    state = { cargoSize = 10, cargo = {}, honeyCount = 0, config = { minFreeSlotsBeforeDiscard = 3 } },
+  }
+  local steps = Visit.runToRest(ctx, "ex")
+  check("runToRest drives ex->newb->honey (3 steps) when out of honey", steps == 3, "steps=" .. steps)
+  check("runToRest ran all three world calls in order",
+    calls[1] == "ex" and calls[2] == "newb" and calls[3] == "honey")
 end
 
 print()

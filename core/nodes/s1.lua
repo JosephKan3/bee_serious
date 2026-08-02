@@ -47,30 +47,25 @@
 --]]
 
 local Registry = require("core.engine.registry")
-local Engine = require("core.engine.engine")
 local G = require("core.engine.guards")
+local Visit = require("core.nodes.visit")
 local Scheduler = require("core.nodes.s1_scheduler_core")
 local ParentSpec = require("core.nodes.s1_parent_spec")
 local Fetch = require("core.nodes.s1_fetch")
 
 -- ---------------------------------------------------------------------
 -- Visit1: drives the whole VISIT subgraph (core/nodes/visit.lua) as one
--- macro-step, then always proceeds into S1's entry (c0).
+-- macro-step via the shared Visit.runToRest driver (see that module's own
+-- header note -- this is the "onNewBees" slot the design doc describes,
+-- concretely: whatever S1's OWN node chain does once this pops back to
+-- it, not a callback threaded through visit.lua), then always proceeds
+-- into S1's entry (c0).
 -- ---------------------------------------------------------------------
 
 Registry.define({
   name = "Visit1",
   run = function(ctx)
-    local steps = 0
-    local name = "ex"
-    while name do
-      local result = Engine.step(ctx, name)
-      steps = steps + 1
-      name = result.next
-      if steps > 32 then -- guards a mis-wired VISIT cycle; VISIT has 5 nodes
-        error("Visit1: VISIT sub-traversal exceeded 32 steps -- check visit.lua for a cycle")
-      end
-    end
+    local steps = Visit.runToRest(ctx, "ex")
     return string.format("visitApiary complete (%d internal step(s))", steps)
   end,
   children = { { to = "c0", guard = G.always } },

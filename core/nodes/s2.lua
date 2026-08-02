@@ -26,12 +26,14 @@
     - Chk2: pure DECISION node, leaf on "not yet" (Gap #1 pop, same as
       Chk1) -- next tick's Reach naturally redescends into Sel2 while
       state still calls for it.
-    - Visit2: same nested-VISIT-traversal pattern as Visit1.
+    - Visit2: drives VISIT via the SAME shared Visit.runToRest driver
+      Visit1 uses (core/nodes/visit.lua) -- not just a similar pattern,
+      the identical function.
 --]]
 
 local Registry = require("core.engine.registry")
-local Engine = require("core.engine.engine")
 local G = require("core.engine.guards")
+local Visit = require("core.nodes.visit")
 local Select = require("core.nodes.s2_pair_select")
 
 Registry.define({
@@ -48,16 +50,7 @@ Registry.define({
 Registry.define({
   name = "Visit2",
   run = function(ctx)
-    local steps = 0
-    local name = "ex"
-    while name do
-      local result = Engine.step(ctx, name)
-      steps = steps + 1
-      name = result.next
-      if steps > 32 then
-        error("Visit2: VISIT sub-traversal exceeded 32 steps -- check visit.lua for a cycle")
-      end
-    end
+    local steps = Visit.runToRest(ctx, "ex")
     return string.format("visitApiary complete (%d internal step(s))", steps)
   end,
   children = { { to = "q1", guard = G.always } },
