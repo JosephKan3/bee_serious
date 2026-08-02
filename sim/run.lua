@@ -11,14 +11,14 @@
   -> S2 (chooseParentsImprint) -> Enq2 -> Chk2 -> Cross2 -- see
   core/nodes/{init_scan,cycle,mode,visit,s1,s2}.lua.
 
-  This run demonstrates TWO apiary sites in TRAITMAX mode, seeded far
-  apart so the proximity-ordered sweep and real Manhattan-distance
-  movement costs are visible in the printed move/slot-query counters, not
-  just asserted in a test. The perfect-bee species is already banked (T11
-  true) for both sites, so each site's Mode descent skips straight
-  through the climb loop into the spread loop, imprinting one trait
-  before resting at Chk2 (not yet fully perfected after one pass -- the
-  next real-world tick's Cycle/Mode/Reach/Sel2 would continue it).
+  This run demonstrates a RAINBOW-mode site backed by the REAL committed
+  mutation graph (legacy/bee_mutations.dat -- the actual 538-mutation GTNH
+  dataset, loaded via core/nodes/mutation_graph_core.lua), plus a second
+  TRAITMAX-mode site seeded far apart so the proximity-ordered sweep and
+  real Manhattan-distance movement costs are visible in the printed
+  move/slot-query counters, not just asserted in a test. R8 picks the
+  real shallowest-unbanked-first target over the real graph (not a fixed
+  species list) -- see fake_world.lua's `mutationGraph` opt-in path.
 
   Usage:
     lua sim/run.lua
@@ -39,6 +39,7 @@ package.path = "./?.lua;" .. package.path
 local Engine = require("core.engine.engine")
 local Context = require("core.state.context")
 local FakeWorld = require("sim.world.fake_world")
+local MG = require("core.nodes.mutation_graph_core")
 
 -- Registers every node in the full diagram. Requiring each file is
 -- enough -- they call Registry.define at load time.
@@ -49,9 +50,23 @@ require("core.nodes.s1")
 require("core.nodes.s2")
 require("core.nodes.cycle")
 
--- Two traitmax sites, seeded FAR apart (0,0) and (30,0), plus a storage
--- position off to the side -- makes the proximity-ordering and real
--- movement cost visible in the printed trace, not just asserted in tests.
+-- Load the REAL committed mutation graph (538 mutations, 18 base leaves --
+-- see mutation_graph_core_test.lua's own real-data validation). Falls
+-- back to nil (fake_world's simplified fixed-list path) if the file isn't
+-- found relative to cwd, so this demo still runs from any working directory.
+local realGraph
+do
+  local f = io.open("legacy/bee_mutations.dat", "r")
+  if f then
+    local serialized = f:read("*a"); f:close()
+    local ok, g = pcall(MG.parse, serialized)
+    if ok then realGraph = g end
+  end
+end
+
+-- Two sites: a RAINBOW site (real graph, real target selection) and a
+-- TRAITMAX site (spread loop demo), seeded FAR apart so the proximity-
+-- ordering and real movement cost are visible in the printed trace.
 local combinePool = {
   { _princess = true, species = { active = "Common", inactive = "Y" }, size = { active = "bad", inactive = "bad" } },
   { _princess = false, species = { active = "Common", inactive = "Y" }, size = { active = "bad", inactive = "bad" } },
@@ -60,15 +75,26 @@ local combinePool = {
 local world = FakeWorld.newBackend({
   apiaries = {}, -- Init's own apiary walk isn't the focus of this demo
   storagePositions = { { x = -5, z = 0 } },
-  reachableSpecies = { "Common" },
+  mutationGraph = realGraph, -- nil-safe: fake_world falls back to reachableSpecies if this is nil
+  reachableSpecies = { "Common" }, -- fallback list, only consulted if realGraph didn't load
   combineTraitOrder = { "size" },
   combineIsGood = function(_, v) return v == "good" end,
   combineSpeciesKey = function(v) return v end,
   combinePools = { Common = combinePool },
 })
 
+-- Seed a few base leaves as owned pure stock so R8 has real base species
+-- to build from (matches the real graph's actual leaf names -- see
+-- mutation_graph_core_test.lua's "real graph has 18 leaf species" check).
+if realGraph then
+  for leaf in pairs(realGraph.leaves) do
+    world._fake.pureCensus[leaf] = { purePrincesses = 1, pureDrones = 1 }
+    break -- just one base leaf is enough to demonstrate real target selection
+  end
+end
+
 local ctx = Context.new(world, {
-  bank = { Common = { purePrincesses = 1, pureDrones = 8 } }, -- T11 sees this as already banked
+  bank = { Common = { purePrincesses = 1, pureDrones = 8 } }, -- T11 sees this as already banked (traitmax site)
   config = {
     perfectSpecies = "Common", minFreeSlotsBeforeDiscard = 3, extractReserve = 3,
     -- Cycle proximity-orders these from wherever Init left the robot --
@@ -76,12 +102,15 @@ local ctx = Context.new(world, {
     -- sweep isn't just visiting config-list order.
     sites = {
       { name = "siteFar", x = 30, z = 0, mode = "traitmax", output = {} },
-      { name = "siteNear", x = 2, z = 0, mode = "traitmax", output = {} },
+      { name = "siteNear", x = 2, z = 0, mode = "rainbow", output = {} },
     },
   },
 })
 
-print("=== Modular sim runner -- full diagram, multi-site proximity sweep ===")
+print("=== Modular sim runner -- full diagram, real mutation graph, multi-site sweep ===")
+print(string.format("real graph loaded: %s", realGraph and
+  string.format("yes (%d leaves)", (function() local n = 0; for _ in pairs(realGraph.leaves) do n = n + 1 end; return n end)())
+  or "no (falling back to fixed reachableSpecies list)"))
 print()
 
 local startName = "Start"

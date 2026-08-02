@@ -48,6 +48,14 @@ core/
     cycle.lua                    -- Init->Cycle->Mode: the real multi-site
                                      proximity-ordered sweep (mirrors legacy
                                      runCycle), entered from Start
+    mutation_graph_core.lua      -- the real AND-OR fixpoint breeding-tree
+                                     planner, ported from legacy
+                                     bee_mutation_graph.lua; backs R8/Reach/
+                                     T7/c0 when world.mutationGraph is set
+    rainbow_core.lua             -- real reachability + shallowest-first
+                                     target selection, from bee_rainbow.lua
+    traitmax_core.lua            -- real donor-set set-cover planning, from
+                                     bee_traitmax_mutation.lua/bee_traitmax.lua
 sim/
   world/
     fake_world.lua      -- first world backend: honest per-slot/per-position
@@ -132,8 +140,13 @@ Minecraft backend is a drop-in with the same method names, no node changes.
 ## Known gaps in the current sim (see `core/world/interface.md`'s own
 "Known gaps" section for full detail)
 
-- **No real mutation-graph/donor-set planner** — Mode dispatch's R8/R9/T7
-  pick from a fixed species list, not a computed reachability fixpoint.
+- ~~**No real mutation-graph/donor-set planner**~~ **CLOSED.** R8/Reach/T7/c0
+  now compute real AND-OR-fixpoint target/donor/plan selection
+  (`core/nodes/mutation_graph_core.lua`/`rainbow_core.lua`/`traitmax_core.lua`,
+  wired into `fake_world.lua` behind an opt-in `world.mutationGraph` field
+  — nil-safe fallback to the earlier fixed-list behavior for every
+  pre-existing seeded-world test). `sim/run.lua` loads the real committed
+  `legacy/bee_mutations.dat`.
 - **No real bee genetics** — cargo/combine-pool bees are hand-seeded plain
   data; no Mendelian crossing/mutation simulation exists yet.
 - **VISIT's `onNewBees` callback isn't a real parameter** — `Visit1`/`Visit2`

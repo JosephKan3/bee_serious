@@ -159,19 +159,29 @@ function M.new(opts)
     -- config surfaced into ctx.state.config by the harness; kept on world too
     -- so a test can seed it in one place.
     minFreeSlotsBeforeDiscard = opts.minFreeSlotsBeforeDiscard or 3,
-    -- Simplified species-graph stand-in for the Mode-dispatch nodes
-    -- (R8/R9/T7/Climb/Reach). NOT a port of legacy's full mutation graph
-    -- (bee_mutation_graph.lua) -- that's real breeding-path planning and
-    -- belongs to a later migration pass. Here it's just enough for Mode's
-    -- target-selection nodes to do real, testable work: a fixed list of
-    -- species this world considers "reachable" (no cost/plan computation
-    -- yet).
+    -- REAL mutation graph (core/nodes/mutation_graph_core.build()'s output
+    -- shape), used by R8/T7/Reach/c0 when provided -- see mutationGraph's
+    -- own opt-in note below. nil by default: every existing seeded-world
+    -- test keeps using the simplified fixed-list fallback (reachableSpecies/
+    -- breedingSteps/baseSpecies) unchanged, so this is purely additive.
+    mutationGraph = opts.mutationGraph,
+    -- Species whose default templates carry a good allele per trait (T7's
+    -- traitmax donor planning, core/nodes/traitmax_core.lua). Only
+    -- consulted when mutationGraph is also set.
+    traitmaxTemplates = opts.traitmaxTemplates,
+    traitmaxTraitList = opts.traitmaxTraitList or {},
+    traitmaxIsGood = opts.traitmaxIsGood or function(_trait, v) return v == "good" end,
+    -- FALLBACK simplified species-graph stand-in for the Mode-dispatch nodes
+    -- (R8/R9/T7/Climb/Reach), used ONLY when mutationGraph is nil: a fixed
+    -- list of species this world considers "reachable" (no cost/plan
+    -- computation). Kept for backward compatibility with every test/harness
+    -- that seeds a world without a real graph.
     reachableSpecies = opts.reachableSpecies or { "Forest", "Meadows", "Common" },
-    -- S1's breeding-tree PLAN (legacy bee_mutation_graph.planBreedingTree's
-    -- output shape: topological steps + base species). Fixed/seeded here
-    -- (not derived from reachableSpecies) since real tree-planning is the
-    -- same later migration pass mutation_graph.lua belongs to; S1 only
-    -- needs A plan to exercise nextJob's tier logic honestly.
+    -- S1's breeding-tree PLAN fallback (legacy bee_mutation_graph.planBreedingTree's
+    -- output shape: topological steps + base species). Used by c0
+    -- (buildSchedulerState) ONLY when mutationGraph is nil -- when a real
+    -- graph is set, c0 computes this for real via MG.planBreedingTree
+    -- instead of reading these fixed fields.
     breedingSteps = opts.breedingSteps or {},
     baseSpecies = opts.baseSpecies or {},
     -- Per-apiary in-progress breeding pair, written by enqueueBreedingJob
@@ -617,15 +627,65 @@ local function isBanked(ctx, species)
   return rec ~= nil and rec.purePrincesses >= 1
 end
 
+-- The base leaves this world actually holds, per the real mutation graph
+-- (species in world.pureCensus that graph.leaves recognizes as parent-only
+-- base stock) -- mirrors legacy's ownedLeaves derivation in rainbowTarget/
+-- traitmaxTarget (bee_keeper_manager.lua:1722-1724, 1739-1741).
+local function ownedLeaves(ctx, world, graph)
+  local owned = {}
+  for sp in pairs(world.pureCensus or {}) do
+    if (graph.leaves or {})[sp] then owned[sp] = true end
+  end
+  return owned
+end
+
+-- The set of species this world currently has a purebred bank of
+-- (purePrincesses>=1), per ctx.state.bank -- mirrors legacy's `banked`
+-- derivation alongside ownedLeaves.
+local function bankedSet(ctx)
+  local banked = {}
+  for sp, rec in pairs(ctx.state.bank or {}) do
+    if rec.purePrincesses and rec.purePrincesses >= 1 then banked[sp] = true end
+  end
+  return banked
+end
+
 -- ctx.world.rainbowCollect(ctx) -- ported from legacy rainbowTarget
 -- (bee_keeper_manager.lua:1720) + Rainbow.nextTarget (bee_rainbow.lua:58).
--- Picks the next reachable-but-not-yet-banked species as ctx.state.target
--- (lexicographically lowest, matching the legacy tie-break); ALSO seeds
--- ctx.state.climbSteps so Climb's pop mechanism (see selectNextParentSpecies
--- below) works identically regardless of which mode fed it. No banked
--- target remaining -> "rainbow_complete", climbSteps left empty.
+-- Picks the next reachable-but-not-yet-banked species as ctx.state.target;
+-- ALSO seeds ctx.state.climbSteps so Climb's pop mechanism (see
+-- selectNextParentSpecies below) works identically regardless of which
+-- mode fed it. No banked target remaining -> "rainbow_complete",
+-- climbSteps left empty.
+--
+-- REAL PATH (world.mutationGraph set): uses rainbow_core's actual
+-- reachableTargets/nextTarget -- shallowest-unbanked-first over the real
+-- AND-OR cost fixpoint, exactly matching legacy's rainbowTarget.
+-- FALLBACK PATH (no graph): lexicographically-lowest over the fixed
+-- world.reachableSpecies list (backward-compatible with every test that
+-- doesn't seed a real graph).
 function M.rainbowCollect(ctx)
   local world = ctx.world._fake
+
+  if world.mutationGraph then
+    local Rainbow = require("core.nodes.rainbow_core")
+    local owned = ownedLeaves(ctx, world, world.mutationGraph)
+    local banked = bankedSet(ctx)
+    local targetSet = Rainbow.targetSet(world.mutationGraph, owned)
+    local target = Rainbow.nextTarget(world.mutationGraph, owned, banked, targetSet)
+    local remaining = Rainbow.remaining(banked, targetSet)
+
+    if not target then
+      ctx.state.target = nil
+      ctx.state.climbSteps = {}
+      return "rainbow_complete"
+    end
+
+    ctx.state.target = target
+    ctx.state.climbSteps = { target }
+    return string.format("rainbow target: %s (%d remaining)", target, remaining)
+  end
+
   local candidates = {}
   for _, sp in ipairs(world.reachableSpecies) do
     if not isBanked(ctx, sp) then candidates[#candidates + 1] = sp end
@@ -661,12 +721,39 @@ function M.speciesClimb(ctx)
 end
 
 -- ctx.world.shortestMutatePathToPerfectAlleles(ctx) -- ported from the
--- chart's T7. Full donor-set planning (legacy bee_mutation_graph.lua) is a
--- later migration pass; for now this seeds ctx.state.climbSteps with the
--- single configured perfect-species target so Climb has something real to
--- pop, matching the shape (a list of unmet steps) the real planner will
--- populate richer later.
+-- chart's T7 + legacy traitmaxTarget (bee_keeper_manager.lua:1737-1748).
+--
+-- REAL PATH (world.mutationGraph + world.traitmaxTemplates set): computes
+-- the actual donor set via traitmax_core.plan (which species' templates
+-- collectively cover every trait), then picks the next unbanked donor to
+-- climb toward via the same shallowest-first ordering rainbowCollect uses.
+-- Reports any uncoverable traits in the status string (legacy surfaces
+-- these too, via coverableTraits/scanStorageForProgram).
+-- FALLBACK PATH (no graph/templates): seeds climbSteps with the single
+-- configured perfect-species target (backward-compatible).
 function M.shortestMutatePathToPerfectAlleles(ctx)
+  local world = ctx.world._fake
+
+  if world.mutationGraph and world.traitmaxTemplates then
+    local Traitmax = require("core.nodes.traitmax_core")
+    local owned = ownedLeaves(ctx, world, world.mutationGraph)
+    local banked = bankedSet(ctx)
+    local plan = Traitmax.plan(world.mutationGraph, owned, world.traitmaxTemplates,
+      world.traitmaxTraitList, world.traitmaxIsGood, banked)
+    ctx.state.traitmaxPlan = plan
+
+    local nextDonor = Traitmax.nextDonor(world.mutationGraph, owned, banked, plan.donorSet)
+    if not nextDonor then
+      ctx.state.climbSteps = {}
+      return string.format("traitmax donors already banked (%d donor(s), %d uncoverable trait(s))",
+        #plan.donors, #plan.uncoverable)
+    end
+
+    ctx.state.climbSteps = { nextDonor }
+    return string.format("planned donor path: next=%s (%d donor(s) total, %d uncoverable trait(s))",
+      nextDonor, #plan.donors, #plan.uncoverable)
+  end
+
   local target = ctx.state.config and ctx.state.config.perfectSpecies
   if not target then return "traitmax_no_target_configured" end
   ctx.state.climbSteps = { target }
@@ -692,9 +779,24 @@ end
 
 -- ctx.world.getAllReachableSpecies(ctx) -- ported from Rainbow.reachableTargets
 -- (bee_rainbow.lua:34). Populates ctx.state.reachable with every species
--- this (simplified) world graph considers producible.
+-- this world considers producible.
+--
+-- REAL PATH (world.mutationGraph set): the actual reachable-from-owned-
+-- leaves computation via rainbow_core.reachableTargets (real AND-OR cost
+-- fixpoint, no missing leaves).
+-- FALLBACK PATH (no graph): the fixed world.reachableSpecies list
+-- (backward-compatible).
 function M.getAllReachableSpecies(ctx)
   local world = ctx.world._fake
+  if world.mutationGraph then
+    local Rainbow = require("core.nodes.rainbow_core")
+    local owned = ownedLeaves(ctx, world, world.mutationGraph)
+    ctx.state.reachable = Rainbow.reachableTargets(world.mutationGraph, owned)
+    local n = 0
+    for _ in pairs(ctx.state.reachable) do n = n + 1 end
+    return string.format("reachable species: %d (real graph)", n)
+  end
+
   ctx.state.reachable = {}
   for _, sp in ipairs(world.reachableSpecies) do
     ctx.state.reachable[sp] = true
@@ -717,14 +819,30 @@ end
 -- ctx.state.cargoKeys (free -- see buildCargoKeys) so rescheck's
 -- residency check has real data to read. Free -- re-derives from data
 -- already gathered, no new travel/query, per the cost model.
+-- REAL PATH (world.mutationGraph set): computes the actual breeding plan
+-- via mutation_graph_core.planBreedingTree for ctx.state.currentClimbTarget
+-- -- topologically-ordered steps + which owned leaves are the base species
+-- -- exactly matching legacy buildSchedulerState (bee_keeper_manager.lua:
+-- 1697-1716). FALLBACK PATH (no graph): reads the fixed world.breedingSteps/
+-- baseSpecies fields (backward-compatible).
 function M.buildSchedulerState(ctx)
   local world = ctx.world._fake
+  local steps, base = world.breedingSteps, world.baseSpecies
+
+  if world.mutationGraph and ctx.state.currentClimbTarget then
+    local MG = require("core.nodes.mutation_graph_core")
+    base = ownedLeaves(ctx, world, world.mutationGraph)
+    local plan = MG.planBreedingTree(world.mutationGraph, base, ctx.state.currentClimbTarget)
+    steps = plan.steps
+    ctx.state.climbPlan = plan -- observable: missingLeaves/totalCost/etc for logging
+  end
+
   ctx.state.s1 = {
     banks = world.pureCensus,
     convertible = world.carrierCensus,
     convertibleDrones = world.carrierDroneCensus,
-    steps = world.breedingSteps,
-    baseSpecies = world.baseSpecies,
+    steps = steps,
+    baseSpecies = base,
     target = ctx.state.currentClimbTarget,
     minPrincesses = world.minPrincesses,
     minDrones = world.minDrones,
