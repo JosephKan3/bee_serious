@@ -834,8 +834,24 @@ end
 -- -- exactly matching legacy buildSchedulerState (bee_keeper_manager.lua:
 -- 1697-1716). FALLBACK PATH (no graph): reads the fixed world.breedingSteps/
 -- baseSpecies fields (backward-compatible).
+-- BUG FIX (found via the live dashboard's step-by-step trace surfacing
+-- it): S1 and S2 share ONE enqueueBreedingJob (Enq1/Enq2 both call it --
+-- see that method's own header note) which branches on
+-- ctx.state.currentJob (S1) vs. ctx.state.imprintPrincess/imprintDrone
+-- (S2). Neither subgraph ever cleared the OTHER's leftover state, so in
+-- a cycle that runs BOTH the climb loop and the spread loop (the normal
+-- case -- Reach always advances into Sel2), S1's stale currentJob from
+-- earlier in the SAME cycle was still set when S2's Enq2 ran, and
+-- enqueueBreedingJob's `if ctx.state.currentJob then` check fired again
+-- for a job S2 never produced -- silently re-breeding S1's OLD job a
+-- second time under S2's apiary slot instead of processing S2's actual
+-- imprint pairing. c0 (S1's entry) now clears S2's leftover imprint
+-- state; Sel2 (S2's entry) clears S1's leftover job state -- whichever
+-- subgraph starts a fresh pass wipes the other's stale fields first.
 function M.buildSchedulerState(ctx)
   local world = ctx.world._fake
+  ctx.state.imprintPrincess = nil
+  ctx.state.imprintDrone = nil
   local steps, base = world.breedingSteps, world.baseSpecies
 
   if world.mutationGraph and ctx.state.currentClimbTarget then
@@ -1112,8 +1128,13 @@ end
 -- Sets ctx.state.currentSpreadTarget, ctx.state.combinePool, and
 -- ctx.state.combineOpts (target filled in for this species) so q1/q2/q4/q5
 -- have everything they need without any additional world call.
+-- See M.buildSchedulerState's header note (just above) for the full bug
+-- this and that function's leading clears fix together.
 function M.selectNextTargetSpecies(ctx)
   local world = ctx.world._fake
+  ctx.state.currentJob = nil
+  ctx.state.currentJobSpec = nil
+  ctx.state.parentsReady = nil
   local reachable = {}
   for sp in pairs(ctx.state.reachable or {}) do reachable[#reachable + 1] = sp end
   table.sort(reachable)
