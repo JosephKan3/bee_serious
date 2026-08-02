@@ -4,16 +4,21 @@
   Runs the new node-graph engine (core/engine/*) against the fake world
   (sim/world/fake_world.lua) instead of legacy/bee_keeper_sim.lua's
   monolithic manager. The FULL diagram from docs/rainbow_traitmax_flow.md
-  is wired: Start -> Scan -> Init -> Mode -> (dispatch: R8/R9/T11-T7) ->
-  Climb -> Visit1 -> S1 (chooseParentsMutate) -> Enq1 -> Chk1 -> Bank ->
-  Reach -> Sel2 -> Visit2 -> S2 (chooseParentsImprint) -> Enq2 -> Chk2 ->
-  Cross2 -- see core/nodes/{init_scan,mode,visit,s1,s2}.lua.
+  is wired, entered at the true top: Start -> Scan -> Init -> Cycle
+  (proximity-ordered multi-site sweep, mirrors legacy runCycle) -> per
+  site: Mode -> (dispatch: R8/R9/T11-T7) -> Climb -> Visit1 -> S1
+  (chooseParentsMutate) -> Enq1 -> Chk1 -> Bank -> Reach -> Sel2 -> Visit2
+  -> S2 (chooseParentsImprint) -> Enq2 -> Chk2 -> Cross2 -- see
+  core/nodes/{init_scan,cycle,mode,visit,s1,s2}.lua.
 
-  This run demonstrates the TRAITMAX mode path end-to-end: the perfect-bee
-  species is already banked (T11 true), so the run skips straight through
-  the climb loop into the spread loop, imprinting one trait onto the
-  reachable species pool before resting at Chk2 (not yet fully perfected
-  after one pass -- the next tick's Mode/Reach/Sel2 would continue it).
+  This run demonstrates TWO apiary sites in TRAITMAX mode, seeded far
+  apart so the proximity-ordered sweep and real Manhattan-distance
+  movement costs are visible in the printed move/slot-query counters, not
+  just asserted in a test. The perfect-bee species is already banked (T11
+  true) for both sites, so each site's Mode descent skips straight
+  through the climb loop into the spread loop, imprinting one trait
+  before resting at Chk2 (not yet fully perfected after one pass -- the
+  next real-world tick's Cycle/Mode/Reach/Sel2 would continue it).
 
   Usage:
     lua sim/run.lua
@@ -23,7 +28,10 @@
   `run` returned (or "(decision, no run)" for a leaf), and the world's
   running move/slot-query counters -- so the movement/inventory cost model
   from docs/rainbow_traitmax_flow.md is visible from the very first steps,
-  not something you have to take on faith.
+  not something you have to take on faith. Because Cycle drives its own
+  per-site sub-traversal internally (like Visit1/Visit2 do for VISIT), the
+  top-level trace shows ONE line for the whole multi-site sweep -- its own
+  printed status summarizes how many sites/steps ran underneath.
 --]]
 
 package.path = "./?.lua;" .. package.path
@@ -39,36 +47,41 @@ require("core.nodes.visit")
 require("core.nodes.mode")
 require("core.nodes.s1")
 require("core.nodes.s2")
+require("core.nodes.cycle")
 
--- Seeded for the TRAITMAX path: Perfect is already banked (skips the climb
--- loop), and the spread loop has a real combine pool to imprint onto --
--- an X-carrier princess/drone plus a foreign donor carrying the trait's
--- good allele, so q2/q3/q4 all do real, visible work.
+-- Two traitmax sites, seeded FAR apart (0,0) and (30,0), plus a storage
+-- position off to the side -- makes the proximity-ordering and real
+-- movement cost visible in the printed trace, not just asserted in tests.
+local combinePool = {
+  { _princess = true, species = { active = "Common", inactive = "Y" }, size = { active = "bad", inactive = "bad" } },
+  { _princess = false, species = { active = "Common", inactive = "Y" }, size = { active = "bad", inactive = "bad" } },
+  { _princess = false, species = { active = "Z", inactive = "W" }, size = { active = "good", inactive = "good" } },
+}
 local world = FakeWorld.newBackend({
+  apiaries = {}, -- Init's own apiary walk isn't the focus of this demo
+  storagePositions = { { x = -5, z = 0 } },
   reachableSpecies = { "Common" },
   combineTraitOrder = { "size" },
   combineIsGood = function(_, v) return v == "good" end,
   combineSpeciesKey = function(v) return v end,
-  combinePools = {
-    Common = {
-      { _princess = true, species = { active = "Common", inactive = "Y" }, size = { active = "bad", inactive = "bad" } },
-      { _princess = false, species = { active = "Common", inactive = "Y" }, size = { active = "bad", inactive = "bad" } },
-      { _princess = false, species = { active = "Z", inactive = "W" }, size = { active = "good", inactive = "good" } },
+  combinePools = { Common = combinePool },
+})
+
+local ctx = Context.new(world, {
+  bank = { Common = { purePrincesses = 1, pureDrones = 8 } }, -- T11 sees this as already banked
+  config = {
+    perfectSpecies = "Common", minFreeSlotsBeforeDiscard = 3, extractReserve = 3,
+    -- Cycle proximity-orders these from wherever Init left the robot --
+    -- listed here in a deliberately "bad" order (far first) to show the
+    -- sweep isn't just visiting config-list order.
+    sites = {
+      { name = "siteFar", x = 30, z = 0, mode = "traitmax", output = {} },
+      { name = "siteNear", x = 2, z = 0, mode = "traitmax", output = {} },
     },
   },
 })
 
-local ctx = Context.new(world, {
-  -- Mode dispatch needs a current site + mode to pick a branch; seeded here
-  -- since Start/Scan/Init don't populate it yet (that's runCycle's
-  -- per-site loop, not migrated -- see core/world/interface.md's
-  -- currentSite note).
-  currentSite = { mode = "traitmax", x = 0, z = 0, output = {} },
-  bank = { Common = { purePrincesses = 1, pureDrones = 8 } }, -- T11 sees this as already banked
-  config = { perfectSpecies = "Common", minFreeSlotsBeforeDiscard = 3, extractReserve = 3 },
-})
-
-print("=== Modular sim runner -- full diagram (traitmax -> spread loop) ===")
+print("=== Modular sim runner -- full diagram, multi-site proximity sweep ===")
 print()
 
 local startName = "Start"

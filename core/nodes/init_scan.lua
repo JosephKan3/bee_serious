@@ -11,6 +11,15 @@
   matching the chart, which draws these as a plain unbranched chain, not a
   decision.
 
+  Init now advances into Cycle (core/nodes/cycle.lua), NOT directly into
+  Mode: `mainCycle()`'s own name is the multi-site sweep (legacy
+  M.runCycle, bee_keeper_manager.lua:3255ff) -- Cycle IS that sweep,
+  proximity-ordering config.sites and running Mode once per site to a
+  full rest, then doing the once-per-sweep bookkeeping (consolidate/
+  restock/charge). Mode itself (core/nodes/mode.lua) still dispatches on
+  whichever single site Cycle set as ctx.state.currentSite for that
+  iteration.
+
   `Mode` itself is registered in core/nodes/mode.lua, NOT here — it grew
   real Rainbow/Species/Traitmax branches, so per this file's original
   design note it split out into its own file once that happened.
@@ -44,6 +53,6 @@ Registry.define({
   name = "Init",
   run = function(ctx) return ctx.world.visitAllApiaries(ctx) end,
   children = {
-    { to = "Mode", guard = G.always },
+    { to = "Cycle", guard = G.always },
   },
 })
