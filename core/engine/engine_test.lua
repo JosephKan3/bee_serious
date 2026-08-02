@@ -163,6 +163,37 @@ do
     result.next == "AfterToggle")
 end
 
+-- ---- Engine.onStep hook ----
+
+do
+  local calls = {}
+  Engine.onStep = function(result) calls[#calls + 1] = result.node end
+  local ctx = { state = {} }
+  Engine.step(ctx, "Toggle")
+  check("Engine.onStep fires once per M.step call", #calls == 1 and calls[1] == "Toggle")
+  Engine.onStep = nil
+end
+
+do
+  -- Simulates a node whose OWN run() drives a nested Engine.step loop
+  -- (Visit1/Visit2/Cycle's real pattern) -- onStep must fire for those
+  -- inner calls too, not just the outer one.
+  Registry.define({ name = "Inner", run = function(ctx) return "inner ran" end })
+  Registry.define({
+    name = "Outer",
+    run = function(ctx) Engine.step(ctx, "Inner"); return "outer ran" end,
+  })
+  local calls = {}
+  Engine.onStep = function(result) calls[#calls + 1] = result.node end
+  Engine.step({ state = {} }, "Outer")
+  check("Engine.onStep fires for nested Engine.step calls made from inside a run()",
+    #calls == 2 and calls[1] == "Inner" and calls[2] == "Outer",
+    table.concat(calls, ","))
+  Engine.onStep = nil
+end
+
+check("Engine.onStep defaults to nil (no behavior change for existing callers)", Engine.onStep == nil)
+
 print()
 if failures == 0 then
   print("All engine tests passed.")

@@ -1,0 +1,131 @@
+--[[
+  ui_draw.lua — the sim's terminal-drawing wrapper around core/nodes/ui_core.lua,
+  this codebase's equivalent of legacy bee_keeper_ui.lua's M.draw.
+
+  DIFFERENT FROM LEGACY BY NECESSITY: legacy's M.draw writes through
+  `component.gpu` (OpenComputers' real screen API — absolute cursor
+  addressing, gpu.set/setForeground/fill). This sim runs under plain Lua
+  from a terminal (see sim/run.lua), which has no such component — so
+  this module writes ANSI escape codes directly instead: cursor
+  positioning (`\27[{row};{col}H`), 24-bit foreground color
+  (`\27[38;2;{r};{g};{b}m`), and screen clear. Every color/layout DECISION
+  still comes from ui_core.lua's pure M.renderBuffer/M.COLORS — this file
+  only turns "put this character at this row/col in this color" into the
+  ANSI bytes that do it. Requires a terminal that understands ANSI/VT100
+  escapes (any modern terminal, including Windows Terminal/PowerShell 7+;
+  legacy cmd.exe does not, and will show raw escape codes instead — see
+  M.ansiSupported for guidance if that's ever a problem).
+--]]
+
+local UI = require("core.nodes.ui_core")
+
+local M = {}
+
+-- Disables auto-wrap and hides the cursor -- mirrors legacy's
+-- Sim.beginScreen (bee_keeper_sim.lua:114-116), same ANSI sequences.
+function M.beginScreen()
+  io.write("\27[?7l\27[?25l")
+end
+
+-- Restores auto-wrap and the cursor. Call on normal exit; if interrupted
+-- (Ctrl+C), run the same sequence from another window or just open a new
+-- terminal -- mirrors legacy's Sim.endScreen (bee_keeper_sim.lua:121-123).
+function M.endScreen()
+  io.write("\27[?7h\27[?25h\27[0m\n")
+end
+
+-- Moves the cursor to (row, col), 1-indexed, and writes `text` there
+-- without disturbing anything else on screen -- this sim's equivalent of
+-- gpu.set(col, row, text) (note the argument order flip: ANSI is
+-- row;col, gpu.set is col,row).
+local function setAt(row, col, text)
+  io.write(string.format("\27[%d;%dH%s", row, col, text))
+end
+
+-- 24-bit foreground color from a packed 0xRRGGBB integer, matching
+-- ui_core.lua's M.COLORS format -- this sim's equivalent of
+-- gpu.setForeground(color).
+local function setColor(packedRGB)
+  local r = math.floor(packedRGB / 65536) % 256
+  local g = math.floor(packedRGB / 256) % 256
+  local b = packedRGB % 256
+  io.write(string.format("\27[38;2;%d;%d;%dm", r, g, b))
+end
+
+-- Clears the whole screen and homes the cursor -- called once per redraw
+-- before repainting, this sim's equivalent of gpu.fill(1,1,w,h," ").
+local function clearScreen()
+  io.write("\27[2J\27[H")
+end
+
+-- Draws one full dashboard frame: clears the screen, paints the base
+-- text dim, then repaints header/footer/panel text bright and each
+-- placement (drone/apiary/storage/bank/charger/trash) in its own color
+-- -- exactly legacy M.draw's layering, just via ANSI instead of gpu.
+--
+-- width/height: terminal size to render at (see M.resolveTermSize).
+-- Every other parameter matches core/nodes/ui_core.lua's M.renderBuffer
+-- signature exactly.
+function M.draw(sites, dronePos, extras, statusInfo, chargePercent, width, height, droneInventory, storageInventory)
+  local rows, placements, mapWidth = UI.renderBuffer(
+    sites, dronePos, extras, statusInfo, chargePercent, width, height, droneInventory, storageInventory)
+
+  clearScreen()
+
+  setColor(UI.COLORS.default)
+  for i, row in ipairs(rows) do
+    setAt(i, 1, row)
+  end
+
+  -- Header/footer text, and the side panel (everything right of the
+  -- map), read better bright than the map's dim "." default.
+  setColor(UI.COLORS.text)
+  setAt(1, 1, rows[1])
+  setAt(#rows, 1, rows[#rows])
+  local panelCol = mapWidth + 2
+  for i = 2, #rows - 1 do
+    local panelText = rows[i]:sub(panelCol)
+    if #panelText > 0 then
+      setAt(i, panelCol, panelText)
+    end
+  end
+
+  for _, p in ipairs(placements) do
+    setColor(UI.COLORS[p.colorKey] or UI.COLORS.default)
+    setAt(p.row, p.col, p.char)
+  end
+
+  setColor(UI.COLORS.text) -- leave the cursor color sane for anything printed after
+  io.write(string.format("\27[%d;1H", height + 1)) -- park the cursor below the frame
+  io.flush()
+end
+
+-- Best-effort real terminal size via $COLUMNS/$LINES env vars (PowerShell
+-- sets these automatically on Windows; POSIX shells vary). Falls back to
+-- the given defaults if unset -- this sim's equivalent of legacy
+-- Sim.detectTermSize, minus the `tput` fallback (not reliably available
+-- from a plain `lua` invocation on Windows).
+function M.detectTermSize(defaultW, defaultH)
+  local w = tonumber(os.getenv("COLUMNS"))
+  local h = tonumber(os.getenv("LINES"))
+  w = w or defaultW or 70
+  h = h or defaultH or 22
+  h = h - 1 -- keep one row spare for the shell prompt on exit
+  w = math.max(40, math.min(w, 200))
+  h = math.max(12, math.min(h, 60))
+  return w, h
+end
+
+M.MIN_WIDTH = 24
+M.MIN_HEIGHT = 7
+
+-- Grid size to actually use: if BOTH width and height are explicitly
+-- given, honor them (clamped to the sane minimum). Otherwise auto-detect.
+function M.resolveTermSize(explicitW, explicitH)
+  if explicitW and explicitH then
+    return math.max(M.MIN_WIDTH, explicitW), math.max(M.MIN_HEIGHT, explicitH)
+  end
+  return M.detectTermSize(explicitW, explicitH)
+end
+
+return M

@@ -35,6 +35,16 @@ local Registry = require("core.engine.registry")
 
 local M = {}
 
+-- Optional: set to a function(stepResult) to be notified after EVERY
+-- M.step call, including ones made from inside a node's own `run` (e.g.
+-- Visit1/Visit2/Cycle each drive their own internal Engine.step loop --
+-- see core/nodes/{s1,s2,cycle}.lua). nil by default (zero overhead, zero
+-- behavior change for every existing caller). This is what lets a live
+-- dashboard (sim/run.lua's "ui" mode) redraw at the SAME granularity
+-- status_core.lua's header note describes -- one redraw per real unit of
+-- work, at every level of nesting, not just at the top-level loop.
+M.onStep = nil
+
 local MAX_DEPTH = 64 -- guards against a mis-wired `children` cycle
 
 local function firstMatchingChild(node, ctx)
@@ -87,7 +97,9 @@ function M.step(ctx, startName)
     status = node.run(ctx)
   end
   local nextName = firstMatchingChild(node, ctx)
-  return { path = path, node = node.name, status = status, next = nextName }
+  local result = { path = path, node = node.name, status = status, next = nextName }
+  if M.onStep then M.onStep(result) end
+  return result
 end
 
 return M
