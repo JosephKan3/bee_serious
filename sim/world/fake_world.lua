@@ -1090,12 +1090,20 @@ function M.fetchJobParents(ctx)
   return string.format("fetched %s + %s from %s/%s", spec.pKey, spec.dKey, a.pos, b.pos)
 end
 
--- Converts a genetics_core raw genotype (only the "species" trait is
--- tracked in this bridge -- see M.enqueueBreedingJob's scope note) back
--- into this world's simplified stack shape ({name, species, pure,
--- alleles}), so real breeding results can re-enter the existing
--- storage/census system without requiring every other method in this
--- file to understand full raw genotypes.
+-- Converts a genetics_core raw genotype back into this world's simplified
+-- stack shape ({name, species, pure, alleles}), so real breeding results
+-- can re-enter the existing storage/census system without requiring every
+-- other method in this file to understand full raw genotypes (see
+-- M.enqueueBreedingJob's scope note: only `species` feeds that system).
+--
+-- ALSO attaches the full raw genotype as stack._genotype -- not consumed
+-- by anything in the census/storage system, but this is what makes
+-- gatherFromCargo (core/nodes/s2_gather_core.lua, S2's real-cargo
+-- combine-pool path) able to see this offspring's actual per-trait
+-- alleles later, instead of only its species. Closes the loop: an
+-- imprint pairing breeds a real offspring with a real genotype ->
+-- deposited to cargo -> the NEXT q1 pass can gather it back into the
+-- pool -- see s2_gather_core.lua's own header note.
 local function rawGenotypeToStack(raw, isPrincess)
   local activeName = raw.species.active.name
   local inactiveName = raw.species.inactive.name
@@ -1107,6 +1115,7 @@ local function rawGenotypeToStack(raw, isPrincess)
     alleles = pure and nil or { activeName, inactiveName },
     size = isPrincess and 1 or 1,
     analyzed = true,
+    _genotype = raw,
   }
 end
 
@@ -1347,7 +1356,14 @@ function M.selectNextTargetSpecies(ctx)
 
   local target = candidates[1]
   ctx.state.currentSpreadTarget = target
-  ctx.state.combinePool = world.combinePools[target] or {}
+  -- A FRESH COPY of the seed pool, not the literal world.combinePools[target]
+  -- reference -- q1 (computeWorkingTrait) appends real cargo-gathered
+  -- entries into ctx.state.combinePool every pass (see that method's own
+  -- note); aliasing world's own seed table here would let that mutate it
+  -- permanently, silently growing world.combinePools[target] across cycles.
+  local seedPool = world.combinePools[target] or {}
+  ctx.state.combinePool = {}
+  for i, g in ipairs(seedPool) do ctx.state.combinePool[i] = g end
   ctx.state.combineOpts = {
     target = target,
     traitOrder = world.combineTraitOrder,
@@ -1361,8 +1377,30 @@ end
 -- not-yet-fixed trait, via s2_combine_core.workingTrait over the current
 -- spread target's pool. Sets ctx.state.workingTrait/workingIndex/combineStage.
 -- Free -- pure in-memory computation over data already gathered.
+--
+-- REAL CARGO GATHERING (ported concept from legacy gatherCombinePool,
+-- see core/nodes/s2_gather_core.lua's own header note): before computing
+-- the stage, merges every genotype-carrying analyzed cargo stack into
+-- ctx.state.combinePool -- ADDITIVE to Sel2's seed pool, not a
+-- replacement, so a test/harness that only ever hand-seeds
+-- world.combinePools (never populating cargo with genotype-tagged
+-- stacks) keeps working byte-for-byte unchanged (gatherFromCargo returns
+-- an empty list, nothing merges in). Real offspring bred by ANY prior
+-- Enq1/Enq2 pass (mutate or imprint) carry a real `_genotype` (see
+-- rawGenotypeToStack's own note), so once the climb/spread loops have
+-- run for a while, this pool genuinely reflects what the robot is
+-- actually carrying, not just a fixed seed.
 function M.computeWorkingTrait(ctx)
   local Combine = require("core.nodes.s2_combine_core")
+  local Gather = require("core.nodes.s2_gather_core")
+  local world = ctx.world._fake
+  local isPrincessFn = function(stack) return stack.name and stack.name:find("princess") ~= nil end
+  local gathered = Gather.gatherFromCargo(ctx.state.cargo or {}, ctx.state.cargoSize or world.cargoSize, isPrincessFn)
+  ctx.state.combinePool = ctx.state.combinePool or {}
+  for _, g in ipairs(gathered) do
+    ctx.state.combinePool[#ctx.state.combinePool + 1] = g
+  end
+
   local trait, working, stage = Combine.workingTrait(ctx.state.combinePool or {}, ctx.state.combineOpts)
   ctx.state.workingTrait = trait
   ctx.state.workingIndex = working

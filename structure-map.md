@@ -59,6 +59,9 @@ core/
     genetics_core.lua            -- real Mendelian crossing/mutation rolls,
                                      from bee_keeper_sim.lua's genetics
                                      section; wired into enqueueBreedingJob
+    s2_gather_core.lua           -- gathers S2's combine pool from real
+                                     cargo genotypes, from gatherCombinePool;
+                                     wired into computeWorkingTrait (q1)
 sim/
   world/
     fake_world.lua      -- first world backend: honest per-slot/per-position
@@ -176,6 +179,17 @@ Minecraft backend is a drop-in with the same method names, no node changes.
   seeding (hand-set `pureCensus` values that didn't match physical
   stock — harmless only because nothing previously re-derived census
   from reality to catch the mismatch); fixed alongside this change.
+- ~~**S2's `combinePool` was hand-seeded, not gathered from real cargo**~~
+  **CLOSED.** `core/nodes/s2_gather_core.lua` (ported from legacy
+  `gatherCombinePool`) is wired into `computeWorkingTrait` (q1) — merges
+  every genotype-carrying analyzed cargo stack into the pool, ADDITIVE to
+  the hand-seeded `world.combinePools`, not a replacement. Real bred
+  offspring (from either S1's `mutate` or S2's own imprint path) now
+  carry a `_genotype` tag, so the loop genuinely closes across cycles.
+  Scope note: an S1-bred offspring only carries a `species` genotype (see
+  the genetics gap above), so it contributes no quality-trait signal when
+  later gathered into S2's pool — same scope boundary as that gap, not a
+  new one; see `core/world/interface.md`'s fuller note.
 
 ## Extension points
 
