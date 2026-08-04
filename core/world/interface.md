@@ -31,7 +31,7 @@ needs — never stash world-shaped data anywhere else.
 | `refuelFromHoneyBarrel(ctx)` | `honey` (VISIT subgraph) | `refuelFromHoneyBarrel()` | Ported from legacy `restockHoney` (`bee_keeper_manager.lua:2841`). Refills `ctx.state.honeyCount` from the honey barrel (one real walk + one slot scan). Returns a short status string. |
 | `discardSurplus(ctx)` | `disc` (VISIT subgraph) | `discardSurplus()` | Ported from legacy `dumpDiscards`/`partitionDiscards`/`cullBankedHybrids` (`bee_keeper_manager.lua:2555-2660`). Only called when `newb`'s pressure guard passes (`free < minFreeSlotsBeforeDiscard`). Trashes cargo hybrids every one of whose species alleles already has a self-sustaining pure set in `ctx.state.bank` (`purePrincesses>=1 and pureDrones>=1`); everything else is preserved. Returns a short status string. |
 | `rainbowCollect` / `speciesClimb` / `shortestMutatePathToPerfectAlleles` / `selectNextParentSpecies` / `getAllReachableSpecies` | `R8` / `R9` / `T7` / `Climb` / `Reach` (Mode dispatch) | see `core/nodes/mode.lua` | **REAL PATH** when `world.mutationGraph` is set (a `mutation_graph_core.build()` result): R8/R9/Reach/T7 compute real target/donor-set selection via `rainbow_core.lua`/`traitmax_core.lua` over the actual AND-OR cost fixpoint (`mutation_graph_core.lua`, ported from legacy `bee_mutation_graph.lua`/`bee_rainbow.lua`/`bee_traitmax.lua` — closes the gap this table used to flag). `speciesClimb` (R9) validates its configured `targetSpecies` is actually reachable from currently owned leaves (via `mutation_graph_core.buildPlan`'s `missingLeaves` check) and reports clearly if not, instead of silently "climbing toward" an unreachable species — R9 only ever seeds `climbSteps` with the target's NAME, matching R8/T7's own convention exactly (`c0`/`buildSchedulerState` is what expands the full topologically-ordered tree, once, for whichever target `Climb` pops next — never pre-expand it earlier, that work is thrown away). **FALLBACK PATH** when `mutationGraph` is nil: the earlier simplified fixed species list (`world.reachableSpecies`) — kept for backward compatibility with every seeded-world test that doesn't provide a real graph. Populate `ctx.state.target`/`climbSteps`/`reachable`/`traitmaxPlan`. |
-| `buildSchedulerState` / `fetchJobParents` / `enqueueBreedingJob` / `targetSpeciesMetBankingReq` / `buildPerfectBeeBank` | `c0` / `fetchTrip` / `Enq1` / `Chk1` / `Bank` (S1 subgraph) | see `core/nodes/s1.lua` | `buildSchedulerState` (c0) computes a REAL topologically-ordered breeding plan via `mutation_graph_core.planBreedingTree` when `world.mutationGraph` is set (populates `ctx.state.climbPlan`), else falls back to the fixed `world.breedingSteps`/`baseSpecies`. `fetchJobParents` is the real storage trip: reuses persistent census-key indices (`world.workingSlotsByKey`/`bankSlotsByKey`) kept incrementally in sync by `depositToStorage`, only rescanning (real walk + N slot-queries) on a genuine cache miss. Real Manhattan-distance walk cost, not a flat counter. `enqueueBreedingJob` (Enq1) actually BREEDS a `mutate` job's offspring via `genetics_core.mate` against `world.mutationGraph`'s real recipe pairs when `world.mutationGraph` is set and parents are resident — a genuine Mendelian/mutation-roll outcome deposited into cargo, not just a recorded intent (see `genetics_core.lua`'s scope note: only the `species` trait is tracked through this bridge; other job types still only record intent). Falls back to intent-only recording with no `mutationGraph`. |
+| `buildSchedulerState` / `fetchJobParents` / `enqueueBreedingJob` / `targetSpeciesMetBankingReq` / `buildPerfectBeeBank` | `c0` / `fetchTrip` / `Enq1` / `Chk1` / `Bank` (S1 subgraph) | see `core/nodes/s1.lua` | `buildSchedulerState` (c0) computes a REAL topologically-ordered breeding plan via `mutation_graph_core.planBreedingTree` when `world.mutationGraph` is set (populates `ctx.state.climbPlan`), else falls back to the fixed `world.breedingSteps`/`baseSpecies`. `fetchJobParents` is the real storage trip: reuses persistent census-key indices (`world.workingSlotsByKey`/`bankSlotsByKey`) kept incrementally in sync by `depositToStorage`, only rescanning (real walk + N slot-queries) on a genuine cache miss. Real Manhattan-distance walk cost, not a flat counter. `enqueueBreedingJob` (Enq1) actually BREEDS every S1 job type's offspring now, not just `mutate`: `mutate` rolls a real mutation attempt via `genetics_core.mate` against `world.mutationGraph`'s recipe pairs; `grow`/`fix`/`convert`/`seedPrincess`/`seedDrone`/`growDrone` cross the ACTUAL resident parent stacks (respecting whether each is pure or a hybrid carrier — see `genetics_core.lua`'s scope note) via `genetics_core.crossRaw` (plain Mendelian inheritance, no mutation roll — the species pairing is already fixed by the job). Both paths deposit a genuine offspring into cargo, not just recorded intent. Falls back to intent-only recording with no `mutationGraph`. |
 | `selectNextTargetSpecies` / `computeWorkingTrait` / `selectImprintPrincess` / `selectIntroduceDrone` / `selectHomozygizeDrone` / `targetSpeciesBanked` / `crossbreedPerfectOntoTarget` | `Sel2` / `q1` / `q2` / `q4` / `q5` / `Chk2` / `Cross2` (S2 subgraph) | see `core/nodes/s2.lua` | Free in-memory selection over `ctx.state.combinePool` — the SELECTION logic is real (`s2_pair_select.lua`), `Enq2`'s breeding is real (`genetics_core.crossRaw`), and the pool itself is now gathered from REAL cargo genotypes too (`computeWorkingTrait`/q1 merges `s2_gather_core.gatherFromCargo`'s output in — ADDITIVE to `Sel2`'s hand-seeded `world.combinePools`, never a replacement, so every existing seeded-world test keeps working unchanged). Real offspring bred by `enqueueBreedingJob` carry a `_genotype` field (`rawGenotypeToStack`), so the loop genuinely closes: bred offspring → deposited to cargo → gathered back into the pool on a later `q1` pass. See "known gaps" below for the ONE thing still missing (why gathering only ever sees the `species` trait for S1-bred offspring). |
 
 ## Known gaps (not yet ported — see the audit this file's own history references)
@@ -48,17 +48,45 @@ needs — never stash world-shaped data anywhere else.
   `breedingSteps`/`baseSpecies`) still exists for worlds that don't set
   `mutationGraph` — every pre-existing seeded-world test keeps working
   unchanged.
-- ~~**No real bee genetics.**~~ **CLOSED for both breeding paths.**
-  `core/nodes/genetics_core.lua` ports legacy `bee_keeper_sim.lua:161-343`'s
-  `crossRaw`/`mate`/`attemptMutation`/`applyMutation`. `enqueueBreedingJob`
-  (shared by Enq1 AND Enq2) now actually breeds real offspring for BOTH:
-  S1's `mutate` job via `genetics_core.mate` (a real Mendelian mutation
-  roll against `world.mutationGraph`'s recipe pairs, opt-in — needs a
-  graph), and S2's imprint pairing via `genetics_core.crossRaw` (plain
-  Mendelian crossing, no graph needed — imprinting concentrates quality-
-  trait alleles onto an already-species-fixed target, it never changes
-  species). Both deposit the resulting offspring stack into cargo, not
+- ~~**No real bee genetics.**~~ **CLOSED for both breeding paths, and for
+  ALL S1 job types.** `core/nodes/genetics_core.lua` ports legacy
+  `bee_keeper_sim.lua:161-343`'s `crossRaw`/`mate`/`attemptMutation`/
+  `applyMutation`. `enqueueBreedingJob` (shared by Enq1 AND Enq2) now
+  actually breeds real offspring for every job type either subgraph can
+  produce:
+  - S1's `mutate` job via `genetics_core.mate` (a real Mendelian mutation
+    roll against `world.mutationGraph`'s recipe pairs, opt-in — needs a
+    graph).
+  - S1's OTHER job types — `grow`/`fix`/`convert`/`seedPrincess`/
+    `seedDrone`/`growDrone` — via `genetics_core.crossRaw` (plain
+    Mendelian inheritance, no mutation roll — the species pairing is
+    already fixed by the job itself, e.g. `grow` breeds Common x Common).
+    These cross the ACTUAL resident parent stacks looked up via
+    `findResolvedParentStack` (checks cargo first, then
+    `ctx.state.slotsByKey`), respecting whether each parent is genuinely
+    pure or a hybrid carrier (`stackToRawGenotype`) — NOT reconstructed
+    as "pure X" from just the job's allele name.
+  - S2's imprint pairing via `genetics_core.crossRaw` (plain Mendelian
+    crossing, no graph needed — imprinting concentrates quality-trait
+    alleles onto an already-species-fixed target, it never changes
+    species).
+
+  All three paths deposit the resulting offspring stack into cargo, not
   just recorded intent.
+
+  **BUG FOUND AND FIXED while extending to S1's non-`mutate` job types**
+  (caught via a direct probabilistic-distribution check before it
+  shipped, not silently): an early version reconstructed both parents as
+  already-pure species (`pureRawGenotype(dir.allele1)`), which silently
+  discarded a carrier's real hybrid genetics — a `fix` job (whose entire
+  point is combining two carriers' actual alleles) would then
+  deterministically produce a pure offspring every single time, instead
+  of the genuine ~25%-pure Mendelian roll real carrier-x-carrier breeding
+  has. Fixed by looking up each job's REAL resident parent stack
+  (`findResolvedParentStack`/`stackToRawGenotype`) instead of
+  reconstructing from the job's allele name; verified with a 40-trial
+  distribution check (`genetics_integration_test.lua`) confirming BOTH
+  hybrid and pure outcomes now actually occur.
 
   S2's combine-pool genotypes use a PLAIN-STRING species convention
   (`{active="Common", inactive="Y"}`, matching `s2_combine_core.lua`'s own
@@ -73,12 +101,7 @@ needs — never stash world-shaped data anywhere else.
   tracked through this bridge (not full per-trait genotypes —
   fertility/speed/etc. would need every other census/storage method in
   `fake_world.lua` to understand raw genotypes instead of the simplified
-  `{species,pure,alleles}` stack shape already used throughout); and only
-  S1's `mutate` job type breeds for real among S1's job types (the other
-  job types — grow/fix/convert/seedPrincess/seedDrone/growDrone — still
-  only record intent, since they cross same-species/carrier stock where
-  the "real" outcome is reserve bookkeeping, not a genuinely uncertain
-  mutation roll).
+  `{species,pure,alleles}` stack shape already used throughout).
 - ~~**VISIT's `onNewBees` callback isn't a real parameter.**~~ **CLOSED,
   with a scope correction.** The literal duplication (`Visit1`/`Visit2` each
   hand-rolling the same "drive VISIT to a leaf via `Engine.step` in a loop"

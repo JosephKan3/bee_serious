@@ -153,14 +153,22 @@ Minecraft backend is a drop-in with the same method names, no node changes.
   — nil-safe fallback to the earlier fixed-list behavior for every
   pre-existing seeded-world test). `sim/run.lua` loads the real committed
   `legacy/bee_mutations.dat`.
-- ~~**No real bee genetics**~~ **CLOSED for both breeding paths.**
-  `core/nodes/genetics_core.lua` (real Mendelian crossing/mutation rolls)
-  is wired into `enqueueBreedingJob` (shared by Enq1/Enq2) for BOTH S1's
-  `mutate` job (`genetics_core.mate`, opt-in via `world.mutationGraph`) and
-  S2's imprint pairing (`genetics_core.crossRaw`, no graph needed) — real
-  offspring, not just recorded intent, either way. Scope narrowed: only
-  the `species` trait is tracked (not full per-trait genotypes); see
-  `core/world/interface.md`'s fuller note.
+- ~~**No real bee genetics**~~ **CLOSED for both breeding paths, and for
+  ALL S1 job types.** `core/nodes/genetics_core.lua` (real Mendelian
+  crossing/mutation rolls) is wired into `enqueueBreedingJob` (shared by
+  Enq1/Enq2) for every job type either subgraph can produce: S1's `mutate`
+  job (`genetics_core.mate`, opt-in via `world.mutationGraph`), S1's other
+  job types — `grow`/`fix`/`convert`/`seedPrincess`/`seedDrone`/
+  `growDrone` — via `genetics_core.crossRaw` against the ACTUAL resident
+  parent stacks, and S2's imprint pairing (`genetics_core.crossRaw`, no
+  graph needed) — real offspring, not just recorded intent, in every case.
+  Found and fixed a real bug while extending to S1's non-`mutate` types:
+  an early version reconstructed parents as already-pure from the job's
+  allele name, silently discarding carrier genetics and making `fix`
+  jobs deterministically pure instead of a genuine Mendelian roll —
+  caught via a distribution check, fixed by looking up the real resident
+  stack instead. Scope narrowed: only the `species` trait is tracked (not
+  full per-trait genotypes); see `core/world/interface.md`'s fuller note.
 - ~~**VISIT's `onNewBees` callback isn't a real parameter**~~ **CLOSED.**
   `Visit1`/`Visit2` both call one shared `Visit.runToRest` driver
   (`core/nodes/visit.lua`) — see that module's own header note (the

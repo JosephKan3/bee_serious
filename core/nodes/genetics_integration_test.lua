@@ -256,6 +256,131 @@ do
     slot.bredOffspring.species == dom, "expected active=" .. dom .. " got=" .. tostring(slot.bredOffspring.species))
 end
 
+-- ---- Scenario: a REAL `grow` job (S1, non-mutate) breeds real
+--      offspring via crossRaw -- pure x pure parents, so deterministically
+--      pure output (no mutation roll, no Mendelian carrier variance --
+--      both parents only ever have ONE possible allele to contribute). ----
+
+do
+  freshGraph()
+  local graph = MG.build({
+    { allele1 = "Forest", allele2 = "Wintry", result = "Common", chance = 100, specialConditions = {} },
+  })
+  local world = FakeWorld.newBackend({ mutationGraph = graph, cargoSize = 20 })
+  world._fake.pureCensus.Forest = { purePrincesses = 1, pureDrones = 3 } -- below drone surplus target -> grow
+  world._fake.pureCensus.Wintry = { purePrincesses = 3, pureDrones = 12 }
+
+  local ctx = Context.new(world, {
+    cargoSize = 20, cargo = {}, honeyCount = 20,
+    currentSite = { mode = "rainbow", x = 0, z = 0, output = {} },
+    bank = {},
+    config = { minFreeSlotsBeforeDiscard = 3, extractReserve = 3 },
+  })
+  ctx.state.cargo[1] = { name = "forestry:bee_princess", species = "Forest", pure = true, analyzed = true }
+  ctx.state.cargo[2] = { name = "forestry:bee_drone", species = "Forest", pure = true, analyzed = true }
+  world._fake.cargo[1] = ctx.state.cargo[1]
+  world._fake.cargo[2] = ctx.state.cargo[2]
+
+  local before = countCargo(ctx)
+  runToRest(ctx, "Mode", 200)
+  local after = countCargo(ctx)
+
+  check("scheduler produced a real grow job (not mutate)",
+    ctx.state.currentJob ~= nil and ctx.state.currentJob.type == "grow", tostring(ctx.state.currentJob and ctx.state.currentJob.type))
+  check("grow job real breeding produced offspring (cargo count increased)", after > before)
+
+  local slot = world._fake.apiarySlots["0:0"]
+  check("grow: pure Forest x pure Forest bred a real, deterministically pure Forest offspring",
+    slot ~= nil and slot.bredOffspring ~= nil and slot.bredOffspring.pure == true and slot.bredOffspring.species == "Forest",
+    slot and slot.bredOffspring and (tostring(slot.bredOffspring.pure) .. "/" .. tostring(slot.bredOffspring.species)))
+end
+
+-- ---- Scenario: a REAL `fix` job (S1, non-mutate) breeds real offspring
+--      from the ACTUAL resident carrier stacks -- proves the fix for a
+--      real bug found while implementing this: reconstructing "pure X"
+--      genotypes from just the job's allele name (instead of looking up
+--      the real carrier stack) would silently discard carrier genetics
+--      and make the outcome deterministically pure every time, when a
+--      fix job's whole point is a genuine Mendelian roll between two
+--      carriers. Verified here via a distribution check across many
+--      trials -- not just "something got bred". ----
+
+do
+  local sawHybrid, sawPure = false, false
+  for _ = 1, 40 do
+    freshGraph()
+    local graph = MG.build({
+      { allele1 = "Forest", allele2 = "Wintry", result = "Common", chance = 100, specialConditions = {} },
+    })
+    local world = FakeWorld.newBackend({ mutationGraph = graph, cargoSize = 20 })
+    world._fake.pureCensus.Forest = { purePrincesses = 3, pureDrones = 12 }
+    world._fake.pureCensus.Wintry = { purePrincesses = 3, pureDrones = 12 }
+    world._fake.carrierCensus.Common = 1
+    world._fake.carrierDroneCensus.Common = 1
+
+    local ctx = Context.new(world, {
+      cargoSize = 20, cargo = {}, honeyCount = 20,
+      currentSite = { mode = "rainbow", x = 0, z = 0, output = {} },
+      bank = {},
+      config = { minFreeSlotsBeforeDiscard = 3, extractReserve = 3 },
+    })
+    -- Real CARRIER stacks (not pure) -- a princess carrying Common/Forest,
+    -- a drone carrying Common/Wintry. Combining them is what a `fix` job
+    -- is FOR: recovering a pure Common from two carriers of it.
+    ctx.state.cargo[1] = { name = "forestry:bee_princess", species = "Forest", pure = false, alleles = { "Common", "Forest" }, analyzed = true }
+    ctx.state.cargo[2] = { name = "forestry:bee_drone", species = "Wintry", pure = false, alleles = { "Common", "Wintry" }, analyzed = true }
+    world._fake.cargo[1] = ctx.state.cargo[1]
+    world._fake.cargo[2] = ctx.state.cargo[2]
+
+    runToRest(ctx, "Mode", 200)
+
+    local slot = world._fake.apiarySlots["0:0"]
+    if slot and slot.bredOffspring and ctx.state.currentJob and ctx.state.currentJob.type == "fix" then
+      if slot.bredOffspring.pure then sawPure = true else sawHybrid = true end
+    end
+  end
+  check("fix job breeding shows GENUINE Mendelian variance across trials (both hybrid and pure outcomes seen)",
+    sawHybrid and sawPure, "sawHybrid=" .. tostring(sawHybrid) .. " sawPure=" .. tostring(sawPure))
+end
+
+do
+  -- Single deterministic check that the bred offspring's alleles are
+  -- always a valid pick from the two REAL carriers' actual allele pools
+  -- (Common/Forest x Common/Wintry -> offspring alleles subset of
+  -- {Common,Forest,Wintry}), never something outside that pool (which
+  -- would indicate the carrier's real genotype was ignored).
+  freshGraph()
+  local graph = MG.build({
+    { allele1 = "Forest", allele2 = "Wintry", result = "Common", chance = 100, specialConditions = {} },
+  })
+  local world = FakeWorld.newBackend({ mutationGraph = graph, cargoSize = 20 })
+  world._fake.pureCensus.Forest = { purePrincesses = 3, pureDrones = 12 }
+  world._fake.pureCensus.Wintry = { purePrincesses = 3, pureDrones = 12 }
+  world._fake.carrierCensus.Common = 1
+  world._fake.carrierDroneCensus.Common = 1
+
+  local ctx = Context.new(world, {
+    cargoSize = 20, cargo = {}, honeyCount = 20,
+    currentSite = { mode = "rainbow", x = 0, z = 0, output = {} },
+    bank = {},
+    config = { minFreeSlotsBeforeDiscard = 3, extractReserve = 3 },
+  })
+  ctx.state.cargo[1] = { name = "forestry:bee_princess", species = "Forest", pure = false, alleles = { "Common", "Forest" }, analyzed = true }
+  ctx.state.cargo[2] = { name = "forestry:bee_drone", species = "Wintry", pure = false, alleles = { "Common", "Wintry" }, analyzed = true }
+  world._fake.cargo[1] = ctx.state.cargo[1]
+  world._fake.cargo[2] = ctx.state.cargo[2]
+
+  runToRest(ctx, "Mode", 200)
+
+  local slot = world._fake.apiarySlots["0:0"]
+  check("fix job ran", slot ~= nil and slot.bredOffspring ~= nil and ctx.state.currentJob.type == "fix")
+  local valid = { Common = true, Forest = true, Wintry = true }
+  local a1 = slot.bredOffspring.pure and slot.bredOffspring.species or slot.bredOffspring.alleles[1]
+  local a2 = slot.bredOffspring.pure and slot.bredOffspring.species or slot.bredOffspring.alleles[2]
+  check("offspring alleles are a valid pick from the REAL carriers' actual allele pools (not fabricated)",
+    valid[a1] and valid[a2], "got " .. tostring(a1) .. "," .. tostring(a2))
+end
+
 print()
 if failures == 0 then
   print("All genetics integration tests passed.")

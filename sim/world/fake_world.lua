@@ -1122,10 +1122,62 @@ end
 -- Builds a pure raw genotype (genetics_core shape) for a plain species
 -- name -- this bridge only tracks the "species" trait (see
 -- M.enqueueBreedingJob's scope note), so a "pure Forest" input is simply
--- { species = { active = Forest, inactive = Forest } }.
+-- { species = { active = Forest, inactive = Forest } }. Used ONLY for
+-- S1's `mutate` job (both parents are genuinely pure by construction --
+-- jobParentSpec's pKey/dKey for `mutate` are always "P:"/"D:" primary
+-- keys, see s1_parent_spec.lua).
 local function pureRawGenotype(speciesName)
   local sp = { name = speciesName, uid = "sim." .. speciesName:lower() }
   return { species = { active = sp, inactive = sp } }
+end
+
+-- Builds a raw genotype (genetics_core shape) from a REAL fetched parent
+-- stack -- unlike pureRawGenotype, this respects whether the stack is
+-- actually pure or a hybrid CARRIER. A carrier's two alleles are BOTH the
+-- carried species names it's tagged with (stack.alleles), not "purely
+-- the job's allele name" -- reconstructing a fix/convert/seedPrincess/
+-- seedDrone job's carrier parent as if it were pure would silently
+-- discard the very carrier genetics those job types exist to work with
+-- (a `fix` job's whole point is combining two carriers' alleles; treating
+-- both as already-pure would make its Mendelian outcome deterministic
+-- instead of a genuine roll -- see the bug this function fixes, caught
+-- via a direct probabilistic-outcome check before it shipped).
+-- `fallbackSpecies` is used only if the stack is missing entirely (should
+-- not normally happen once rescheck has confirmed residency) -- falls
+-- back to the old pure-species reconstruction so a lookup miss degrades
+-- to the previous (still-real, just less precise) behavior instead of
+-- erroring.
+local function stackToRawGenotype(stack, fallbackSpecies)
+  if not stack then return pureRawGenotype(fallbackSpecies) end
+  if stack.pure then
+    return pureRawGenotype(stack.species or fallbackSpecies)
+  end
+  local alleles = stack.alleles or { fallbackSpecies, fallbackSpecies }
+  local a = { name = alleles[1], uid = "sim." .. tostring(alleles[1]):lower() }
+  local b = { name = alleles[2] or alleles[1], uid = "sim." .. tostring(alleles[2] or alleles[1]):lower() }
+  return { species = { active = a, inactive = b } }
+end
+
+-- Looks up the ACTUAL resident parent stack for a job's princess/drone
+-- census key, checking cargo first (fetchFree's case -- both parents
+-- already resident, ctx.state.slotsByKey was never populated) then
+-- falling back to ctx.state.slotsByKey (fetchTrip's case -- populated by
+-- fetchJobParents' own resolveParents call, see that function). Tries
+-- both the primary key and the spec's altKey (carrier fallback), mirroring
+-- s1_fetch.lua's own resolution order exactly.
+local function findResolvedParentStack(ctx, primaryKey, altKey)
+  local function scan(index)
+    for _, key in ipairs({ primaryKey, altKey }) do
+      local entries = key and index and index[key]
+      if entries and #entries > 0 then
+        for _, e in ipairs(entries) do
+          if e.stack then return e.stack end
+        end
+      end
+    end
+    return nil
+  end
+  return scan(buildCargoKeys(ctx)) or scan(ctx.state.slotsByKey)
 end
 
 -- genetics_core.crossRaw/mate compare species alleles via `.name`
@@ -1169,23 +1221,28 @@ end
 -- ctx.state.imprintPrincess/imprintDrone (selected genotypes) -- so this
 -- records whichever is present rather than assuming one shape.
 --
--- REAL GENETICS (S1/`mutate` jobs only, opt-in via world.mutationGraph):
--- when the current job is a `mutate` (the only job type with two DIFFERENT
--- named parent species -- see s1_scheduler_core.lua), this actually rolls
--- the mating via genetics_core.mate against world.mutationGraph's real
--- recipe pairs, and deposits the resulting offspring into cargo as real
--- breeding output -- not just a recorded intent. SCOPE NOTE (documented,
--- deliberate): only the "species" trait is tracked through this bridge
--- (see rawGenotypeToStack/pureRawGenotype above) -- full per-trait
--- genotype tracking through the storage/census layer (fertility, speed,
--- etc.) would require every other method in this file to understand raw
+-- REAL GENETICS -- ALL S1 job types (opt-in via world.mutationGraph,
+-- parents resident): every job produced by s1_scheduler_core.lua now
+-- breeds a real offspring, not just `mutate`.
+--   * `mutate` (two DIFFERENT named parent species, a genuinely uncertain
+--     species change) rolls a real mutation attempt via genetics_core.mate
+--     against world.mutationGraph's recipe pairs -- unchanged from before.
+--   * grow/fix/convert/seedPrincess/seedDrone/growDrone (every OTHER job
+--     type) cross two KNOWN species via genetics_core.crossRaw (plain
+--     Mendelian inheritance, no recipe lookup, no mutation roll -- the
+--     species pairing is already determined by the job itself, e.g.
+--     `grow` breeds Common x Common, `fix` breeds two X-carriers of the
+--     same species). The two species crossed are read directly off
+--     ctx.state.currentJobDirection (allele1=princess side, allele2=drone
+--     side -- s1_parent_spec.lua's `dir` node already computes this for
+--     every actionable job type, so no new lookup is needed here).
+-- SCOPE NOTE (documented, deliberate, unchanged from before): only the
+-- "species" trait is tracked through this bridge (see
+-- rawGenotypeToStack/pureRawGenotype above) -- full per-trait genotype
+-- tracking through the storage/census layer (fertility, speed, etc.)
+-- would require every other method in this file to understand raw
 -- genotypes instead of the simplified {species,pure,alleles} stack shape
--- already used throughout, which is out of scope for closing this one
--- gap. Other job types (grow/fix/convert/seedPrincess/seedDrone/
--- growDrone) still only record intent -- they cross same-species or
--- carrier stock where the "real" outcome is more about reserve
--- bookkeeping than a genuinely uncertain mutation roll, and adding them
--- doesn't demonstrate anything mate() doesn't already cover.
+-- already used throughout, which is out of scope for closing this gap.
 function M.enqueueBreedingJob(ctx)
   local world = ctx.world._fake
   local site = ctx.state.currentSite
@@ -1217,6 +1274,41 @@ function M.enqueueBreedingJob(ctx)
       world.apiarySlots[key] = slot
       return string.format("enqueued mutate %s x %s at %s -- bred offspring but cargo was full (lost)",
         job.princess, job.drone, key)
+    end
+
+    if world.mutationGraph and job.type ~= "mutate" and ctx.state.parentsReady and ctx.state.currentJobDirection then
+      local dir = ctx.state.currentJobDirection
+      local spec = ctx.state.currentJobSpec
+      if dir.allele1 and dir.allele2 and spec then
+        local Genetics = require("core.nodes.genetics_core")
+        -- Look up the REAL resident parent stacks (respecting whether
+        -- each is genuinely pure or a hybrid carrier -- see
+        -- stackToRawGenotype's own header note on why this matters: a
+        -- fix/convert/seedPrincess/seedDrone job's whole point is
+        -- combining a CARRIER's actual alleles, not two already-pure
+        -- bees reconstructed from just the job's allele name).
+        local princessStack = findResolvedParentStack(ctx, spec.pKey, spec.pAltKey)
+        local droneStack = findResolvedParentStack(ctx, spec.dKey, spec.dAltKey)
+        local princessRaw = stackToRawGenotype(princessStack, dir.allele1)
+        local droneRaw = stackToRawGenotype(droneStack, dir.allele2)
+        local offspringRaw = Genetics.crossRaw({ "species" }, princessRaw, droneRaw)
+        local offspringStack = rawGenotypeToStack(offspringRaw, true)
+
+        local dest = firstFreeSlot(world.cargo, world.cargoSize)
+        if dest then
+          world.cargo[dest] = offspringStack
+          ctx.state.cargo[dest] = offspringStack
+          slot.bredOffspring = offspringStack
+          world.apiarySlots[key] = slot
+          return string.format("enqueued %s %s x %s at %s -- bred real offspring: %s (pure=%s)",
+            job.type, dir.allele1, dir.allele2, key, offspringStack.species, tostring(offspringStack.pure))
+        end
+        slot.bredOffspring = offspringStack
+        slot.offspringLost = "cargo full"
+        world.apiarySlots[key] = slot
+        return string.format("enqueued %s %s x %s at %s -- bred offspring but cargo was full (lost)",
+          job.type, dir.allele1, dir.allele2, key)
+      end
     end
 
     world.apiarySlots[key] = slot
