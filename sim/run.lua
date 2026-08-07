@@ -190,13 +190,21 @@ local world = FakeWorld.newBackend({
 --
 -- world.pureCensus is NOT hand-set separately -- Scan
 -- (core/world/interface.md's scanAllStorage) rebuilds the real P/D/V/W
--- census from this physical stock itself, honestly. Princess stack size
--- 3 (above minPrincesses=1) and drone stack size 12 (above minDrones=8)
--- give the scheduler real surplus to spend, so the climb loop's very
--- first job is a real `mutate`, not a `grow` bootstrapping step (see
--- s1_scheduler_core.lua's tier logic).
+-- census from this physical stock itself, honestly.
+--
+-- Starting stack size PER SPECIES is N+10, where N is the number of
+-- apiaries (`#sites` -- the dashboard's own "Apiaries:" panel lists
+-- exactly this array, same convention legacy uses: config.sites IS the
+-- apiary set, see legacy bee_keeper_sim.lua:677's identical
+-- `for _, s in ipairs(sites) do world.apiaries[...] end` seeding).
+-- N+10 is comfortably above minPrincesses(1)/minDrones(8) for any
+-- realistic apiary count, so the scheduler always has real surplus to
+-- spend and the climb loop's very first job is a genuine `mutate`, not
+-- a `grow` bootstrapping step (see s1_scheduler_core.lua's tier logic).
 local traitList = { "species" }
 for _, t in ipairs(TraitConfig.allTraits) do traitList[#traitList + 1] = t end
+
+local STARTING_STOCK_PER_SPECIES = #sites + 10
 
 local workingKey = world._fake._posKey(world._fake.storagePositions[1].x, world._fake.storagePositions[1].z)
 local slot = 1
@@ -204,10 +212,10 @@ for _, leaf in ipairs({ "Forest", "Meadows" }) do
   local rawGenome = AlleleValues.defaultGenome(AlleleValues.SPECIES_TEMPLATES[leaf])
   local pureGenotype = Genetics.pureGenotypeFromRawGenome(traitList, leaf, rawGenome)
 
-  local princessStack = { name = "forestry:bee_princess", species = leaf, pure = true, size = 3,
-    analyzed = true, _genotype = pureGenotype }
-  local droneStack = { name = "forestry:bee_drone", species = leaf, pure = true, size = 12,
-    analyzed = true, _genotype = pureGenotype }
+  local princessStack = { name = "forestry:bee_princess", species = leaf, pure = true,
+    size = STARTING_STOCK_PER_SPECIES, analyzed = true, _genotype = pureGenotype }
+  local droneStack = { name = "forestry:bee_drone", species = leaf, pure = true,
+    size = STARTING_STOCK_PER_SPECIES, analyzed = true, _genotype = pureGenotype }
   world._fake.storageSlots[workingKey][slot] = princessStack
   world._fake.workingSlotsByKey["P:" .. leaf] = { { pos = "working", stack = princessStack, slot = slot } }
   slot = slot + 1
@@ -280,10 +288,11 @@ local function printSegments(segments)
 end
 
 -- Dumps drone status + every occupied cargo/storage slot with full
--- genotype trait-state breakdowns. No apiary section (unlike legacy's
--- dumpWorld) -- this demo's apiaries are placeholder positions only
--- (Init's own apiary walk isn't the focus, per this file's own header
--- note); cargo+storage is where the real breeding stock actually lives.
+-- genotype trait-state breakdowns, PLUS every site's real apiary
+-- occupancy (princess/drone mid-breeding genomes + product slots) --
+-- this codebase's equivalent of legacy bee_keeper_sim.lua's dumpWorld,
+-- including its "--- apiaries ---" section (bee_keeper_sim.lua:1700-1734),
+-- which this function previously omitted.
 local function dumpWorld()
   print(string.format("--- drone/agent --- pos=(%d,%d) energy=%.0f%% cargo=%d/%d",
     world._fake.navPos.x, world._fake.navPos.z, (world._fake.energy / world._fake.maxEnergy) * 100,
@@ -316,6 +325,53 @@ local function dumpWorld()
     end
   end
   print()
+
+  -- Apiaries: real occupancy (world._fake.apiaryOccupancy, keyed by
+  -- "x:z" -- see that field's own header note in fake_world.lua) for
+  -- every configured site, in site order (matches legacy's own
+  -- site-name labeling convention, bee_keeper_sim.lua:1641-1645's
+  -- header note on why site names beat raw "x:z" keys). A site with no
+  -- occupancy entry yet (never visited, or visited but never loaded --
+  -- e.g. a species/traitmax mode site) shows as empty, same as legacy's
+  -- "a.princessRaw = nil" case.
+  print("--- apiaries ---")
+  for _, s in ipairs(sites) do
+    local key = world._fake._posKey(s.x, s.z)
+    local occ = world._fake.apiaryOccupancy[key]
+    print(string.format("  %s @ (%s) -- work %d/%d:",
+      s.name or key, key, occ and occ.workTicks or 0, occ and occ.workNeeded or world._fake.apiaryWorkNeeded))
+
+    local princessSegs = (occ and occ.princessStack)
+      and UI.verboseStackSegments(occ.princessStack, true, nil)
+      or { { text = "empty", color = UI.COLORS.default } }
+    local princessPrefix = { { text = "    slot 1 (princess): ", color = UI.COLORS.text } }
+    for _, seg in ipairs(princessSegs) do table.insert(princessPrefix, seg) end
+    printSegments(princessPrefix)
+
+    local droneSegs = (occ and occ.droneStack)
+      and UI.verboseStackSegments(occ.droneStack, true, nil)
+      or { { text = "empty", color = UI.COLORS.default } }
+    local dronePrefix = { { text = "    slot 2 (drone): ", color = UI.COLORS.text } }
+    for _, seg in ipairs(droneSegs) do table.insert(dronePrefix, seg) end
+    printSegments(dronePrefix)
+
+    local productSlots = {}
+    if occ and occ.products then
+      for productSlot in pairs(occ.products) do table.insert(productSlots, productSlot) end
+      table.sort(productSlots)
+    end
+    if #productSlots == 0 then
+      print("    outputs: (empty)")
+    else
+      for _, productSlot in ipairs(productSlots) do
+        local segs = UI.verboseStackSegments(occ.products[productSlot], false, nil)
+        local prefix = { { text = string.format("    slot %d (output): ", productSlot), color = UI.COLORS.text } }
+        for _, seg in ipairs(segs) do table.insert(prefix, seg) end
+        printSegments(prefix)
+      end
+    end
+    print()
+  end
 end
 
 -- ============================================================
