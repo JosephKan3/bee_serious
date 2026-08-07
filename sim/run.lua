@@ -11,20 +11,43 @@
   -> S2 (chooseParentsImprint) -> Enq2 -> Chk2 -> Cross2 -- see
   core/nodes/{init_scan,cycle,mode,visit,s1,s2}.lua.
 
-  Seeds a RAINBOW-mode site backed by the REAL committed mutation graph
+  Two RAINBOW-mode sites, backed by the REAL committed mutation graph
   (legacy/bee_mutations.dat -- the actual 538-mutation GTNH dataset,
-  loaded via core/nodes/mutation_graph_core.lua) plus a second
-  TRAITMAX-mode site, seeded far apart so the proximity-ordered sweep and
-  real Manhattan-distance movement costs are visible.
+  loaded via core/nodes/mutation_graph_core.lua), seeded far apart so the
+  proximity-ordered sweep and real Manhattan-distance movement costs are
+  visible.
+
+  Starting stock: ONLY real Forest and Meadows bees, physically seeded in
+  STORAGE (never cargo -- the robot starts with an empty hold and must
+  fly out, harvest/analyze, and haul stock back itself, same as a real
+  robot would). Their genomes are the REAL wiki+source-verified starting
+  stats (core/nodes/allele_values.lua's SPECIES_TEMPLATES -- Forest
+  fertility=HIGH(3)/flowering=SLOWER(10), Meadows fertility=NORMAL(2)/
+  flowering=SLOWER(10), everything else the real Forestry base default),
+  not fabricated placeholder data. From just these two species, the real
+  graph makes 54 further species genuinely reachable (Common, Cultivated,
+  Noble, and 51 more) -- the robot must actually breed its way there via
+  real Mendelian mutation rolls (core/nodes/genetics_core.lua), not a
+  hand-seeded shortcut.
 
   Usage:
-    lua sim/run.lua [ui] [cycles=N] [WxH]
+    lua sim/run.lua [ui] [verbose] [cycles=N] [WxH]
 
   ui       show the live grid dashboard (sim/ui_draw.lua, this codebase's
            equivalent of legacy bee_keeper_ui.lua's live view) instead of
            the plain per-step trace. Redraws on every Engine.step,
            including nested steps inside Cycle/Visit1/Visit2's own
            internal loops (see core/engine/engine.lua's Engine.onStep).
+  verbose  after every step, dump EVERYTHING in the simulated world: the
+           drone's own status (position/energy/cargo slot count), every
+           occupied cargo slot, every occupied storage slot -- item,
+           quantity, species, and (when analyzed) the FULL genotype
+           trait-state breakdown (GG/Gb/bb per quality trait, colored
+           green/red per allele -- see core/nodes/ui_core.lua's
+           traitSegments/verboseStackSegments, ported from legacy
+           bee_keeper_sim.lua's dumpWorld). Works with or without "ui"
+           (prints as plain colored-ANSI text either way, interleaving
+           with the dashboard's redraws when combined with "ui").
   cycles=N how many full Start->...->Cycle sweeps to run (default 1
            without ui, 20 with ui -- a single sweep is over almost
            instantly, so ui mode defaults to enough cycles to actually
@@ -94,6 +117,7 @@ end
 -- ============================================================
 
 local uiEnabled = false
+local verboseEnabled = false
 local cycles = nil
 local gridWidth, gridHeight = nil, nil
 
@@ -102,6 +126,8 @@ for _, a in ipairs({ ... }) do
   local cyclesArg = a:match("^cycles=(%d+)$")
   if a == "ui" then
     uiEnabled = true
+  elseif a == "verbose" then
+    verboseEnabled = true
   elseif w then
     gridWidth, gridHeight = tonumber(w), tonumber(h)
   elseif cyclesArg then
@@ -111,8 +137,12 @@ end
 cycles = cycles or (uiEnabled and 20 or 1)
 
 -- ============================================================
--- World + ctx setup (unchanged from the original single-cycle demo)
+-- World + ctx setup: rainbow climb from REAL Forest+Meadows storage stock
 -- ============================================================
+
+local AlleleValues = require("core.nodes.allele_values")
+local TraitConfig = require("core.nodes.trait_config")
+local Genetics = require("core.nodes.genetics_core")
 
 -- Load the REAL committed mutation graph (538 mutations, 18 base leaves --
 -- see mutation_graph_core_test.lua's own real-data validation). Falls
@@ -128,70 +158,68 @@ do
   end
 end
 
--- Two sites: a RAINBOW site (real graph, real target selection) and a
--- TRAITMAX site (spread loop demo), seeded FAR apart so the proximity-
--- ordering and real movement cost are visible in the printed trace.
-local combinePool = {
-  { _princess = true, species = { active = "Common", inactive = "Y" }, size = { active = "bad", inactive = "bad" } },
-  { _princess = false, species = { active = "Common", inactive = "Y" }, size = { active = "bad", inactive = "bad" } },
-  { _princess = false, species = { active = "Z", inactive = "W" }, size = { active = "good", inactive = "good" } },
-}
--- Real graph has 18 base leaves; each needs its own princess+drone slot in
--- the working store, so the storage chest needs enough room for all of
--- them plus headroom for mutation output -- well above the usual 27-slot
--- single-chest default.
-local storageSlotCount = realGraph and 64 or 27
-
-local world = FakeWorld.newBackend({
-  apiaries = {}, -- Init's own apiary walk isn't the focus of this demo
-  storagePositions = { { x = -5, z = 0 } },
-  storageSlotCount = storageSlotCount,
-  chargerPos = { x = 0, z = 0 },
-  mutationGraph = realGraph, -- nil-safe: fake_world falls back to reachableSpecies if this is nil
-  reachableSpecies = { "Common" }, -- fallback list, only consulted if realGraph didn't load
-  combineTraitOrder = { "size" },
-  combineIsGood = function(_, v) return v == "good" end,
-  combineSpeciesKey = function(v) return v end,
-  combinePools = { Common = combinePool },
-})
-
--- Seed EVERY base leaf as owned pure stock, as REAL PHYSICAL STOCK in the
--- working store (what fetchJobParents actually pulls from). world.pureCensus
--- is NOT hand-set separately anymore -- Scan (core/world/interface.md's
--- scanAllStorage) now rebuilds the real P/D/V/W census from this physical
--- stock itself (a genuine fix, not a demo-only shortcut: previously
--- pureCensus was seeded by hand to {3,12} while only 1 physical princess
--- stack existed, which the scheduler correctly refused to ever spend
--- toward a mutation once Scan started deriving census honestly from real
--- stock instead of trusting the hand-set numbers -- a real bug this
--- Scan fix surfaced). Princess stack size 3 (above minPrincesses=1) and
--- drone stack size 12 (above minDrones=8) give the scheduler real surplus
--- to spend, so the very first job is a real `mutate`, not a `grow`
--- bootstrapping step (see s1_scheduler_core.lua's tier logic).
-if realGraph then
-  local workingKey = world._fake._posKey(world._fake.storagePositions[1].x, world._fake.storagePositions[1].z)
-  local slot = 1
-  for leaf in pairs(realGraph.leaves) do
-    local princessStack = { name = "forestry:bee_princess", species = leaf, pure = true, size = 3, analyzed = true }
-    local droneStack = { name = "forestry:bee_drone", species = leaf, pure = true, size = 12, analyzed = true }
-    world._fake.storageSlots[workingKey][slot] = princessStack
-    world._fake.workingSlotsByKey["P:" .. leaf] = { { pos = "working", stack = princessStack, slot = slot } }
-    slot = slot + 1
-    world._fake.storageSlots[workingKey][slot] = droneStack
-    world._fake.workingSlotsByKey["D:" .. leaf] = { { pos = "working", stack = droneStack, slot = slot } }
-    slot = slot + 1
-  end
-end
-
+-- Two RAINBOW sites, seeded FAR apart so the proximity-ordering and real
+-- movement cost are visible in the printed trace.
 local sites = {
-  { name = "siteFar", x = 30, z = 0, mode = "traitmax", output = {} },
+  { name = "siteFar", x = 30, z = 0, mode = "rainbow", output = {} },
   { name = "siteNear", x = 2, z = 0, mode = "rainbow", output = {} },
 }
 
+-- Modest storage: just the two real base leaves' princess+drone slots,
+-- plus real headroom for whatever the robot breeds and hauls back as it
+-- climbs -- not artificially inflated for a fixed leaf count.
+local world = FakeWorld.newBackend({
+  apiaries = {}, -- Init's own apiary walk isn't the focus of this demo
+  storagePositions = { { x = -5, z = 0 } },
+  storageSlotCount = 40,
+  cargoSize = 16,
+  chargerPos = { x = 0, z = 0 },
+  mutationGraph = realGraph, -- nil-safe: fake_world falls back to reachableSpecies if this is nil
+  reachableSpecies = { "Common" }, -- fallback list, only consulted if realGraph didn't load
+})
+
+-- Seed ONLY Forest and Meadows as owned pure stock, as REAL PHYSICAL
+-- STOCK in the working STORAGE (never cargo -- the robot starts with an
+-- empty hold, per the project's fidelity requirement: it must fly out
+-- and haul stock back itself, same as a real robot). Each bee's genome
+-- is built from its REAL wiki+source-verified starting stats
+-- (allele_values.SPECIES_TEMPLATES.Forest/Meadows), not fabricated
+-- data -- see that module's header for how these were verified (FTB
+-- wiki + the actual GTNH-matched Forestry-4.10.17 source, cross-checked,
+-- both agree exactly).
+--
+-- world.pureCensus is NOT hand-set separately -- Scan
+-- (core/world/interface.md's scanAllStorage) rebuilds the real P/D/V/W
+-- census from this physical stock itself, honestly. Princess stack size
+-- 3 (above minPrincesses=1) and drone stack size 12 (above minDrones=8)
+-- give the scheduler real surplus to spend, so the climb loop's very
+-- first job is a real `mutate`, not a `grow` bootstrapping step (see
+-- s1_scheduler_core.lua's tier logic).
+local traitList = { "species" }
+for _, t in ipairs(TraitConfig.allTraits) do traitList[#traitList + 1] = t end
+
+local workingKey = world._fake._posKey(world._fake.storagePositions[1].x, world._fake.storagePositions[1].z)
+local slot = 1
+for _, leaf in ipairs({ "Forest", "Meadows" }) do
+  local rawGenome = AlleleValues.defaultGenome(AlleleValues.SPECIES_TEMPLATES[leaf])
+  local pureGenotype = Genetics.pureGenotypeFromRawGenome(traitList, leaf, rawGenome)
+
+  local princessStack = { name = "forestry:bee_princess", species = leaf, pure = true, size = 3,
+    analyzed = true, _genotype = pureGenotype }
+  local droneStack = { name = "forestry:bee_drone", species = leaf, pure = true, size = 12,
+    analyzed = true, _genotype = pureGenotype }
+  world._fake.storageSlots[workingKey][slot] = princessStack
+  world._fake.workingSlotsByKey["P:" .. leaf] = { { pos = "working", stack = princessStack, slot = slot } }
+  slot = slot + 1
+  world._fake.storageSlots[workingKey][slot] = droneStack
+  world._fake.workingSlotsByKey["D:" .. leaf] = { { pos = "working", stack = droneStack, slot = slot } }
+  slot = slot + 1
+end
+
 local ctx = Context.new(world, {
-  bank = { Common = { purePrincesses = 1, pureDrones = 8 } }, -- T11 sees this as already banked (traitmax site)
+  bank = {}, -- nothing banked yet -- the whole point is climbing to earn it
   config = {
-    perfectSpecies = "Common", minFreeSlotsBeforeDiscard = 3, extractReserve = 3,
+    minFreeSlotsBeforeDiscard = 3, extractReserve = 3,
     -- Cycle proximity-orders these from wherever Init left the robot --
     -- listed here in a deliberately "bad" order (far first) to show the
     -- sweep isn't just visiting config-list order.
@@ -226,6 +254,68 @@ local function listStorageInventory()
     if stack then table.insert(list, { slot = slot, stack = stack }) end
   end
   return list
+end
+
+-- ============================================================
+-- Verbose diagnostics dump (matches legacy bee_keeper_sim.lua's
+-- dumpWorld -- see core/nodes/ui_core.lua's traitSegments/
+-- verboseStackSegments, the ported pure formatting logic this wraps).
+-- ============================================================
+
+local UI = require("core.nodes.ui_core")
+
+-- Renders one line's segments as 24-bit ANSI true color -- this file's
+-- equivalent of legacy's ansiPrintSink. Every verbose line goes through
+-- this, whether in plain-trace or ui mode (ui mode interleaves it with
+-- the dashboard's own absolute-position writes, same as legacy).
+local function printSegments(segments)
+  local parts = {}
+  for _, seg in ipairs(segments) do
+    local r = math.floor(seg.color / 65536) % 256
+    local g = math.floor(seg.color / 256) % 256
+    local b = seg.color % 256
+    table.insert(parts, string.format("\27[38;2;%d;%d;%dm%s", r, g, b, seg.text))
+  end
+  print(table.concat(parts) .. "\27[0m")
+end
+
+-- Dumps drone status + every occupied cargo/storage slot with full
+-- genotype trait-state breakdowns. No apiary section (unlike legacy's
+-- dumpWorld) -- this demo's apiaries are placeholder positions only
+-- (Init's own apiary walk isn't the focus, per this file's own header
+-- note); cargo+storage is where the real breeding stock actually lives.
+local function dumpWorld()
+  print(string.format("--- drone/agent --- pos=(%d,%d) energy=%.0f%% cargo=%d/%d",
+    world._fake.navPos.x, world._fake.navPos.z, (world._fake.energy / world._fake.maxEnergy) * 100,
+    #listCargoInventory(), world._fake.cargoSize))
+  print()
+
+  print("--- cargo ---")
+  local cargo = listCargoInventory()
+  if #cargo == 0 then print("  (empty)") end
+  for _, entry in ipairs(cargo) do
+    local segs = UI.verboseStackSegments(entry.stack, true, nil)
+    local prefix = { { text = string.format("  slot %d: ", entry.slot), color = UI.COLORS.text } }
+    for _, s in ipairs(segs) do table.insert(prefix, s) end
+    printSegments(prefix)
+  end
+  print()
+
+  print("--- storage ---")
+  local storage = listStorageInventory()
+  if not storage then
+    print("  (not scanned yet)")
+  elseif #storage == 0 then
+    print("  (empty)")
+  else
+    for _, entry in ipairs(storage) do
+      local segs = UI.verboseStackSegments(entry.stack, true, nil)
+      local prefix = { { text = string.format("  slot %d: ", entry.slot), color = UI.COLORS.text } }
+      for _, s in ipairs(segs) do table.insert(prefix, s) end
+      printSegments(prefix)
+    end
+  end
+  print()
 end
 
 -- ============================================================
@@ -268,6 +358,12 @@ if uiEnabled then
   Engine.onStep = function(result)
     Status.setStep(string.format("%s: %s", result.node, result.status or "(decision)"))
     draw()
+    if verboseEnabled then
+      -- Printed as plain scrolling text BELOW the dashboard's absolute-
+      -- position redraw, same as legacy's own "verbose interleaves with
+      -- ui" convention (see this file's header note).
+      dumpWorld()
+    end
     local movesAfter = world._fake.stats.moves
     pacedDelay(lastKnownMoves, movesAfter)
     lastKnownMoves = movesAfter
@@ -305,6 +401,11 @@ print(string.format("real graph loaded: %s", realGraph and
 print()
 
 local stepNum = 0
+-- Tracks EVERY offspring bred across the whole run -- world.apiarySlots
+-- is keyed by apiary position and overwritten every cycle (only the
+-- LAST job recorded there would survive to a post-run check), so this
+-- observes every Enq1/Enq2 call live instead of checking the final state.
+local bredOffspringSeen = {}
 -- See the ui-mode Engine.onStep above for why a single monotonic cursor
 -- correctly attributes each step's own movement delta even through
 -- Visit1/Visit2/Cycle's nested Engine.step calls.
@@ -318,6 +419,12 @@ Engine.onStep = function(result)
   print(string.format(
     "          world stats: moves=%d  slotQueries=%d",
     world._fake.stats.moves, world._fake.stats.slotQueries))
+  if verboseEnabled then dumpWorld() end
+  for _, apiarySlot in pairs(world._fake.apiarySlots) do
+    if apiarySlot.bredOffspring and not bredOffspringSeen[apiarySlot.bredOffspring] then
+      bredOffspringSeen[apiarySlot.bredOffspring] = apiarySlot.bredOffspring
+    end
+  end
   local movesAfter = world._fake.stats.moves
   pacedDelay(lastKnownMoves, movesAfter)
   lastKnownMoves = movesAfter
@@ -349,16 +456,27 @@ print(string.format("apiaries visited: %d", (function()
   for _ in pairs(ctx.state.apiaries or {}) do n = n + 1 end
   return n
 end)()))
-print(string.format("bred offspring this run: %s", (function()
-  -- enqueueBreedingJob (Enq1) actually breeds real offspring for `mutate`
-  -- jobs via genetics_core.mate when a real mutationGraph is set and both
-  -- parents were resident -- see core/nodes/genetics_core.lua and
-  -- genetics_integration_test.lua for scenarios that reliably reach this.
-  for _, slot in pairs(world._fake.apiarySlots) do
-    if slot.bredOffspring then
-      return string.format("yes -- species=%s pure=%s", tostring(slot.bredOffspring.species),
-        tostring(slot.bredOffspring.pure))
-    end
-  end
-  return "none this run (see genetics_integration_test.lua for a scenario that reliably reaches one)"
+print(string.format("bank (species with a pure princess+drone pair banked): %d", (function()
+  local n = 0
+  for _ in pairs(ctx.state.bank or {}) do n = n + 1 end
+  return n
 end)()))
+
+do
+  -- enqueueBreedingJob (Enq1) actually breeds real offspring via
+  -- genetics_core.mate/crossRaw when a real mutationGraph is set and
+  -- both parents were resident -- see core/nodes/genetics_core.lua.
+  -- Reports every DISTINCT species seen among all offspring bred this
+  -- run (tracked live above), not just whatever the last apiary slot
+  -- happened to still be holding.
+  local n, speciesSeen = 0, {}
+  for _, offspring in pairs(bredOffspringSeen) do
+    n = n + 1
+    speciesSeen[offspring.species or "?"] = true
+  end
+  local speciesList = {}
+  for sp in pairs(speciesSeen) do speciesList[#speciesList + 1] = sp end
+  table.sort(speciesList)
+  print(string.format("real offspring bred this run: %d (species: %s)",
+    n, #speciesList > 0 and table.concat(speciesList, ", ") or "none"))
+end
