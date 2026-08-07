@@ -167,8 +167,9 @@ Minecraft backend is a drop-in with the same method names, no node changes.
   allele name, silently discarding carrier genetics and making `fix`
   jobs deterministically pure instead of a genuine Mendelian roll —
   caught via a distribution check, fixed by looking up the real resident
-  stack instead. Scope narrowed: only the `species` trait is tracked (not
-  full per-trait genotypes); see `core/world/interface.md`'s fuller note.
+  stack instead. Every bred offspring's genome is COMPLETE (every tracked
+  trait, not just `species`) — see `core/world/interface.md`'s fuller
+  note and `full_genome_regression_test.lua`'s direct verification.
 - ~~**VISIT's `onNewBees` callback isn't a real parameter**~~ **CLOSED.**
   `Visit1`/`Visit2` both call one shared `Visit.runToRest` driver
   (`core/nodes/visit.lua`) — see that module's own header note (the
@@ -193,11 +194,9 @@ Minecraft backend is a drop-in with the same method names, no node changes.
   every genotype-carrying analyzed cargo stack into the pool, ADDITIVE to
   the hand-seeded `world.combinePools`, not a replacement. Real bred
   offspring (from either S1's `mutate` or S2's own imprint path) now
-  carry a `_genotype` tag, so the loop genuinely closes across cycles.
-  Scope note: an S1-bred offspring only carries a `species` genotype (see
-  the genetics gap above), so it contributes no quality-trait signal when
-  later gathered into S2's pool — same scope boundary as that gap, not a
-  new one; see `core/world/interface.md`'s fuller note.
+  carry a `_genotype` tag with a COMPLETE genome, so the loop genuinely
+  closes across cycles: an S1-bred offspring gathered into S2's pool
+  later contributes real quality-trait signal too, not just species.
 
 ## Extension points
 
