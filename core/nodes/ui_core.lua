@@ -20,6 +20,8 @@
   testable without a real terminal.
 --]]
 
+local TraitConfig = require("core.nodes.trait_config")
+
 local M = {}
 
 M.SYMBOLS = {
@@ -45,6 +47,31 @@ M.COLORS = {
   drone = 0xE03030, -- red
   default = 0x707070, -- dim grey for the map's empty "." cells
   text = 0xE0E0E0, -- header/footer/panel text
+  -- Ported from legacy bee_keeper_sim.lua's dumpWorld color constants
+  -- (COLOR_PRINCESS/COLOR_DRONE/COLOR_GOOD/COLOR_BAD) -- used by
+  -- M.traitSegments/M.verboseStackSegments below, the full genotype
+  -- diagnostics view (this codebase's equivalent of legacy's "verbose"
+  -- dump, see sim/run.lua's diagnostics section).
+  beePrincess = 0xFF69B4, -- pink
+  beeDrone = 0xFFA030, -- orange (deliberately distinct from `bank`'s orange)
+  traitGood = 0x00E000, -- green
+  traitBad = 0xE00000, -- red
+}
+
+-- Short display abbreviation for each tracked quality trait -- ported
+-- from legacy bee_keeper_sim.lua's TRAIT_ABBR table, so a genotype
+-- summary line stays compact (fert=GG,life=Gb,... instead of the full
+-- trait names).
+M.TRAIT_ABBR = {
+  fertility = "fert",
+  lifespan = "life",
+  flowering = "flwg",
+  flowerProvider = "flpr",
+  temperatureTolerance = "temp",
+  humidityTolerance = "humid",
+  nocturnal = "noct",
+  tolerantFlyer = "tfly",
+  caveDwelling = "cave",
 }
 
 -- Reserves this many rows for the action header (+ separator) at the top
@@ -105,6 +132,101 @@ function M.summarizeStack(stack)
     return species
   end
   return stack.name or "item"
+end
+
+-- GG/Gb/bb per active/meaningful trait (excludes "any"-kind traits like
+-- effect/territory/speed, which don't have a meaningful good/bad state
+-- to show — see trait_config.lua's targets), each allele letter
+-- individually colored green (good, "G") or red (bad, "b"). Returns an
+-- array of { text=, color= } segments (a "line", not a plain string) so
+-- a caller can paint each piece separately. Ported from legacy
+-- bee_keeper_sim.lua's traitSegments -- same abbreviations/colors/
+-- GG-Gb-bb classification, adapted to this codebase's genetics_core.lua
+-- raw genotype shape ({[trait]={active=rawValue,inactive=rawValue}})
+-- instead of legacy's already-normalized good/bad genotype (this
+-- function does that normalization itself, via TraitConfig.isGoodValue,
+-- so a caller only ever needs to pass the RAW genotype genetics_core.lua
+-- already produces).
+--
+-- rawGenotype: { species={active=,inactive=}, [trait]={active=,inactive=} }
+-- (nil-safe: an un-analyzed/unknown bee returns "unidentified").
+-- targetSpecies: optional -- if given, also appends a "species=Gb"-style
+-- segment scored against that target; otherwise appends the bee's plain
+-- species name unscored (matches legacy's own "no target to score
+-- against" fallback -- see that module's header note on why scoring
+-- "bad" by default would be misleading with no real target).
+function M.traitSegments(rawGenotype, targetSpecies)
+  if not rawGenotype then
+    return { { text = "unidentified", color = M.COLORS.default } }
+  end
+
+  local segments = {}
+  local activeTraits = TraitConfig.activeTraits()
+  for i, trait in ipairs(activeTraits) do
+    if i > 1 then table.insert(segments, { text = ",", color = M.COLORS.default }) end
+    table.insert(segments, { text = (M.TRAIT_ABBR[trait] or trait) .. "=", color = M.COLORS.default })
+    local alleles = rawGenotype[trait]
+    local activeGood = alleles and TraitConfig.isGoodValue(trait, alleles.active)
+    local inactiveGood = alleles and TraitConfig.isGoodValue(trait, alleles.inactive)
+    for _, isGood in ipairs({ activeGood, inactiveGood }) do
+      table.insert(segments, { text = isGood and "G" or "b", color = isGood and M.COLORS.traitGood or M.COLORS.traitBad })
+    end
+  end
+
+  table.insert(segments, { text = ",", color = M.COLORS.default })
+  table.insert(segments, { text = "species=", color = M.COLORS.default })
+  local speciesAlleles = rawGenotype.species
+  local activeName = speciesAlleles and speciesAlleles.active and
+    (type(speciesAlleles.active) == "table" and speciesAlleles.active.name or speciesAlleles.active)
+  local inactiveName = speciesAlleles and speciesAlleles.inactive and
+    (type(speciesAlleles.inactive) == "table" and speciesAlleles.inactive.name or speciesAlleles.inactive)
+  if targetSpecies then
+    for _, name in ipairs({ activeName, inactiveName }) do
+      local isGood = name == targetSpecies
+      table.insert(segments, { text = isGood and "G" or "b", color = isGood and M.COLORS.traitGood or M.COLORS.traitBad })
+    end
+  else
+    table.insert(segments, { text = activeName or "?", color = M.COLORS.default })
+  end
+
+  return segments
+end
+
+-- Full verbose per-slot line for the diagnostics dump (sim/run.lua's
+-- verbose mode) — this codebase's equivalent of legacy bee_keeper_sim.lua's
+-- formatStackSegments. Item name colored pink for a princess, orange for
+-- a drone; appends the full trait-state summary via M.traitSegments when
+-- `showTraits` is true (cargo/storage always; an apiary's own princess/
+-- drone slots specifically, but not its raw output slots — matches
+-- legacy's own convention).
+function M.verboseStackSegments(stack, showTraits, targetSpecies)
+  if not stack then return { { text = "empty", color = M.COLORS.default } } end
+
+  local isPrincess = stack.name and stack.name:find("princess") ~= nil
+  local isDrone = stack.name and stack.name:find("drone") ~= nil
+  local nameColor = M.COLORS.default
+  if isPrincess then nameColor = M.COLORS.beePrincess
+  elseif isDrone then nameColor = M.COLORS.beeDrone end
+
+  local segments = { { text = stack.name or "?", color = nameColor } }
+
+  if stack.species ~= nil or stack.alleles ~= nil then
+    local speciesName = stack.species or (stack.alleles and stack.alleles[1]) or "?"
+    table.insert(segments, {
+      text = string.format(" x%s (%s)", tostring(stack.size or 1), speciesName),
+      color = M.COLORS.default,
+    })
+    if showTraits then
+      table.insert(segments, { text = " {", color = M.COLORS.default })
+      local traitSegs = M.traitSegments(stack._genotype, targetSpecies)
+      for _, seg in ipairs(traitSegs) do table.insert(segments, seg) end
+      table.insert(segments, { text = "}", color = M.COLORS.default })
+    end
+  else
+    table.insert(segments, { text = string.format(" x%s", tostring(stack.size or 1)), color = M.COLORS.default })
+  end
+
+  return segments
 end
 
 -- Builds the full dashboard as an array of `height` strings, each exactly

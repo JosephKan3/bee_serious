@@ -254,6 +254,106 @@ do
   check("nil chargePercent shows as '?' not a crash", joined:find("Charge: %?") ~= nil, joined)
 end
 
+-- ============================================================
+-- Test: traitSegments -- ported from legacy dumpWorld's traitSegments,
+-- adapted to genetics_core.lua's raw genotype shape.
+-- ============================================================
+
+do
+  local segs = UI.traitSegments(nil, nil)
+  check("traitSegments: nil genotype -> unidentified", segs[1].text == "unidentified")
+end
+
+do
+  -- A fully-good genotype: every quality trait GG, species matches target.
+  local g = {
+    species = { active = { name = "Forest" }, inactive = { name = "Forest" } },
+    fertility = { active = 4, inactive = 4 }, -- meets atLeast-4 target -> GG
+    lifespan = { active = 5, inactive = 5 }, -- meets atMost-10 target -> GG
+    flowering = { active = 35, inactive = 35 }, -- meets atLeast-35 -> GG
+    flowerProvider = { active = "flowersVanilla", inactive = "flowersVanilla" }, -- "any" kind, excluded
+    temperatureTolerance = { active = "BOTH_5", inactive = "BOTH_5" },
+    humidityTolerance = { active = "BOTH_5", inactive = "BOTH_5" },
+    nocturnal = { active = true, inactive = true },
+    tolerantFlyer = { active = true, inactive = true },
+    caveDwelling = { active = true, inactive = true },
+  }
+  local segs = UI.traitSegments(g, "Forest")
+  local joined = ""
+  for _, s in ipairs(segs) do joined = joined .. s.text end
+
+  check("traitSegments abbreviates fertility as 'fert'", joined:find("fert=", 1, true) ~= nil, joined)
+  check("traitSegments shows GG for a fully-good trait", joined:find("fert=GG", 1, true) ~= nil, joined)
+  check("traitSegments EXCLUDES flowerProvider (kind=any, no meaningful good/bad)",
+    joined:find("flpr=", 1, true) == nil, joined)
+  check("traitSegments shows species=GG when active/inactive both match the target", joined:find("species=GG", 1, true) ~= nil, joined)
+
+  local fertColorGood = false
+  for i, s in ipairs(segs) do
+    if s.text == "G" and segs[i - 1] and segs[i - 1].text == "fert=" then fertColorGood = (s.color == UI.COLORS.traitGood) end
+  end
+  check("traitSegments colors a good allele letter traitGood (green)", fertColorGood)
+end
+
+do
+  -- A mixed genotype: fertility Gb (one good, one bad allele).
+  local g = { fertility = { active = 4, inactive = 1 } }
+  local segs = UI.traitSegments(g, nil)
+  local joined = ""
+  for _, s in ipairs(segs) do joined = joined .. s.text end
+  check("traitSegments shows Gb for one good + one bad allele", joined:find("fert=Gb", 1, true) ~= nil, joined)
+end
+
+do
+  -- No targetSpecies given: species shown unscored (plain name, not G/b).
+  local g = { species = { active = { name = "Meadows" }, inactive = { name = "Meadows" } } }
+  local segs = UI.traitSegments(g, nil)
+  local joined = ""
+  for _, s in ipairs(segs) do joined = joined .. s.text end
+  check("traitSegments with no targetSpecies shows the plain species name, unscored",
+    joined:find("species=Meadows", 1, true) ~= nil, joined)
+end
+
+-- ============================================================
+-- Test: verboseStackSegments -- ported from legacy formatStackSegments.
+-- ============================================================
+
+do
+  local segs = UI.verboseStackSegments(nil, true, nil)
+  check("verboseStackSegments: nil stack -> empty", segs[1].text == "empty")
+end
+
+do
+  local stack = { name = "forestry:bee_princess", species = "Forest", pure = true, size = 1,
+    _genotype = { species = { active = { name = "Forest" }, inactive = { name = "Forest" } } } }
+  local segs = UI.verboseStackSegments(stack, true, "Forest")
+  check("verboseStackSegments colors a princess item name pink (beePrincess)", segs[1].color == UI.COLORS.beePrincess)
+
+  local joined = ""
+  for _, s in ipairs(segs) do joined = joined .. s.text end
+  check("verboseStackSegments includes the species name and size", joined:find("x1 %(Forest%)") ~= nil, joined)
+  check("verboseStackSegments with showTraits=true includes the trait braces", joined:find("{") and joined:find("}"))
+end
+
+do
+  local stack = { name = "forestry:bee_drone", species = "Forest", pure = true, size = 3,
+    _genotype = { species = { active = { name = "Forest" }, inactive = { name = "Forest" } } } }
+  local segs = UI.verboseStackSegments(stack, false, nil)
+  check("verboseStackSegments colors a drone item name orange (beeDrone)", segs[1].color == UI.COLORS.beeDrone)
+
+  local joined = ""
+  for _, s in ipairs(segs) do joined = joined .. s.text end
+  check("verboseStackSegments with showTraits=false omits trait braces", not joined:find("{"))
+end
+
+do
+  local stack = { name = "forestry:honey_drop", size = 64 }
+  local segs = UI.verboseStackSegments(stack, true, nil)
+  local joined = ""
+  for _, s in ipairs(segs) do joined = joined .. s.text end
+  check("verboseStackSegments handles a non-bee item (no species/alleles) cleanly", joined == "forestry:honey_drop x64", joined)
+end
+
 print("")
 if failures == 0 then
   print("ALL TESTS PASSED")
