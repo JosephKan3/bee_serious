@@ -32,7 +32,7 @@ needs — never stash world-shaped data anywhere else.
 | `discardSurplus(ctx)` | `disc` (VISIT subgraph) | `discardSurplus()` | Ported from legacy `dumpDiscards`/`partitionDiscards`/`cullBankedHybrids` (`bee_keeper_manager.lua:2555-2660`). Only called when `newb`'s pressure guard passes (`free < minFreeSlotsBeforeDiscard`). Trashes cargo hybrids every one of whose species alleles already has a self-sustaining pure set in `ctx.state.bank` (`purePrincesses>=1 and pureDrones>=1`); everything else is preserved. Returns a short status string. |
 | `rainbowCollect` / `speciesClimb` / `shortestMutatePathToPerfectAlleles` / `selectNextParentSpecies` / `getAllReachableSpecies` | `R8` / `R9` / `T7` / `Climb` / `Reach` (Mode dispatch) | see `core/nodes/mode.lua` | **REAL PATH** when `world.mutationGraph` is set (a `mutation_graph_core.build()` result): R8/R9/Reach/T7 compute real target/donor-set selection via `rainbow_core.lua`/`traitmax_core.lua` over the actual AND-OR cost fixpoint (`mutation_graph_core.lua`, ported from legacy `bee_mutation_graph.lua`/`bee_rainbow.lua`/`bee_traitmax.lua` — closes the gap this table used to flag). `speciesClimb` (R9) validates its configured `targetSpecies` is actually reachable from currently owned leaves (via `mutation_graph_core.buildPlan`'s `missingLeaves` check) and reports clearly if not, instead of silently "climbing toward" an unreachable species — R9 only ever seeds `climbSteps` with the target's NAME, matching R8/T7's own convention exactly (`c0`/`buildSchedulerState` is what expands the full topologically-ordered tree, once, for whichever target `Climb` pops next — never pre-expand it earlier, that work is thrown away). **FALLBACK PATH** when `mutationGraph` is nil: the earlier simplified fixed species list (`world.reachableSpecies`) — kept for backward compatibility with every seeded-world test that doesn't provide a real graph. Populate `ctx.state.target`/`climbSteps`/`reachable`/`traitmaxPlan`. |
 | `buildSchedulerState` / `fetchJobParents` / `enqueueBreedingJob` / `targetSpeciesMetBankingReq` / `buildPerfectBeeBank` | `c0` / `fetchTrip` / `Enq1` / `Chk1` / `Bank` (S1 subgraph) | see `core/nodes/s1.lua` | `buildSchedulerState` (c0) computes a REAL topologically-ordered breeding plan via `mutation_graph_core.planBreedingTree` when `world.mutationGraph` is set (populates `ctx.state.climbPlan`), else falls back to the fixed `world.breedingSteps`/`baseSpecies`. `fetchJobParents` is the real storage trip: reuses persistent census-key indices (`world.workingSlotsByKey`/`bankSlotsByKey`) kept incrementally in sync by `depositToStorage`, only rescanning (real walk + N slot-queries) on a genuine cache miss. Real Manhattan-distance walk cost, not a flat counter. `enqueueBreedingJob` (Enq1) actually BREEDS every S1 job type's offspring now, not just `mutate`: `mutate` rolls a real mutation attempt via `genetics_core.mate` against `world.mutationGraph`'s recipe pairs; `grow`/`fix`/`convert`/`seedPrincess`/`seedDrone`/`growDrone` cross the ACTUAL resident parent stacks (respecting whether each is pure or a hybrid carrier — see `genetics_core.lua`'s scope note) via `genetics_core.crossRaw` (plain Mendelian inheritance, no mutation roll — the species pairing is already fixed by the job). Both paths deposit a genuine offspring into cargo, not just recorded intent. Falls back to intent-only recording with no `mutationGraph`. |
-| `selectNextTargetSpecies` / `computeWorkingTrait` / `selectImprintPrincess` / `selectIntroduceDrone` / `selectHomozygizeDrone` / `targetSpeciesBanked` / `crossbreedPerfectOntoTarget` | `Sel2` / `q1` / `q2` / `q4` / `q5` / `Chk2` / `Cross2` (S2 subgraph) | see `core/nodes/s2.lua` | Free in-memory selection over `ctx.state.combinePool` — the SELECTION logic is real (`s2_pair_select.lua`), `Enq2`'s breeding is real (`genetics_core.crossRaw`), and the pool itself is now gathered from REAL cargo genotypes too (`computeWorkingTrait`/q1 merges `s2_gather_core.gatherFromCargo`'s output in — ADDITIVE to `Sel2`'s hand-seeded `world.combinePools`, never a replacement, so every existing seeded-world test keeps working unchanged). Real offspring bred by `enqueueBreedingJob` carry a `_genotype` field (`rawGenotypeToStack`), so the loop genuinely closes: bred offspring → deposited to cargo → gathered back into the pool on a later `q1` pass. See "known gaps" below for the ONE thing still missing (why gathering only ever sees the `species` trait for S1-bred offspring). |
+| `selectNextTargetSpecies` / `computeWorkingTrait` / `selectImprintPrincess` / `selectIntroduceDrone` / `selectHomozygizeDrone` / `targetSpeciesBanked` / `crossbreedPerfectOntoTarget` | `Sel2` / `q1` / `q2` / `q4` / `q5` / `Chk2` / `Cross2` (S2 subgraph) | see `core/nodes/s2.lua` | Free in-memory selection over `ctx.state.combinePool` — the SELECTION logic is real (`s2_pair_select.lua`), `Enq2`'s breeding is real (`genetics_core.crossRaw`), and the pool itself is now gathered from REAL cargo genotypes too (`computeWorkingTrait`/q1 merges `s2_gather_core.gatherFromCargo`'s output in — ADDITIVE to `Sel2`'s hand-seeded `world.combinePools`, never a replacement, so every existing seeded-world test keeps working unchanged). Real offspring bred by `enqueueBreedingJob` carry a `_genotype` field (`rawGenotypeToStack`) with a COMPLETE genome (every tracked trait, not just `species`), so the loop genuinely closes: bred offspring → deposited to cargo → gathered back into the pool on a later `q1` pass, fully scoreable. |
 
 ## Known gaps (not yet ported — see the audit this file's own history references)
 
@@ -97,11 +97,12 @@ needs — never stash world-shaped data anywhere else.
   `crossRaw`, without mutating the original pool genotype or requiring
   either subsystem to change its own native convention.
 
-  **Scope still narrowed, documented:** only the `species` trait is
-  tracked through this bridge (not full per-trait genotypes —
-  fertility/speed/etc. would need every other census/storage method in
-  `fake_world.lua` to understand raw genotypes instead of the simplified
-  `{species,pure,alleles}` stack shape already used throughout).
+  ~~**Scope was narrowed to `species`-only.**~~ **CLOSED** (fixed in the
+  same pass that fixed the S1-mutate-path gap below): `enqueueBreedingJob`
+  builds the imprint cross's trait list from `world.traitList` (species +
+  every real Forestry chromosome), including any trait present on BOTH
+  parents — not a hardcoded `{"species"}`. `full_genome_regression_test.lua`
+  asserts every bred offspring's genotype has every tracked trait present.
 - ~~**VISIT's `onNewBees` callback isn't a real parameter.**~~ **CLOSED,
   with a scope correction.** The literal duplication (`Visit1`/`Visit2` each
   hand-rolling the same "drive VISIT to a leaf via `Engine.step` in a loop"
@@ -132,19 +133,20 @@ needs — never stash world-shaped data anywhere else.
   (`s2_gather_integration_test.lua`'s last scenario re-gathers a just-bred
   offspring and confirms it's found).
 
-  **Scope still narrowed, documented (same root cause as the genetics gap
-  above):** S1's `mutate` path only ever tracks the `species` trait on a
-  bred offspring (see `genetics_core.lua`'s scope note) — an S1-bred bee
-  gathered into S2's pool later therefore has NO quality-trait alleles for
-  `s2_combine_core`/`s2_pair_select` to score, only species. S2's OWN
-  imprint-bred offspring (`crossRaw` over the pool's real `traitOrder`) do
-  carry real quality-trait alleles, since `crossRaw` was given the actual
-  parent genotypes with those traits already present. Extending S1's
-  bridge to track full per-trait genotypes (not just `species`) would need
-  every other census/storage method in `fake_world.lua` to understand raw
-  genotypes instead of the simplified `{species,pure,alleles}` stack
-  shape — the same scope boundary the genetics gap above already draws,
-  not a new one.
+  ~~**Scope was narrowed to `species`-only for S1's `mutate` path.**~~
+  **CLOSED.** `pureRawGenotype`/`stackToRawGenotype` (`fake_world.lua`)
+  build FULL raw genomes via `world.traitList` + `world.defaultGenomeFn`
+  (real per-species starting stats, `allele_values.lua`'s
+  wiki+source-verified `SPECIES_TEMPLATES`), not species-only stubs — a
+  real bred bee's `_genotype` carries every tracked trait, exactly like a
+  real Forestry bee never has a missing chromosome. An S1-bred bee
+  gathered into S2's pool later therefore DOES carry real quality-trait
+  alleles for `s2_combine_core`/`s2_pair_select` to score, same as S2's
+  own imprint-bred offspring. Verified directly by
+  `full_genome_regression_test.lua`: runs a real multi-cycle sim, asserts
+  every bred offspring's genotype has every tracked trait present (none
+  `nil`), and gathers/scores a real bred-or-starting cargo bee through the
+  actual S2 pipeline without crashing (the exact original failure mode).
 
 ## Backends
 
