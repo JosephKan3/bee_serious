@@ -1019,10 +1019,11 @@ end
 
 -- ctx.world.selectNextParentSpecies(ctx) -- Climb: "pop the deepest unmet
 -- step". Pops the LAST entry of ctx.state.climbSteps (deepest/most-recently
--- pushed) into ctx.state.currentClimbTarget. Visit1/S1 (which would consume
--- currentClimbTarget to fetch/breed parents) aren't migrated yet, so this
--- node is still a leaf per Gap #1 -- it does real, testable work (the pop)
--- and rests.
+-- pushed) into ctx.state.currentClimbTarget, which Visit1/S1 (mode.lua's
+-- Climb->Visit1 edge, gated on currentClimbTarget being set; s1.lua's
+-- buildSchedulerState below) actually consume to fetch/breed parents --
+-- this node does real, testable work (the pop) and rests, same as every
+-- other action node in the graph.
 function M.selectNextParentSpecies(ctx)
   local steps = ctx.state.climbSteps
   if not steps or #steps == 0 then
