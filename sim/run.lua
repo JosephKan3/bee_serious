@@ -354,6 +354,20 @@ if uiEnabled then
   -- movement delta even through Visit1/Visit2/Cycle's nested calls
   -- (each nested step fires its own onStep and updates this before its
   -- parent macro-step's onStep ever fires).
+  -- Fires from fake_world.walkTo ONCE PER INDIVIDUAL BLOCK moved (see
+  -- that file's own header note on world.onWalkStep) -- redraws the
+  -- dashboard at each intermediate position so the drone visibly steps
+  -- block-by-block toward its destination instead of jumping straight
+  -- there, mirroring legacy Nav.onStep's per-block redraw. A short
+  -- per-block delay (much shorter than STEP_DELAY_SECONDS, since a walk
+  -- can be dozens of blocks) keeps this watchable without stalling a
+  -- long cross-map walk for many seconds.
+  local BLOCK_STEP_DELAY_SECONDS = 0.04
+  world._fake.onWalkStep = function()
+    draw()
+    sleepSeconds(BLOCK_STEP_DELAY_SECONDS)
+  end
+
   local lastKnownMoves = world._fake.stats.moves
   Engine.onStep = function(result)
     Status.setStep(string.format("%s: %s", result.node, result.status or "(decision)"))
@@ -399,6 +413,7 @@ if uiEnabled then
   end)
 
   Engine.onStep = nil
+  world._fake.onWalkStep = nil
   UIDraw.endScreen()
 
   if not ok then

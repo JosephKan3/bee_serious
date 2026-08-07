@@ -37,15 +37,27 @@ Registry.define({
   },
 })
 
+-- modeLabel stamped on ctx.state.currentSite each dispatch -- ported
+-- concept from legacy's own per-mode modeLabel convention
+-- (bee_keeper_manager.lua:3320-3337, e.g. "traitmax/acquire" vs
+-- "traitmax/combine" so the dashboard "never leaves you guessing why a
+-- 'traitmax' site is running mutation steps"). Purely UI/diagnostic
+-- metadata -- read by sim/ui_draw.lua's panel, never by any decision.
 Registry.define({
   name = "R8",
-  run = function(ctx) return ctx.world.rainbowCollect(ctx) end,
+  run = function(ctx)
+    if ctx.state.currentSite then ctx.state.currentSite.modeLabel = "rainbow" end
+    return ctx.world.rainbowCollect(ctx)
+  end,
   children = { { to = "Climb", guard = G.always } },
 })
 
 Registry.define({
   name = "R9",
-  run = function(ctx) return ctx.world.speciesClimb(ctx) end,
+  run = function(ctx)
+    if ctx.state.currentSite then ctx.state.currentSite.modeLabel = "species" end
+    return ctx.world.speciesClimb(ctx)
+  end,
   children = { { to = "Climb", guard = G.always } },
 })
 
@@ -59,7 +71,15 @@ Registry.define({
 
 Registry.define({
   name = "T7",
-  run = function(ctx) return ctx.world.shortestMutatePathToPerfectAlleles(ctx) end,
+  run = function(ctx)
+    -- "traitmax/acquire" (still climbing toward the donor set) vs
+    -- "traitmax/combine" would need T11's OWN gate re-evaluated after
+    -- T7 runs to distinguish -- T7 only ever runs on the "not yet
+    -- banked" branch, so "acquire" is always correct here (matches
+    -- legacy's own two-phase split, bee_keeper_manager.lua:3322-3327).
+    if ctx.state.currentSite then ctx.state.currentSite.modeLabel = "traitmax/acquire" end
+    return ctx.world.shortestMutatePathToPerfectAlleles(ctx)
+  end,
   children = { { to = "Climb", guard = G.always } },
 })
 
@@ -76,6 +96,9 @@ Registry.define({
 
 Registry.define({
   name = "Reach",
-  run = function(ctx) return ctx.world.getAllReachableSpecies(ctx) end,
+  run = function(ctx)
+    if ctx.state.currentSite then ctx.state.currentSite.modeLabel = "traitmax/combine" end
+    return ctx.world.getAllReachableSpecies(ctx)
+  end,
   children = { { to = "Sel2", guard = G.always } },
 })

@@ -42,6 +42,8 @@ do
   local result = Engine.step(ctx, "Mode")
   check("Mode dispatches rainbow -> R8", result.node == "R8" and calls[1] == "R8")
   check("R8 advances to Climb", result.next == "Climb")
+  check("R8 stamps modeLabel='rainbow' on currentSite (dashboard diagnostic)",
+    ctx.state.currentSite.modeLabel == "rainbow")
 end
 
 -- ---- Mode dispatch: species ----
@@ -53,6 +55,7 @@ do
   local result = Engine.step(ctx, "Mode")
   check("Mode dispatches species -> R9", result.node == "R9" and calls[1] == "R9")
   check("R9 advances to Climb", result.next == "Climb")
+  check("R9 stamps modeLabel='species' on currentSite", ctx.state.currentSite.modeLabel == "species")
 end
 
 -- ---- Mode dispatch: traitmax, perfect NOT banked -> T7 -> Climb ----
@@ -67,6 +70,8 @@ do
   local result = Engine.step(ctx, "Mode")
   check("Mode/T11 with no bank routes through T7", result.node == "T7" and calls[1] == "T7")
   check("T7 advances to Climb", result.next == "Climb")
+  check("T7 stamps modeLabel='traitmax/acquire' on currentSite",
+    ctx.state.currentSite.modeLabel == "traitmax/acquire")
 end
 
 -- ---- Mode dispatch: traitmax, perfect IS banked -> Reach directly (skips T7) ----
@@ -103,10 +108,12 @@ end
 do
   freshMode()
   local calls = {}
-  local ctx = { world = stubWorld(calls), state = { config = {} } }
+  local ctx = { world = stubWorld(calls), state = { config = {}, currentSite = { mode = "traitmax" } } }
   local result = Engine.step(ctx, "Reach")
   check("Reach ran its own world call", calls[1] == "Reach")
   check("Reach advances to Sel2", result.next == "Sel2")
+  check("Reach stamps modeLabel='traitmax/combine' on currentSite",
+    ctx.state.currentSite.modeLabel == "traitmax/combine")
 end
 
 -- ---- Climb rests when nothing was popped (no climbSteps), but is NOT
