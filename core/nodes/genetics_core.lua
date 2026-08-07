@@ -79,15 +79,19 @@ end
 -- Common/Forest); a PURE Result is only reached later by breeding two
 -- Result-carriers together (the scheduler's `fix` job).
 --
--- defaultGenomeFn(traitList) -> { [trait] = rawValue }, or nil to only
--- change the species locus (caller supplies this, e.g. wrapping
--- bee_allele_values.defaultGenome(templates[resultName]) in a real
--- integration; a sim harness can pass a simpler function).
+-- defaultGenomeFn(traitList, speciesName) -> { [trait] = rawValue }, or
+-- nil to only change the species locus (caller supplies this — e.g.
+-- `function(traitList, sp) return AlleleValues.defaultGenome(templates[sp]) end`
+-- in a real integration; a sim harness can pass a simpler function).
+-- MUST receive speciesName (not just traitList): a mutation's result
+-- species is only known at the moment it fires, so a template-resolving
+-- callback needs it to look up THAT species' specific overrides, not
+-- some species the caller already knew about ahead of time.
 function M.applyMutation(child, resultName, defaultGenomeFn, traitList)
   local sp = { name = resultName, uid = "sim." .. resultName:lower() }
   child.species = { active = sp, inactive = child.species and child.species.inactive }
   if defaultGenomeFn then
-    local dg = defaultGenomeFn(traitList) or {}
+    local dg = defaultGenomeFn(traitList, resultName) or {}
     for _, trait in ipairs(traitList or {}) do
       if trait ~= "species" and dg[trait] ~= nil then
         local prev = child[trait]
@@ -99,11 +103,11 @@ function M.applyMutation(child, resultName, defaultGenomeFn, traitList)
 end
 
 -- Builds a purebred genotype from a species' default genome (via
--- defaultGenomeFn, same shape as applyMutation's). nil defaultGenomeFn ->
--- every trait defaults to 0/false (caller must supply real defaults for
--- a meaningful result).
+-- defaultGenomeFn, same shape as applyMutation's -- receives speciesName
+-- too, for the same reason). nil defaultGenomeFn -> every trait defaults
+-- to 0/false (caller must supply real defaults for a meaningful result).
 function M.makeTemplateRaw(traitList, speciesName, defaultGenomeFn)
-  local dg = (defaultGenomeFn and defaultGenomeFn(traitList)) or {}
+  local dg = (defaultGenomeFn and defaultGenomeFn(traitList, speciesName)) or {}
   local g = {}
   for _, trait in ipairs(traitList) do
     if trait == "species" then
@@ -112,6 +116,34 @@ function M.makeTemplateRaw(traitList, speciesName, defaultGenomeFn)
     else
       local v = dg[trait]
       if v == nil then v = 0 end
+      g[trait] = { active = v, inactive = v }
+    end
+  end
+  return g
+end
+
+-- Builds a PURE genotype (active==inactive on every trait) from a plain
+-- { [trait] = rawValue } genome -- e.g. allele_values.defaultGenome(...)'s
+-- output for a real species' actual starting stats. This is what a
+-- freshly-caught/freshly-analyzed wild bee's genome IS: every trait
+-- already has a real value (there's no such thing as a bee with a
+-- "missing" trait), just not necessarily a GOOD one. Species is handled
+-- the same way M.makeTemplateRaw/M.pureRawGenotype build it — a
+-- {name=,uid=} table, active==inactive.
+--
+-- traitList: which traits to include (must match what the rest of the
+-- pipeline is tracking — see trait_config.lua).
+-- speciesName: this bee's species (plain string).
+-- rawGenome: { [trait] = rawValue }, one value per non-species trait
+--   (e.g. allele_values.defaultGenome(allele_values.SPECIES_TEMPLATES.Forest)).
+function M.pureGenotypeFromRawGenome(traitList, speciesName, rawGenome)
+  local sp = { name = speciesName, uid = "sim." .. speciesName:lower() }
+  local g = {}
+  for _, trait in ipairs(traitList) do
+    if trait == "species" then
+      g.species = { active = sp, inactive = sp }
+    else
+      local v = rawGenome[trait]
       g[trait] = { active = v, inactive = v }
     end
   end

@@ -75,6 +75,55 @@ do
 end
 
 -- ============================================================
+-- pureGenotypeFromRawGenome: real starting bees (Forest/Meadows), no
+-- fabricated data -- every value sourced from allele_values.lua's
+-- wiki+source-verified real Forestry stats.
+-- ============================================================
+
+do
+  local AlleleValues = require("core.nodes.allele_values")
+  local TraitConfig = require("core.nodes.trait_config")
+  local traitList = { "species" }
+  for _, t in ipairs(TraitConfig.allTraits) do traitList[#traitList + 1] = t end
+
+  local forestRaw = AlleleValues.defaultGenome(AlleleValues.SPECIES_TEMPLATES.Forest)
+  local g = Sim.pureGenotypeFromRawGenome(traitList, "Forest", forestRaw)
+
+  check("pureGenotypeFromRawGenome: species is pure Forest (active==inactive)",
+    g.species.active.name == "Forest" and g.species.inactive.name == "Forest")
+  check("pureGenotypeFromRawGenome: fertility is pure and matches Forest's REAL value (3, HIGH)",
+    g.fertility.active == 3 and g.fertility.inactive == 3)
+  check("pureGenotypeFromRawGenome: lifespan is pure and matches Forest's REAL base default (20, SHORTER)",
+    g.lifespan.active == 20 and g.lifespan.inactive == 20)
+  check("pureGenotypeFromRawGenome: EVERY tracked trait has a real value, none nil (no missing-trait crash risk)",
+    (function()
+      for _, t in ipairs(traitList) do
+        if g[t] == nil or g[t].active == nil or g[t].inactive == nil then return false end
+      end
+      return true
+    end)())
+end
+
+do
+  -- This is EXACTLY the shape s2_combine_core.lua's stage()/traitGood()
+  -- read -- confirms a real starting bee's genotype can be scored by S2
+  -- without crashing (the actual bug this whole change was chasing).
+  local AlleleValues = require("core.nodes.allele_values")
+  local Combine = require("core.nodes.s2_combine_core")
+  local traitList = { "species", "fertility", "lifespan" }
+  local forestRaw = AlleleValues.defaultGenome(AlleleValues.SPECIES_TEMPLATES.Forest)
+  local g = Sim.pureGenotypeFromRawGenome(traitList, "Forest", forestRaw)
+
+  local opts = {
+    target = "Forest", traitOrder = { "fertility", "lifespan" },
+    isGood = function(_, v) return v == 3 end, -- toy: only fertility=3 counts as good here
+    speciesKey = function(v) return v end,
+  }
+  local ok, stage = pcall(Combine.stage, { g }, opts)
+  check("a real starting genotype (Forest) never crashes S2's scoring code", ok, tostring(stage))
+end
+
+-- ============================================================
 -- makeTemplateRaw produces purebred species (both alleles equal)
 -- ============================================================
 
@@ -91,6 +140,21 @@ do
   local traits = { "species", "fertility" }
   local g = Sim.makeTemplateRaw(traits, "Common", nil)
   check("makeTemplateRaw with no default-genome fn falls back to 0", g.fertility.active == 0)
+end
+
+do
+  -- defaultGenomeFn MUST receive the species name (not just traitList):
+  -- a mutation's result species is only known when it fires, so a
+  -- template-resolving callback needs it to look up THAT species'
+  -- specific overrides -- e.g. a real per-species template map.
+  local templates = { Forest = { fertility = 3 }, Meadows = { fertility = 2 } }
+  local defaultGenomeFn = function(_traitList, speciesName) return templates[speciesName] end
+  local forestG = Sim.makeTemplateRaw({ "species", "fertility" }, "Forest", defaultGenomeFn)
+  local meadowsG = Sim.makeTemplateRaw({ "species", "fertility" }, "Meadows", defaultGenomeFn)
+  check("makeTemplateRaw passes speciesName to defaultGenomeFn, resolving Forest's own template",
+    forestG.fertility.active == 3)
+  check("makeTemplateRaw passes speciesName to defaultGenomeFn, resolving Meadows' own DIFFERENT template",
+    meadowsG.fertility.active == 2)
 end
 
 -- ============================================================
@@ -131,6 +195,22 @@ do
   check("applyMutation without a default-genome fn: Result active, inherited species inactive, traits untouched",
     child.species.active.name == "Common" and child.species.inactive.name == "B"
       and child.fertility.active == 1)
+end
+
+do
+  -- applyMutation also passes the RESULT species name to defaultGenomeFn
+  -- (not the caller's own species, which it may not even know yet).
+  local templates = { NewSpecies = { fertility = 4 } }
+  local seenSpecies = nil
+  local defaultGenomeFn = function(_traitList, speciesName)
+    seenSpecies = speciesName
+    return templates[speciesName]
+  end
+  local child = { species = { active = { name = "A" }, inactive = { name = "B" } },
+                  fertility = { active = 1, inactive = 1 } }
+  Sim.applyMutation(child, "NewSpecies", defaultGenomeFn, { "species", "fertility" })
+  check("applyMutation passes the RESULT species name to defaultGenomeFn", seenSpecies == "NewSpecies")
+  check("applyMutation applies the resolved template for that exact species", child.fertility.active == 4)
 end
 
 -- ============================================================
