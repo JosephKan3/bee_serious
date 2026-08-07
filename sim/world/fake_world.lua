@@ -24,6 +24,16 @@
 
 local M = {}
 local NavCore = require("core.nodes.nav_core")
+local TraitConfig = require("core.nodes.trait_config")
+local AlleleValues = require("core.nodes.allele_values")
+
+-- The real, full trait list (species + every tracked Forestry chromosome
+-- from trait_config.lua) EVERY breeding call in this file uses by
+-- default, so a bred/starting bee's genome is always complete -- never
+-- species-only. Built once, module-level (not per-world), since it's
+-- pure config data with no per-world state.
+local DEFAULT_TRAIT_LIST = { "species" }
+for _, t in ipairs(TraitConfig.allTraits) do DEFAULT_TRAIT_LIST[#DEFAULT_TRAIT_LIST + 1] = t end
 
 -- Walks the tracked robot position to (x,z), costing REAL Manhattan
 -- distance in world.stats.moves — not a flat "+1 per call" placeholder.
@@ -169,6 +179,19 @@ function M.new(opts)
     -- frames), consulted by enqueueBreedingJob's real-genetics path.
     -- Default 1 (no boost) -- matches genetics_core.mate's own default.
     mutationBoost = opts.mutationBoost or 1,
+    -- The full trait list every breeding call in this file crosses --
+    -- defaults to trait_config.lua's real Forestry chromosome set
+    -- (species + 12 tracked traits), NOT a placeholder. Overridable so a
+    -- test can narrow it, but every default path is real data.
+    traitList = opts.traitList or DEFAULT_TRAIT_LIST,
+    -- speciesTemplates[speciesName] = { [trait] = rawValue } override set
+    -- (e.g. allele_values.SPECIES_TEMPLATES.Forest) -- what a real bee of
+    -- that species actually has beyond the Forestry base default. Used
+    -- by enqueueBreedingJob's real-genetics path (both the mutate path's
+    -- template-seeding AND the starting-stock builder) via
+    -- world.defaultGenomeFn below. Defaults to the real, wiki+source-
+    -- verified Forest/Meadows templates -- see allele_values.lua.
+    speciesTemplates = opts.speciesTemplates or AlleleValues.SPECIES_TEMPLATES,
     -- Symmetric princess|drone -> recipes index, lazily built once from
     -- mutationGraph the first time enqueueBreedingJob needs it (see
     -- genetics_core.buildMutationPairIndex) -- cached here so repeated
@@ -206,8 +229,18 @@ function M.new(opts)
     -- since real cargo-genotype gathering is a later migration pass; S2
     -- only needs A pool to exercise its selection logic honestly.
     combinePools = opts.combinePools or {},
-    combineTraitOrder = opts.combineTraitOrder or {},
-    combineIsGood = opts.combineIsGood or function(_trait, val) return val == "good" end,
+    -- Defaults to the real QUALITY traits (trait_config.activeTraits() --
+    -- the subset with a real good/bad target, excluding "species" itself,
+    -- which S2 tracks separately via combineOpts.target/speciesKey) and
+    -- trait_config.isGoodValue as the real good/bad predicate -- NOT an
+    -- empty placeholder list or a "== 'good'" string-literal check
+    -- against fabricated data. combineSpeciesKey stays the identity
+    -- function: this world's stack/genotype convention already uses
+    -- plain species-name strings for S2 (see normalizeSpeciesForGenetics'
+    -- own note on why S2 and S1/genetics_core use different species
+    -- shapes), so no extraction is needed.
+    combineTraitOrder = opts.combineTraitOrder or TraitConfig.activeTraits(),
+    combineIsGood = opts.combineIsGood or TraitConfig.isGoodValue,
     combineSpeciesKey = opts.combineSpeciesKey or function(v) return v end,
     -- Round-robin cursor over reachable species for Sel2.
     spreadCursor = 0,
@@ -224,6 +257,18 @@ function M.new(opts)
     chargerPos = opts.chargerPos or { x = 0, z = 0 },
     stats = { moves = 0, slotQueries = 0 },
   }
+
+  -- Resolves a species' REAL default genome (Forestry base default +
+  -- that species' own template overrides, from world.speciesTemplates)
+  -- -- genetics_core.lua's defaultGenomeFn(traitList, speciesName)
+  -- contract. A species with no known template (not in
+  -- world.speciesTemplates) still gets the real Forestry base default,
+  -- never a fabricated/empty genome -- matching how a real freshly-
+  -- mutated bee of an unmapped species would actually look (every trait
+  -- present, just none of them improved by a species-specific override).
+  world.defaultGenomeFn = function(_traitList, speciesName)
+    return AlleleValues.defaultGenome(world.speciesTemplates[speciesName])
+  end
 
   local function posKey(x, z) return x .. ":" .. z end
 
@@ -1119,43 +1164,78 @@ local function rawGenotypeToStack(raw, isPrincess)
   }
 end
 
--- Builds a pure raw genotype (genetics_core shape) for a plain species
--- name -- this bridge only tracks the "species" trait (see
--- M.enqueueBreedingJob's scope note), so a "pure Forest" input is simply
--- { species = { active = Forest, inactive = Forest } }. Used ONLY for
--- S1's `mutate` job (both parents are genuinely pure by construction --
--- jobParentSpec's pKey/dKey for `mutate` are always "P:"/"D:" primary
--- keys, see s1_parent_spec.lua).
-local function pureRawGenotype(speciesName)
-  local sp = { name = speciesName, uid = "sim." .. speciesName:lower() }
-  return { species = { active = sp, inactive = sp } }
+-- Builds a FULL pure raw genotype (genetics_core shape, every trait in
+-- world.traitList present -- species AND every real quality trait, not
+-- species-only) for a plain species name, using that species' REAL
+-- starting genome (world.defaultGenomeFn -- Forestry base default +
+-- that species' own template overrides, e.g. Forest's real fertility=3).
+-- Used for S1's `mutate` job (both parents are genuinely pure by
+-- construction -- jobParentSpec's pKey/dKey for `mutate` are always
+-- "P:"/"D:" primary keys, see s1_parent_spec.lua) and as
+-- stackToRawGenotype's fallback below.
+--
+-- BUG FIX (this function used to build species-only genomes --
+-- `{ species = {...} }`, nothing else -- which is what silently produced
+-- offspring with no quality-trait alleles at all, crashing S2's
+-- full-genome scoring the moment such an offspring was later gathered
+-- into its pool: attempt to index a nil value on a missing trait key).
+local function pureRawGenotype(world, speciesName)
+  local Genetics = require("core.nodes.genetics_core")
+  local rawGenome = world.defaultGenomeFn(world.traitList, speciesName)
+  return Genetics.pureGenotypeFromRawGenome(world.traitList, speciesName, rawGenome)
 end
 
--- Builds a raw genotype (genetics_core shape) from a REAL fetched parent
--- stack -- unlike pureRawGenotype, this respects whether the stack is
--- actually pure or a hybrid CARRIER. A carrier's two alleles are BOTH the
--- carried species names it's tagged with (stack.alleles), not "purely
--- the job's allele name" -- reconstructing a fix/convert/seedPrincess/
--- seedDrone job's carrier parent as if it were pure would silently
--- discard the very carrier genetics those job types exist to work with
--- (a `fix` job's whole point is combining two carriers' alleles; treating
--- both as already-pure would make its Mendelian outcome deterministic
--- instead of a genuine roll -- see the bug this function fixes, caught
--- via a direct probabilistic-outcome check before it shipped).
--- `fallbackSpecies` is used only if the stack is missing entirely (should
--- not normally happen once rescheck has confirmed residency) -- falls
--- back to the old pure-species reconstruction so a lookup miss degrades
--- to the previous (still-real, just less precise) behavior instead of
--- erroring.
-local function stackToRawGenotype(stack, fallbackSpecies)
-  if not stack then return pureRawGenotype(fallbackSpecies) end
-  if stack.pure then
-    return pureRawGenotype(stack.species or fallbackSpecies)
+-- Builds a FULL raw genotype (genetics_core shape) from a REAL fetched
+-- parent stack -- unlike pureRawGenotype, this respects whether the
+-- stack is actually pure or a hybrid CARRIER for the SPECIES locus. A
+-- carrier's two species alleles are BOTH the carried species names it's
+-- tagged with (stack.alleles), not "purely the job's allele name" --
+-- reconstructing a fix/convert/seedPrincess/seedDrone job's carrier
+-- parent as if it were pure would silently discard the very carrier
+-- genetics those job types exist to work with (a `fix` job's whole point
+-- is combining two carriers' alleles; treating both as already-pure
+-- would make its Mendelian outcome deterministic instead of a genuine
+-- roll -- see the bug this function fixes, caught via a direct
+-- probabilistic-outcome check before it shipped).
+--
+-- For every OTHER trait, this stack (a real bred bee or real starting
+-- stock) already carries its own real genotype in stack._genotype (see
+-- rawGenotypeToStack) -- reused directly rather than rebuilt, since it
+-- reflects this SPECIFIC bee's actual inherited alleles, not just its
+-- species' generic template. A stack with no _genotype (shouldn't happen
+-- for anything bred/seeded by this file, but a defensive fallback for
+-- hand-seeded test stacks) falls back to the dominant allele's own real
+-- starting genome.
+--
+-- `fallbackSpecies` is used only if the stack is missing entirely
+-- (should not normally happen once rescheck has confirmed residency).
+local function stackToRawGenotype(world, stack, fallbackSpecies)
+  if not stack then return pureRawGenotype(world, fallbackSpecies) end
+  if stack._genotype then
+    -- Real per-bee genotype already known (bred offspring, or real
+    -- starting stock built via pureRawGenotype/pureGenotypeFromRawGenome)
+    -- -- use it as-is, full fidelity, not rebuilt from just the species.
+    return stack._genotype
   end
+  if stack.pure then
+    return pureRawGenotype(world, stack.species or fallbackSpecies)
+  end
+  -- A carrier stack with no _genotype (defensive fallback only -- every
+  -- stack this file itself produces always carries one): builds a full
+  -- genome using the ACTIVE allele's real starting stats for every
+  -- quality trait (a reasonable single real-data source when only the
+  -- species-pair is known), with the species locus correctly set to the
+  -- carrier's real two alleles.
   local alleles = stack.alleles or { fallbackSpecies, fallbackSpecies }
-  local a = { name = alleles[1], uid = "sim." .. tostring(alleles[1]):lower() }
-  local b = { name = alleles[2] or alleles[1], uid = "sim." .. tostring(alleles[2] or alleles[1]):lower() }
-  return { species = { active = a, inactive = b } }
+  local activeName, inactiveName = alleles[1], alleles[2] or alleles[1]
+  local Genetics = require("core.nodes.genetics_core")
+  local rawGenome = world.defaultGenomeFn(world.traitList, activeName)
+  local g = Genetics.pureGenotypeFromRawGenome(world.traitList, activeName, rawGenome)
+  g.species = {
+    active = { name = activeName, uid = "sim." .. tostring(activeName):lower() },
+    inactive = { name = inactiveName, uid = "sim." .. tostring(inactiveName):lower() },
+  }
+  return g
 end
 
 -- Looks up the ACTUAL resident parent stack for a job's princess/drone
@@ -1255,9 +1335,15 @@ function M.enqueueBreedingJob(ctx)
     if world.mutationGraph and job.type == "mutate" and ctx.state.parentsReady then
       local Genetics = require("core.nodes.genetics_core")
       world.mutationPairIndex = world.mutationPairIndex or Genetics.buildMutationPairIndex(world.mutationGraph)
-      local princessRaw = pureRawGenotype(job.princess)
-      local droneRaw = pureRawGenotype(job.drone)
-      local offspringRaw = Genetics.mate({ "species" }, princessRaw, droneRaw, world.mutationPairIndex, nil, world.mutationBoost or 1)
+      local princessRaw = pureRawGenotype(world, job.princess)
+      local droneRaw = pureRawGenotype(world, job.drone)
+      -- Full trait list (not species-only), and world.defaultGenomeFn
+      -- (real Forestry base default + species template overrides) so a
+      -- successful mutation's result species gets its OWN real starting
+      -- genome, not a species-less/all-zero one -- see genetics_core.mate's
+      -- own docs on why defaultGenomeFn now receives the species name.
+      local offspringRaw = Genetics.mate(world.traitList, princessRaw, droneRaw,
+        world.mutationPairIndex, world.defaultGenomeFn, world.mutationBoost or 1)
       local offspringStack = rawGenotypeToStack(offspringRaw, true)
 
       local dest = firstFreeSlot(world.cargo, world.cargoSize)
@@ -1289,9 +1375,9 @@ function M.enqueueBreedingJob(ctx)
         -- bees reconstructed from just the job's allele name).
         local princessStack = findResolvedParentStack(ctx, spec.pKey, spec.pAltKey)
         local droneStack = findResolvedParentStack(ctx, spec.dKey, spec.dAltKey)
-        local princessRaw = stackToRawGenotype(princessStack, dir.allele1)
-        local droneRaw = stackToRawGenotype(droneStack, dir.allele2)
-        local offspringRaw = Genetics.crossRaw({ "species" }, princessRaw, droneRaw)
+        local princessRaw = stackToRawGenotype(world, princessStack, dir.allele1)
+        local droneRaw = stackToRawGenotype(world, droneStack, dir.allele2)
+        local offspringRaw = Genetics.crossRaw(world.traitList, princessRaw, droneRaw)
         local offspringStack = rawGenotypeToStack(offspringRaw, true)
 
         local dest = firstFreeSlot(world.cargo, world.cargoSize)
@@ -1332,20 +1418,23 @@ function M.enqueueBreedingJob(ctx)
   -- mutate path which has to construct pure raw genotypes from plain
   -- species-name strings first.
   if ctx.state.imprintPrincess and ctx.state.imprintDrone then
-    -- Only include a trait if BOTH parents actually carry it -- crossRaw
-    -- indexes parentA[trait]/parentB[trait] directly with no nil guard
-    -- (a reasonable contract for a pure genetics primitive: it trusts its
-    -- caller to pass well-formed genotypes), so this bridge is what
-    -- enforces that contract against whatever combineOpts.traitOrder
-    -- happens to list, protecting against a trait configured for the
-    -- spread target but missing from one specific pool bee.
+    -- Cross the FULL trait list (world.traitList -- species + every real
+    -- Forestry chromosome, not just the "currently scored" subset in
+    -- combineOpts.traitOrder), so an imprint-bred offspring is a
+    -- complete, real bee genome -- matching a real Forestry bee, which
+    -- always has every chromosome whether or not this project currently
+    -- cares about scoring it. Only include a trait if BOTH parents
+    -- actually carry it -- crossRaw indexes parentA[trait]/parentB[trait]
+    -- directly with no nil guard (a reasonable contract for a pure
+    -- genetics primitive: it trusts its caller to pass well-formed
+    -- genotypes), so this bridge is what enforces that contract against
+    -- whatever a specific pool bee happens to carry.
     local traitList = {}
-    for _, t in ipairs((ctx.state.combineOpts and ctx.state.combineOpts.traitOrder) or {}) do
-      if ctx.state.imprintPrincess[t] and ctx.state.imprintDrone[t] then
+    for _, t in ipairs(world.traitList) do
+      if t == "species" or (ctx.state.imprintPrincess[t] and ctx.state.imprintDrone[t]) then
         traitList[#traitList + 1] = t
       end
     end
-    traitList[#traitList + 1] = "species"
 
     local Genetics = require("core.nodes.genetics_core")
     -- Bridge S2's plain-string species shape into genetics_core's
