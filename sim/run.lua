@@ -37,6 +37,13 @@
   the status string `run` returned, and the world's running
   move/slot-query counters -- so the movement/inventory cost model from
   docs/rainbow_traitmax_flow.md is visible from the very first steps.
+
+  Pacing: a 0.5s delay is inserted after every step, EXCEPT a step that
+  itself walked the robot (world._fake.stats.moves increased during that
+  step -- see fake_world.lua's walkTo). Movement steps run back-to-back
+  at full speed; every other step (a decision, a scan/breed/deposit
+  action, etc.) pauses so the trace/dashboard is watchable instead of
+  scrolling past instantly.
 --]]
 
 package.path = "./?.lua;" .. package.path
@@ -55,6 +62,32 @@ require("core.nodes.mode")
 require("core.nodes.s1")
 require("core.nodes.s2")
 require("core.nodes.cycle")
+
+-- ============================================================
+-- Pacing
+-- ============================================================
+
+-- Busy-wait sleep, accurate to real wall-clock time on Windows PUC-Lua
+-- (os.clock() is wall time here, not CPU time -- verified: a 500ms
+-- busy-wait measures ~500ms of real elapsed time via an external
+-- timestamp, unlike os.execute()-spawned sleeps which pay ~200-300ms of
+-- process-launch overhead per call and would throw off the pacing).
+local function sleepSeconds(seconds)
+  local t0 = os.clock()
+  while os.clock() - t0 < seconds do end
+end
+
+local STEP_DELAY_SECONDS = 0.5
+
+-- Delays after a step UNLESS that step itself walked the robot (a
+-- movement step, per the request: "walking each step should be
+-- excluded"). movesBefore/movesAfter bracket world._fake.stats.moves
+-- around the Engine.step call in each onStep handler below.
+local function pacedDelay(movesBefore, movesAfter)
+  if movesAfter == movesBefore then
+    sleepSeconds(STEP_DELAY_SECONDS)
+  end
+end
 
 -- ============================================================
 -- CLI args
@@ -223,9 +256,21 @@ if uiEnabled then
   -- Status.onChange achieved by being called deep inside every
   -- procedural function, without this codebase's node files needing to
   -- import/call status_core.lua themselves.
+  --
+  -- Pacing: lastKnownMoves is updated at the END of every onStep call
+  -- (nested or top-level), so by the time onStep fires for a given step,
+  -- it holds world._fake.stats.moves exactly as it was BEFORE that
+  -- step's own run() executed -- correctly attributing each step's own
+  -- movement delta even through Visit1/Visit2/Cycle's nested calls
+  -- (each nested step fires its own onStep and updates this before its
+  -- parent macro-step's onStep ever fires).
+  local lastKnownMoves = world._fake.stats.moves
   Engine.onStep = function(result)
     Status.setStep(string.format("%s: %s", result.node, result.status or "(decision)"))
     draw()
+    local movesAfter = world._fake.stats.moves
+    pacedDelay(lastKnownMoves, movesAfter)
+    lastKnownMoves = movesAfter
   end
 
   local ok, err = pcall(function()
@@ -260,6 +305,10 @@ print(string.format("real graph loaded: %s", realGraph and
 print()
 
 local stepNum = 0
+-- See the ui-mode Engine.onStep above for why a single monotonic cursor
+-- correctly attributes each step's own movement delta even through
+-- Visit1/Visit2/Cycle's nested Engine.step calls.
+local lastKnownMoves = world._fake.stats.moves
 Engine.onStep = function(result)
   stepNum = stepNum + 1
   local statusText = result.status or "(decision, no run -- resting leaf)"
@@ -269,6 +318,9 @@ Engine.onStep = function(result)
   print(string.format(
     "          world stats: moves=%d  slotQueries=%d",
     world._fake.stats.moves, world._fake.stats.slotQueries))
+  local movesAfter = world._fake.stats.moves
+  pacedDelay(lastKnownMoves, movesAfter)
+  lastKnownMoves = movesAfter
 end
 
 for cycleNum = 1, cycles do
