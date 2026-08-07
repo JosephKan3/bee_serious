@@ -35,19 +35,35 @@ local AlleleValues = require("core.nodes.allele_values")
 local DEFAULT_TRAIT_LIST = { "species" }
 for _, t in ipairs(TraitConfig.allTraits) do DEFAULT_TRAIT_LIST[#DEFAULT_TRAIT_LIST + 1] = t end
 
--- Walks the tracked robot position to (x,z), costing REAL Manhattan
--- distance in world.stats.moves — not a flat "+1 per call" placeholder.
--- Ported concept from legacy Nav.gotoXZ (bee_keeper_nav.lua:169): exact
--- position tracking, cost proportional to blocks actually walked. A
--- call to the SAME position the robot is already at costs 0, matching
--- gotoXZ's own early-return when dx==0 and dz==0 (bee_keeper_nav.lua:176).
--- Every "walk to X" call site in this file goes through this one helper
--- so the cost model stays centralized and consistent.
+-- Walks the tracked robot position to (x,z) BLOCK BY BLOCK, costing REAL
+-- Manhattan distance in world.stats.moves — not a flat "+1 per call"
+-- placeholder. Ported concept from legacy Nav.gotoXZ (bee_keeper_nav.lua:
+-- 169): exact position tracking, cost proportional to blocks actually
+-- walked. A call to the SAME position the robot is already at costs 0,
+-- matching gotoXZ's own early-return when dx==0 and dz==0
+-- (bee_keeper_nav.lua:176). Every "walk to X" call site in this file
+-- goes through this one helper so the cost model stays centralized and
+-- consistent.
+--
+-- world.onWalkStep(x, z), if set, fires ONCE PER INDIVIDUAL BLOCK moved
+-- (via nav_core.expandPath's per-block breakdown) -- mirrors legacy
+-- Nav.onStep (bee_keeper_nav.lua:70, fired from stepForward once per
+-- block, NOT once per whole gotoXZ call): "without this, movement would
+-- jump straight to the destination instead of actually rendering
+-- block-by-block." world.navPos is updated incrementally, one block at a
+-- time, BEFORE each onWalkStep call, so a redraw triggered by the hook
+-- always sees the robot's true current position mid-walk, not the final
+-- destination early. nil by default -- zero overhead for every caller
+-- that doesn't animate movement (every existing test).
 local function walkTo(world, x, z)
-  local d = NavCore.manhattanDistance(world.navPos.x, world.navPos.z, x, z)
-  world.stats.moves = world.stats.moves + d
-  world.navPos = { x = x, z = z }
-  return d
+  local path = NavCore.expandPath(world.navPos.x, world.navPos.z, x, z)
+  world.stats.moves = world.stats.moves + #path
+  for _, p in ipairs(path) do
+    world.navPos = { x = p.x, z = p.z }
+    if world.onWalkStep then world.onWalkStep(p.x, p.z) end
+  end
+  world.navPos = { x = x, z = z } -- safety pin, matches gotoXZ's own (bee_keeper_nav.lua:206)
+  return #path
 end
 M._walkTo = walkTo -- exposed for tests that want to assert on movement cost directly
 
@@ -216,9 +232,35 @@ function M.new(opts)
     -- instead of reading these fixed fields.
     breedingSteps = opts.breedingSteps or {},
     baseSpecies = opts.baseSpecies or {},
-    -- Per-apiary in-progress breeding pair, written by enqueueBreedingJob
-    -- (swapQueen+swapDrone equivalent). Keyed by currentSite pos.
+    -- S2's imprint pairing bookkeeping ONLY (last recorded pairing per
+    -- site key) -- S2's combine-pool bees aren't always backed by real
+    -- physical cargo stacks (many are synthetic genotype data, see
+    -- s2_gather_core.lua/s2_pair_select.lua), so S2's own breeding stays
+    -- instant-resolve, unlike S1's real apiaryOccupancy below. Kept
+    -- separate so S1's real occupancy model and S2's simpler bookkeeping
+    -- never collide on the same table.
     apiarySlots = {},
+    -- REAL per-apiary occupancy, keyed by "x:z" (currentSite's position) --
+    -- ported concept from legacy bee_keeper_sim.lua's world.apiaries
+    -- (bee_keeper_sim.lua:591, "key x:z -> { princessRaw, droneRaw,
+    -- workTicks, workNeeded }"). enqueueBreedingJob (Enq1) LOADS a
+    -- princess+drone pair here (swapQueen+swapDrone equivalent) instead
+    -- of instant-resolving a cross; extractInputOutputBees (ex) POLLS
+    -- progress on each visit and only produces products once workTicks
+    -- reaches workNeeded (mirrors legacy beekeeper().getBeeProgress,
+    -- bee_keeper_manager.lua:679-685: "getBeeProgress is what actually
+    -- COMPLETES breeding on its final tick"). Each entry:
+    --   { princessStack=, droneStack=, workTicks=0, workNeeded=N,
+    --     products={[slot]=stack}, job=<the job that loaded this pair> }
+    apiaryOccupancy = {},
+    -- How many VISITS (not real-time ticks -- this sim has no continuous
+    -- clock) a loaded pair needs before producing offspring. legacy's
+    -- workNeeded is fixed at 2 (bee_keeper_sim.lua:678) for its demo
+    -- world; kept the same here -- deliberately not modeling per-species
+    -- real Forestry breeding-time formulas (temperature/humidity match,
+    -- individual lifespan, etc.), which is out of this project's
+    -- documented genetics scope (see genetics_core.lua's own scope note).
+    apiaryWorkNeeded = opts.apiaryWorkNeeded or 2,
     -- S2 (spread loop) inputs -- ported concept from legacy's
     -- combineOpts/gatherCombinePool (bee_keeper_manager.lua, runPerfectSite).
     -- combinePools[species] = the cargo-resident bee-genotype pool for that
@@ -537,19 +579,68 @@ local function firstFreeSlot(map, size)
   return nil
 end
 
--- ctx.world.extractInputOutputBees(ctx) -- ported from legacy harvestSite.
--- Pulls ctx.state.currentSite's product output into cargo (first free slot
--- each). One move to the site, one slot-query per product item found.
+-- Forward-declared: defined near enqueueBreedingJob (needs
+-- pureRawGenotype/stackToRawGenotype/rawGenotypeToStack, all defined
+-- further down this file) but called from extractInputOutputBees
+-- (defined further UP) -- see that function's own header note on why
+-- breeding actually completes on a visit's progress-poll, not on load.
+local completeApiaryBreeding
+
+-- ctx.world.extractInputOutputBees(ctx) -- ported from legacy harvestSite
+-- (bee_keeper_manager.lua:2278) PLUS the getBeeProgress poll every
+-- runQualitySite/runMutationSite visit does BEFORE harvesting
+-- (bee_keeper_manager.lua:679-685, 1924-1941): if this site has a REAL
+-- occupied apiary (see world.apiaryOccupancy -- loaded by
+-- enqueueBreedingJob, S1's climb loop only), advances its work by one
+-- tick THIS VISIT; on the tick that reaches workNeeded, breeding
+-- actually completes (the real Mendelian/mutation roll happens HERE, not
+-- when the pair was loaded -- matches legacy's "getBeeProgress is what
+-- actually COMPLETES breeding on its final tick"), clearing the
+-- occupancy and filling `products`. Either way, every occupied product
+-- slot (from this OR any earlier visit) is then pulled into cargo, same
+-- as legacy's own "harvest whatever's sitting in the output slots right
+-- now" step. Falls back to the old site.output-array behavior for a
+-- site with no real occupancy (harmless: `site.output` is never set by
+-- anything in this codebase's own demo/test seeding once real apiary
+-- occupancy is in play, but pre-existing tests that DO seed it directly
+-- keep working unchanged).
 function M.extractInputOutputBees(ctx)
   local world = ctx.world._fake
   local site = ctx.state.currentSite
   if not site then return "extract_no_current_site" end
 
-  walkTo(world, site.x or world.navPos.x, site.z or world.navPos.z) -- real walk to the site
-  local extracted = 0
+  local siteX, siteZ = site.x or world.navPos.x, site.z or world.navPos.z
+  walkTo(world, siteX, siteZ) -- real walk to the site
+  local key = world._posKey(siteX, siteZ)
+  local occ = world.apiaryOccupancy[key]
+  local completedThisVisit = false
 
+  if occ and occ.princessStack and occ.workTicks < occ.workNeeded then
+    occ.workTicks = occ.workTicks + 1
+    if occ.workTicks >= occ.workNeeded then
+      completeApiaryBreeding(world, occ)
+      completedThisVisit = true
+    end
+  end
+
+  local extracted = 0
+  if occ and occ.products then
+    for slot, stack in pairs(occ.products) do
+      world.stats.slotQueries = world.stats.slotQueries + 1 -- inspecting the product slot
+      local dest = firstFreeSlot(world.cargo, world.cargoSize)
+      if dest then
+        world.cargo[dest] = stack
+        ctx.state.cargo[dest] = stack
+        occ.products[slot] = nil
+        extracted = extracted + 1
+      end
+    end
+  end
+
+  -- Fallback: a site with no real occupancy (pre-existing test seeding
+  -- convention) still honors a hand-set site.output array.
   for _, item in ipairs(site.output or {}) do
-    world.stats.slotQueries = world.stats.slotQueries + 1 -- inspecting the product slot
+    world.stats.slotQueries = world.stats.slotQueries + 1
     local dest = firstFreeSlot(world.cargo, world.cargoSize)
     if dest then
       world.cargo[dest] = item
@@ -559,6 +650,16 @@ function M.extractInputOutputBees(ctx)
   end
   site.output = {}
 
+  if occ and occ.workNeeded and occ.workNeeded > 0 then
+    site.progress = math.min(1, occ.workTicks / occ.workNeeded)
+  end
+
+  if completedThisVisit then
+    return string.format("extracted %d item(s) from site (breeding completed this visit)", extracted)
+  elseif occ and occ.princessStack then
+    return string.format("extracted %d item(s) from site (breeding in progress: %d/%d)",
+      extracted, occ.workTicks, occ.workNeeded)
+  end
   return string.format("extracted %d item(s) from site", extracted)
 end
 
@@ -1294,28 +1395,70 @@ local function normalizeSpeciesForGenetics(rawGenotype)
   return copy
 end
 
+-- Performs the ACTUAL genetics roll for a loaded apiary pair, called from
+-- extractInputOutputBees (ex) once occ.workTicks reaches occ.workNeeded --
+-- ported concept from legacy's getBeeProgress
+-- (bee_keeper_sim.lua:1216-1307): "advance work by one tick each time
+-- progress is checked... on the final tick, creates offspring/output."
+-- Mirrors enqueueBreedingJob's OLD instant-resolve logic exactly (same
+-- mutate-vs-crossRaw branching, same real trait list / real starting
+-- genomes) -- just triggered on completion instead of on load. Fills
+-- occ.products (the apiary's REAL output slots, harvested by the next
+-- extractInputOutputBees call -- possibly this same one), then clears
+-- the princess/drone so the apiary shows empty again, matching legacy's
+-- own "a.princessRaw = nil; a.droneRaw = nil" on completion
+-- (bee_keeper_sim.lua:1302-1303).
+completeApiaryBreeding = function(world, occ)
+  local Genetics = require("core.nodes.genetics_core")
+  local job = occ.job
+  local offspringRaw
+
+  if world.mutationGraph and job and job.type == "mutate" then
+    world.mutationPairIndex = world.mutationPairIndex or Genetics.buildMutationPairIndex(world.mutationGraph)
+    offspringRaw = Genetics.mate(world.traitList, occ.princessGenotype, occ.droneGenotype,
+      world.mutationPairIndex, world.defaultGenomeFn, world.mutationBoost or 1)
+  else
+    offspringRaw = Genetics.crossRaw(world.traitList, occ.princessGenotype, occ.droneGenotype)
+  end
+
+  local offspringStack = rawGenotypeToStack(offspringRaw, true)
+  occ.products = occ.products or {}
+  local outSlot = 1
+  while occ.products[outSlot] do outSlot = outSlot + 1 end
+  occ.products[outSlot] = offspringStack
+
+  -- The princess/drone that just bred are CONSUMED -- a real Forestry
+  -- queen only ever completes one breeding cycle before being spent
+  -- (she becomes the offspring's genetic contribution, not a reusable
+  -- resource) -- matches legacy's own princessRaw/droneRaw clear.
+  occ.princessStack = nil
+  occ.droneStack = nil
+  occ.princessGenotype = nil
+  occ.droneGenotype = nil
+end
+
 -- ctx.world.enqueueBreedingJob(ctx) -- Enq1 AND Enq2 both call this (shared
--- swapQueen+swapDrone concept, ported from legacy's executeJobAtApiary).
--- The two callers populate different ctx.state shapes -- S1's
--- ctx.state.currentJob (a scheduler job table) vs. S2's
--- ctx.state.imprintPrincess/imprintDrone (selected genotypes) -- so this
--- records whichever is present rather than assuming one shape.
+-- swapQueen+swapDrone concept, ported from legacy's executeJobAtApiary,
+-- bee_keeper_manager.lua:1609-1691: `agent().select(pSlot);
+-- beekeeper().swapQueen(down)` then the same for the drone). The two
+-- callers populate different ctx.state shapes -- S1's ctx.state.currentJob
+-- (a scheduler job table) vs. S2's ctx.state.imprintPrincess/imprintDrone
+-- (selected genotypes) -- so this records whichever is present rather
+-- than assuming one shape.
 --
--- REAL GENETICS -- ALL S1 job types (opt-in via world.mutationGraph,
--- parents resident): every job produced by s1_scheduler_core.lua now
--- breeds a real offspring, not just `mutate`.
---   * `mutate` (two DIFFERENT named parent species, a genuinely uncertain
---     species change) rolls a real mutation attempt via genetics_core.mate
---     against world.mutationGraph's recipe pairs -- unchanged from before.
---   * grow/fix/convert/seedPrincess/seedDrone/growDrone (every OTHER job
---     type) cross two KNOWN species via genetics_core.crossRaw (plain
---     Mendelian inheritance, no recipe lookup, no mutation roll -- the
---     species pairing is already determined by the job itself, e.g.
---     `grow` breeds Common x Common, `fix` breeds two X-carriers of the
---     same species). The two species crossed are read directly off
---     ctx.state.currentJobDirection (allele1=princess side, allele2=drone
---     side -- s1_parent_spec.lua's `dir` node already computes this for
---     every actionable job type, so no new lookup is needed here).
+-- REAL APIARY OCCUPANCY (S1's climb loop, opt-in via world.mutationGraph,
+-- parents resident): LOADS the apiary with the resolved princess+drone
+-- pair (world.apiaryOccupancy[key]) instead of instant-resolving a
+-- cross -- mirrors legacy's swapQueen/swapDrone exactly: the parents are
+-- REMOVED from cargo (a real princess/drone can't be both "in cargo" and
+-- "breeding in the apiary" at once) and handed to the apiary, which then
+-- needs `world.apiaryWorkNeeded` future visits (extractInputOutputBees'
+-- own progress poll) before the actual genetics roll happens and
+-- offspring appear in the apiary's product slots -- see
+-- completeApiaryBreeding's own header note. Every S1 job type
+-- (mutate/grow/fix/convert/seedPrincess/seedDrone/growDrone) loads the
+-- same way; completeApiaryBreeding is what branches mutate-vs-crossRaw
+-- once breeding actually finishes.
 -- SCOPE NOTE (documented, deliberate, unchanged from before): only the
 -- "species" trait is tracked through this bridge (see
 -- rawGenotypeToStack/pureRawGenotype above) -- full per-trait genotype
@@ -1326,79 +1469,87 @@ end
 function M.enqueueBreedingJob(ctx)
   local world = ctx.world._fake
   local site = ctx.state.currentSite
-  local key = site and world._posKey(site.x, site.z) or "unknown"
+  local key = site and world._posKey(site.x or world.navPos.x, site.z or world.navPos.z) or "unknown"
 
   if ctx.state.currentJob then
     local job = ctx.state.currentJob
-    local slot = { job = job, parentsReady = ctx.state.parentsReady }
+    local occ = world.apiaryOccupancy[key] or { workTicks = 0, workNeeded = world.apiaryWorkNeeded }
 
-    if world.mutationGraph and job.type == "mutate" and ctx.state.parentsReady then
-      local Genetics = require("core.nodes.genetics_core")
-      world.mutationPairIndex = world.mutationPairIndex or Genetics.buildMutationPairIndex(world.mutationGraph)
-      local princessRaw = pureRawGenotype(world, job.princess)
-      local droneRaw = pureRawGenotype(world, job.drone)
-      -- Full trait list (not species-only), and world.defaultGenomeFn
-      -- (real Forestry base default + species template overrides) so a
-      -- successful mutation's result species gets its OWN real starting
-      -- genome, not a species-less/all-zero one -- see genetics_core.mate's
-      -- own docs on why defaultGenomeFn now receives the species name.
-      local offspringRaw = Genetics.mate(world.traitList, princessRaw, droneRaw,
-        world.mutationPairIndex, world.defaultGenomeFn, world.mutationBoost or 1)
-      local offspringStack = rawGenotypeToStack(offspringRaw, true)
-
-      local dest = firstFreeSlot(world.cargo, world.cargoSize)
-      if dest then
-        world.cargo[dest] = offspringStack
-        ctx.state.cargo[dest] = offspringStack
-        slot.bredOffspring = offspringStack
-        world.apiarySlots[key] = slot
-        return string.format("enqueued mutate %s x %s at %s -- bred real offspring: %s (pure=%s)",
-          job.princess, job.drone, key, offspringStack.species, tostring(offspringStack.pure))
-      end
-      slot.bredOffspring = offspringStack
-      slot.offspringLost = "cargo full"
-      world.apiarySlots[key] = slot
-      return string.format("enqueued mutate %s x %s at %s -- bred offspring but cargo was full (lost)",
-        job.princess, job.drone, key)
+    -- apiaryLoadGuard equivalent (bee_keeper_manager.lua:288-296): a
+    -- queen already breeding, or a pair already loaded and waiting, is
+    -- left UNTOUCHED -- loading unconditionally every visit would yank
+    -- a real in-progress queen out mid-cycle.
+    if occ.princessStack then
+      world.apiaryOccupancy[key] = occ
+      return string.format("apiary at %s already occupied (breeding %d/%d) -- left untouched",
+        key, occ.workTicks, occ.workNeeded)
     end
 
-    if world.mutationGraph and job.type ~= "mutate" and ctx.state.parentsReady and ctx.state.currentJobDirection then
-      local dir = ctx.state.currentJobDirection
-      local spec = ctx.state.currentJobSpec
-      if dir.allele1 and dir.allele2 and spec then
-        local Genetics = require("core.nodes.genetics_core")
-        -- Look up the REAL resident parent stacks (respecting whether
-        -- each is genuinely pure or a hybrid carrier -- see
-        -- stackToRawGenotype's own header note on why this matters: a
-        -- fix/convert/seedPrincess/seedDrone job's whole point is
-        -- combining a CARRIER's actual alleles, not two already-pure
-        -- bees reconstructed from just the job's allele name).
-        local princessStack = findResolvedParentStack(ctx, spec.pKey, spec.pAltKey)
-        local droneStack = findResolvedParentStack(ctx, spec.dKey, spec.dAltKey)
-        local princessRaw = stackToRawGenotype(world, princessStack, dir.allele1)
-        local droneRaw = stackToRawGenotype(world, droneStack, dir.allele2)
-        local offspringRaw = Genetics.crossRaw(world.traitList, princessRaw, droneRaw)
-        local offspringStack = rawGenotypeToStack(offspringRaw, true)
+    if not (world.mutationGraph and ctx.state.parentsReady and ctx.state.currentJobDirection) then
+      occ.job = job
+      world.apiaryOccupancy[key] = occ
+      return string.format("enqueued %s at %s (no real parents to load)", job.type, key)
+    end
 
-        local dest = firstFreeSlot(world.cargo, world.cargoSize)
-        if dest then
-          world.cargo[dest] = offspringStack
-          ctx.state.cargo[dest] = offspringStack
-          slot.bredOffspring = offspringStack
-          world.apiarySlots[key] = slot
-          return string.format("enqueued %s %s x %s at %s -- bred real offspring: %s (pure=%s)",
-            job.type, dir.allele1, dir.allele2, key, offspringStack.species, tostring(offspringStack.pure))
+    local dir = ctx.state.currentJobDirection
+    local spec = ctx.state.currentJobSpec
+    if not (dir.allele1 and dir.allele2 and spec) then
+      occ.job = job
+      world.apiaryOccupancy[key] = occ
+      return string.format("enqueued %s at %s (incomplete parent spec)", job.type, key)
+    end
+
+    -- Look up the REAL resident parent stacks (respecting whether each is
+    -- genuinely pure or a hybrid carrier -- see stackToRawGenotype's own
+    -- header note on why this matters: a fix/convert/seedPrincess/
+    -- seedDrone job's whole point is combining a CARRIER's actual
+    -- alleles, not two already-pure bees reconstructed from just the
+    -- job's allele name). `mutate` uses pureRawGenotype directly (both
+    -- parents are genuinely pure by construction for that job type).
+    local princessStack, droneStack
+    local princessGenotype, droneGenotype
+    if job.type == "mutate" then
+      princessGenotype = pureRawGenotype(world, job.princess)
+      droneGenotype = pureRawGenotype(world, job.drone)
+      princessStack = findResolvedParentStack(ctx, spec.pKey, spec.pAltKey)
+      droneStack = findResolvedParentStack(ctx, spec.dKey, spec.dAltKey)
+    else
+      princessStack = findResolvedParentStack(ctx, spec.pKey, spec.pAltKey)
+      droneStack = findResolvedParentStack(ctx, spec.dKey, spec.dAltKey)
+      princessGenotype = stackToRawGenotype(world, princessStack, dir.allele1)
+      droneGenotype = stackToRawGenotype(world, droneStack, dir.allele2)
+    end
+
+    -- Physically REMOVE the parents from wherever they were resident
+    -- (cargo or a working-store slot the fetch trip already pulled into
+    -- cargo -- either way they're in ctx.state.cargo/world.cargo by the
+    -- time Enq1 runs, per rescheck/fetchFree/fetchTrip's own contract) --
+    -- a real princess/drone can't be simultaneously "available in cargo"
+    -- and "breeding in the apiary".
+    local function removeFromCargo(stack)
+      if not stack then return end
+      for slot = 1, world.cargoSize do
+        if world.cargo[slot] == stack then
+          world.cargo[slot] = nil
+          ctx.state.cargo[slot] = nil
+          return
         end
-        slot.bredOffspring = offspringStack
-        slot.offspringLost = "cargo full"
-        world.apiarySlots[key] = slot
-        return string.format("enqueued %s %s x %s at %s -- bred offspring but cargo was full (lost)",
-          job.type, dir.allele1, dir.allele2, key)
       end
     end
+    removeFromCargo(princessStack)
+    removeFromCargo(droneStack)
 
-    world.apiarySlots[key] = slot
-    return string.format("enqueued %s at %s", job.type, key)
+    occ.princessStack = princessStack or { name = "forestry:bee_princess", species = dir.allele1 }
+    occ.droneStack = droneStack or { name = "forestry:bee_drone", species = dir.allele2 }
+    occ.princessGenotype = princessGenotype
+    occ.droneGenotype = droneGenotype
+    occ.workTicks = 0
+    occ.workNeeded = world.apiaryWorkNeeded
+    occ.job = job
+    world.apiaryOccupancy[key] = occ
+
+    return string.format("enqueued %s at %s -- loaded %s princess x %s drone (needs %d visit(s) to complete)",
+      job.type, key, dir.allele1, dir.allele2, occ.workNeeded)
   end
 
   -- REAL GENETICS (S2/imprint pairing, opt-in via world.mutationGraph):

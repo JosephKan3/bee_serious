@@ -369,13 +369,32 @@ if uiEnabled then
     lastKnownMoves = movesAfter
   end
 
+  -- Start->Scan->Init run ONCE (Scan is the expensive full-inventory
+  -- rescan the design doc's cost model explicitly says to minimize --
+  -- "Census is CACHED, not re-queried per decision... a full re-scan
+  -- only happens periodically as a self-heal" -- NOT every cycle).
+  -- Every actual cycle is just Cycle itself, re-entered directly --
+  -- mirrors legacy's own M.runCycle being the per-cycle unit, with
+  -- initializeInventory/scanStorageCensus only ever called once at
+  -- startup (bee_keeper_manager_run.lua's own top-level structure).
+  -- BUG FIXED: this loop used to restart from "Start" every cycle,
+  -- which wiped world.pureCensus back to a bare storage rescan each
+  -- time -- any species currently held IN AN APIARY breeding (not in
+  -- storage) would vanish from the census, making rainbowCollect think
+  -- it was either already complete or newly unreachable, and the
+  -- apiary's queen would never get her progress polled again (Cycle
+  -- never re-visits a site outside its own sweep). Real apiary
+  -- occupancy exposed this -- it was silently harmless before, when
+  -- breeding was instant-resolve (nothing was ever "mid-flight" for a
+  -- rescan to lose track of).
   local ok, err = pcall(function()
-    for _ = 1, cycles do
-      local name = "Start"
-      while name do
-        local result = Engine.step(ctx, name)
-        name = result.next
-      end
+    local name = "Start"
+    while name do
+      local result = Engine.step(ctx, name)
+      name = result.next
+    end
+    for _ = 2, cycles do
+      Engine.step(ctx, "Cycle")
     end
   end)
 
@@ -401,11 +420,17 @@ print(string.format("real graph loaded: %s", realGraph and
 print()
 
 local stepNum = 0
--- Tracks EVERY offspring bred across the whole run -- world.apiarySlots
--- is keyed by apiary position and overwritten every cycle (only the
--- LAST job recorded there would survive to a post-run check), so this
--- observes every Enq1/Enq2 call live instead of checking the final state.
+-- Tracks EVERY offspring bred across the whole run. S1's climb loop uses
+-- REAL APIARY OCCUPANCY (Enq1 loads the apiary; breeding completes AND
+-- harvests into cargo on a LATER visit's progress poll -- see
+-- fake_world.lua's enqueueBreedingJob/extractInputOutputBees) rather than
+-- instant-resolve, so a completed offspring shows up as a NEW cargo stack
+-- with a real _genotype, not in a per-apiary "last job" snapshot (which
+-- gets overwritten on the next Enq1 call anyway). S2's imprint path still
+-- uses the simpler world._fake.apiarySlots bookkeeping (instant-resolve),
+-- checked too.
 local bredOffspringSeen = {}
+local seenCargoStacks = {}
 -- See the ui-mode Engine.onStep above for why a single monotonic cursor
 -- correctly attributes each step's own movement delta even through
 -- Visit1/Visit2/Cycle's nested Engine.step calls.
@@ -420,6 +445,12 @@ Engine.onStep = function(result)
     "          world stats: moves=%d  slotQueries=%d",
     world._fake.stats.moves, world._fake.stats.slotQueries))
   if verboseEnabled then dumpWorld() end
+  for _, stack in pairs(ctx.state.cargo or {}) do
+    if stack and stack._genotype and not seenCargoStacks[stack] then
+      seenCargoStacks[stack] = true
+      bredOffspringSeen[stack] = stack
+    end
+  end
   for _, apiarySlot in pairs(world._fake.apiarySlots) do
     if apiarySlot.bredOffspring and not bredOffspringSeen[apiarySlot.bredOffspring] then
       bredOffspringSeen[apiarySlot.bredOffspring] = apiarySlot.bredOffspring
@@ -430,13 +461,21 @@ Engine.onStep = function(result)
   lastKnownMoves = movesAfter
 end
 
-for cycleNum = 1, cycles do
-  if cycles > 1 then print(string.format("--- cycle %d ---", cycleNum)) end
+-- See the ui-mode block above for why Start->Scan->Init only ever runs
+-- ONCE, with every subsequent cycle re-entering directly at Cycle (the
+-- real per-cycle unit -- matches legacy's own M.runCycle and the design
+-- doc's "census is cached, not re-queried per decision" cost model).
+do
+  print("--- startup: Start -> Scan -> Init ---")
   local name = "Start"
   while name do
     local result = Engine.step(ctx, name)
     name = result.next
   end
+end
+for cycleNum = 2, cycles do
+  print(string.format("--- cycle %d ---", cycleNum))
+  Engine.step(ctx, "Cycle")
 end
 Engine.onStep = nil
 

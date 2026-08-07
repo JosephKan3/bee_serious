@@ -105,8 +105,16 @@ do
   check("world recorded real travel/slot-query cost from the climb loop",
     world._fake.stats.moves > 0 and world._fake.stats.slotQueries > 0)
 
-  check("Enq1 recorded the job at the current apiary",
-    world._fake.apiarySlots["0:0"] ~= nil and world._fake.apiarySlots["0:0"].job.type == "mutate")
+  -- Enq1 now LOADS the apiary (real occupancy, mirrors legacy
+  -- swapQueen/swapDrone) instead of instant-resolving -- see
+  -- fake_world.lua's enqueueBreedingJob header note. This scenario uses
+  -- the FALLBACK breedingSteps path (no world.mutationGraph), so real
+  -- loading never fires -- occ.job is still recorded (matches the old
+  -- behavior's own fallback path), just with no real princess/drone
+  -- physically loaded. See genetics_integration_test.lua for a real-graph
+  -- scenario that actually loads + completes a full breeding cycle.
+  check("Enq1 recorded the mutate job at the apiary (fallback path, no real graph)",
+    world._fake.apiaryOccupancy["0:0"] ~= nil and world._fake.apiaryOccupancy["0:0"].job.type == "mutate")
 
   check("loop rests at Chk1 (banking req not yet met for Common)",
     result.node == "Chk1" and result.next == nil, "rested at " .. tostring(result.node))

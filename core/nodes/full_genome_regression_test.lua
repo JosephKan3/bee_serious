@@ -124,15 +124,25 @@ do
     config = { perfectSpecies = "Common", minFreeSlotsBeforeDiscard = 3, extractReserve = 3, sites = sites },
   })
 
-  -- Track EVERY offspring bred across the whole run -- world.apiarySlots
-  -- is keyed by apiary position and overwritten every cycle (only the
-  -- LAST job recorded there survives), so checking it after the run only
-  -- sees the final cycle's outcome, not whether breeding ever happened.
-  -- Hooking Engine.onStep instead observes every Enq1/Enq2 call live.
+  -- Track EVERY offspring bred across the whole run. S1's climb loop now
+  -- uses REAL APIARY OCCUPANCY (Enq1 loads the apiary, breeding completes
+  -- + harvests on a LATER visit's progress poll -- see fake_world.lua's
+  -- enqueueBreedingJob/extractInputOutputBees header notes), so a
+  -- completed offspring shows up in ctx.state.cargo once harvested, not
+  -- in a per-apiary "last job" table -- hooking Engine.onStep to snapshot
+  -- every NEW cargo stack seen across all 60 cycles (S2's imprint path
+  -- still uses the simpler world._fake.apiarySlots bookkeeping, checked
+  -- too, since S2 stays instant-resolve).
   local bredOffspringSeen = {}
+  local seenCargoStacks = {}
   Engine.onStep = function(result)
-    local apiarySlot = ctx.world._fake.apiarySlots
-    for _, s in pairs(apiarySlot) do
+    for _, stack in pairs(ctx.state.cargo or {}) do
+      if stack and stack._genotype and not seenCargoStacks[stack] then
+        seenCargoStacks[stack] = true
+        bredOffspringSeen[stack] = stack
+      end
+    end
+    for _, s in pairs(ctx.world._fake.apiarySlots) do
       if s.bredOffspring and not bredOffspringSeen[s.bredOffspring] then
         bredOffspringSeen[s.bredOffspring] = s.bredOffspring
       end

@@ -86,6 +86,53 @@ do
     ordered[1].name .. "," .. ordered[2].name .. "," .. ordered[3].name)
 end
 
+-- ---- expandPath ----
+
+check("expandPath returns an empty array when already there", (function()
+  local path = Nav.expandPath(5, 5, 5, 5)
+  return #path == 0
+end)())
+
+do
+  local path = Nav.expandPath(0, 0, 3, 0)
+  check("expandPath: pure X move has one entry per block", #path == 3, "#path=" .. #path)
+  check("expandPath: pure X move's LAST entry is the destination", path[3].x == 3 and path[3].z == 0)
+  check("expandPath: pure X move steps one block at a time", path[1].x == 1 and path[2].x == 2)
+end
+
+do
+  local path = Nav.expandPath(0, 0, 0, -2)
+  check("expandPath: negative Z direction has correct step count", #path == 2)
+  check("expandPath: negative Z steps DOWN one at a time", path[1].z == -1 and path[2].z == -2)
+end
+
+do
+  -- dx=1 (shorter), dz=5 (longer) -- shorter axis goes first (matches
+  -- legacy gotoXZ's turn-minimizing order, expressed here as leg order).
+  local path = Nav.expandPath(0, 0, 1, 5)
+  check("expandPath: total steps = Manhattan distance", #path == 6, "#path=" .. #path)
+  check("expandPath: LAST entry is always the exact destination",
+    path[#path].x == 1 and path[#path].z == 5)
+  check("expandPath: shorter axis (x, delta=1) is fully walked before the longer axis (z) starts",
+    path[1].x == 1 and path[1].z == 0, "path[1]=" .. path[1].x .. "," .. path[1].z)
+end
+
+do
+  local path = Nav.expandPath(-3, -3, -1, -5)
+  check("expandPath: handles negative-to-negative coordinates correctly",
+    #path == 4 and path[#path].x == -1 and path[#path].z == -5)
+end
+
+check("expandPath: every intermediate step is exactly one block from the previous", (function()
+  local path = Nav.expandPath(0, 0, 4, 3)
+  local px, pz = 0, 0
+  for _, p in ipairs(path) do
+    if Nav.manhattanDistance(px, pz, p.x, p.z) ~= 1 then return false end
+    px, pz = p.x, p.z
+  end
+  return true
+end)())
+
 print()
 if failures == 0 then
   print("All nav_core tests passed.")

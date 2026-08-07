@@ -6,6 +6,15 @@
   a real offspring stack in cargo (not just a recorded intent), with a
   genuine Mendelian/mutation-roll outcome -- not scripted.
 
+  S1's climb loop now uses REAL APIARY OCCUPANCY (Enq1 LOADS the apiary,
+  ported concept from legacy swapQueen/swapDrone -- see fake_world.lua's
+  enqueueBreedingJob header note) instead of instant-resolving a cross:
+  breeding actually completes on a LATER visit's progress poll
+  (extractInputOutputBees), after world.apiaryWorkNeeded visits. Every S1
+  scenario below drives extra Mode->Cycle-equivalent passes (via
+  driveApiaryToCompletion) to reach that point, matching how the real
+  sim/legacy behaves -- not asserting on load, asserting on completion.
+
   Run: lua core/nodes/genetics_integration_test.lua
 --]]
 
@@ -53,6 +62,38 @@ local function countCargo(ctx)
   return n
 end
 
+-- After a full climb-loop pass has LOADED an apiary (Enq1), this fires
+-- the SAME site's extractInputOutputBees (ex) directly, repeatedly, until
+-- world.apiaryWorkNeeded is reached -- mirrors what a real multi-cycle
+-- sim/legacy run does naturally (the robot keeps revisiting the same
+-- apiary every cycle). The visit that reaches workNeeded ALSO harvests
+-- the just-completed offspring into cargo in the SAME call -- matches
+-- legacy's own "if she's now gone, breeding just finished on THIS call"
+-- immediate-harvest convention (bee_keeper_manager.lua:679-685) -- so by
+-- the time this returns, the offspring is already in ctx.state.cargo,
+-- not still sitting in occ.products.
+local function driveApiaryToCompletion(ctx, world, siteKey)
+  local occ = world._fake.apiaryOccupancy[siteKey]
+  if not occ or not occ.princessStack then return occ end
+  while occ.workTicks < occ.workNeeded do
+    world.extractInputOutputBees(ctx)
+    occ = world._fake.apiaryOccupancy[siteKey]
+  end
+  return occ
+end
+
+-- Finds the most-recently-added bee-shaped stack in cargo (the offspring
+-- driveApiaryToCompletion's final visit just harvested) -- scans from the
+-- HIGHEST slot down, since firstFreeSlot always fills the lowest empty
+-- slot first, so a freshly-added stack tends to land at the highest
+-- occupied slot among same-scenario seeded stock.
+local function lastCargoStack(ctx, cargoSize)
+  for slot = cargoSize, 1, -1 do
+    if ctx.state.cargo[slot] then return ctx.state.cargo[slot] end
+  end
+  return nil
+end
+
 -- ---- Scenario: a GUARANTEED (100%) mutation produces a real offspring
 --      carrying the result species, deposited into cargo. ----
 
@@ -81,22 +122,29 @@ do
   world._fake.cargo[1] = ctx.state.cargo[1]
   world._fake.cargo[2] = ctx.state.cargo[2]
 
-  local before = countCargo(ctx)
-  local result = runToRest(ctx, "Mode", 200)
-  local after = countCargo(ctx)
-
+  runToRest(ctx, "Mode", 200) -- Enq1 LOADS the apiary (real occupancy)
   check("climb loop reached a mutate job for Common", ctx.state.currentJob ~= nil
     and ctx.state.currentJob.type == "mutate" and ctx.state.currentJob.result == "Common")
-  check("real breeding produced offspring (cargo count increased)", after > before,
-    string.format("before=%d after=%d", before, after))
+  check("Enq1 loaded the apiary with real parents", world._fake.apiaryOccupancy["0:0"] ~= nil
+    and world._fake.apiaryOccupancy["0:0"].princessStack ~= nil)
+  -- The parents were PHYSICALLY REMOVED from cargo when loaded -- a real
+  -- princess/drone can't be both "in cargo" and "breeding in the apiary"
+  -- at once (mirrors legacy's swapQueen/swapDrone consuming the selected
+  -- cargo slot). Cargo is empty while breeding is in progress.
+  check("parents were physically removed from cargo when loaded into the apiary",
+    countCargo(ctx) == 0, "cargo count=" .. countCargo(ctx))
 
-  local bredSlot = world._fake.apiarySlots["0:0"]
-  check("apiarySlots recorded the bred offspring", bredSlot ~= nil and bredSlot.bredOffspring ~= nil)
+  local occ = driveApiaryToCompletion(ctx, world, "0:0") -- extra visits until breeding completes+harvests
+  local bredOffspring = lastCargoStack(ctx, 20)
+
+  check("breeding completed: apiary occupancy cleared (princess/drone consumed)",
+    occ ~= nil and occ.princessStack == nil and occ.droneStack == nil)
+  check("real breeding produced a real offspring, harvested into cargo",
+    countCargo(ctx) == 1 and bredOffspring ~= nil, "cargo count=" .. countCargo(ctx))
   check("bred offspring carries the Common allele (100%% chance recipe)",
-    bredSlot.bredOffspring.species == "Common" or
-    (bredSlot.bredOffspring.alleles and (bredSlot.bredOffspring.alleles[1] == "Common" or bredSlot.bredOffspring.alleles[2] == "Common")),
-    "species=" .. tostring(bredSlot.bredOffspring.species) .. " alleles=" ..
-      tostring(bredSlot.bredOffspring.alleles and table.concat(bredSlot.bredOffspring.alleles, ",")))
+    bredOffspring ~= nil and (bredOffspring.species == "Common" or
+    (bredOffspring.alleles and (bredOffspring.alleles[1] == "Common" or bredOffspring.alleles[2] == "Common"))),
+    "species=" .. tostring(bredOffspring and bredOffspring.species))
 end
 
 -- ---- Scenario: a ZERO-chance mutation never produces the result
@@ -122,13 +170,14 @@ do
   world._fake.cargo[1] = ctx.state.cargo[1]
   world._fake.cargo[2] = ctx.state.cargo[2]
 
-  runToRest(ctx, "Mode", 200)
+  runToRest(ctx, "Mode", 200) -- Enq1 LOADS the apiary
+  driveApiaryToCompletion(ctx, world, "0:0") -- extra visits until breeding completes+harvests
+  local bredOffspring = lastCargoStack(ctx, 20)
 
-  local bredSlot = world._fake.apiarySlots["0:0"]
-  check("0%% recipe: offspring never carries Common", bredSlot ~= nil and bredSlot.bredOffspring ~= nil and
-    bredSlot.bredOffspring.species ~= "Common" and
-    not (bredSlot.bredOffspring.alleles and (bredSlot.bredOffspring.alleles[1] == "Common" or bredSlot.bredOffspring.alleles[2] == "Common")),
-    "species=" .. tostring(bredSlot.bredOffspring and bredSlot.bredOffspring.species))
+  check("0%% recipe: offspring never carries Common", bredOffspring ~= nil and
+    bredOffspring.species ~= "Common" and
+    not (bredOffspring.alleles and (bredOffspring.alleles[1] == "Common" or bredOffspring.alleles[2] == "Common")),
+    "species=" .. tostring(bredOffspring and bredOffspring.species))
 end
 
 -- ---- Scenario: without a mutationGraph set, enqueueBreedingJob falls
@@ -161,9 +210,9 @@ do
 
   local result = runToRest(ctx, "Mode", 200)
 
-  local slot = world._fake.apiarySlots["0:0"]
-  check("no mutationGraph: enqueueBreedingJob falls back to recording intent only",
-    slot ~= nil and slot.job ~= nil and slot.bredOffspring == nil)
+  local occ = world._fake.apiaryOccupancy["0:0"]
+  check("no mutationGraph: enqueueBreedingJob falls back to recording intent only (no real load)",
+    occ ~= nil and occ.job ~= nil and occ.princessStack == nil)
 end
 
 -- ---- Scenario: S2's imprint pairing (Enq2) also breeds real offspring
@@ -281,18 +330,17 @@ do
   world._fake.cargo[1] = ctx.state.cargo[1]
   world._fake.cargo[2] = ctx.state.cargo[2]
 
-  local before = countCargo(ctx)
-  runToRest(ctx, "Mode", 200)
-  local after = countCargo(ctx)
-
+  runToRest(ctx, "Mode", 200) -- Enq1 LOADS the apiary
   check("scheduler produced a real grow job (not mutate)",
     ctx.state.currentJob ~= nil and ctx.state.currentJob.type == "grow", tostring(ctx.state.currentJob and ctx.state.currentJob.type))
-  check("grow job real breeding produced offspring (cargo count increased)", after > before)
 
-  local slot = world._fake.apiarySlots["0:0"]
+  driveApiaryToCompletion(ctx, world, "0:0") -- extra visits until breeding completes+harvests
+  local bredOffspring = lastCargoStack(ctx, 20)
+
+  check("grow job real breeding produced offspring, harvested into cargo", countCargo(ctx) == 1)
   check("grow: pure Forest x pure Forest bred a real, deterministically pure Forest offspring",
-    slot ~= nil and slot.bredOffspring ~= nil and slot.bredOffspring.pure == true and slot.bredOffspring.species == "Forest",
-    slot and slot.bredOffspring and (tostring(slot.bredOffspring.pure) .. "/" .. tostring(slot.bredOffspring.species)))
+    bredOffspring ~= nil and bredOffspring.pure == true and bredOffspring.species == "Forest",
+    bredOffspring and (tostring(bredOffspring.pure) .. "/" .. tostring(bredOffspring.species)))
 end
 
 -- ---- Scenario: a REAL `fix` job (S1, non-mutate) breeds real offspring
@@ -332,11 +380,13 @@ do
     world._fake.cargo[1] = ctx.state.cargo[1]
     world._fake.cargo[2] = ctx.state.cargo[2]
 
-    runToRest(ctx, "Mode", 200)
-
-    local slot = world._fake.apiarySlots["0:0"]
-    if slot and slot.bredOffspring and ctx.state.currentJob and ctx.state.currentJob.type == "fix" then
-      if slot.bredOffspring.pure then sawPure = true else sawHybrid = true end
+    runToRest(ctx, "Mode", 200) -- Enq1 LOADS the apiary
+    if ctx.state.currentJob and ctx.state.currentJob.type == "fix" then
+      driveApiaryToCompletion(ctx, world, "0:0")
+      local bredOffspring = lastCargoStack(ctx, 20)
+      if bredOffspring then
+        if bredOffspring.pure then sawPure = true else sawHybrid = true end
+      end
     end
   end
   check("fix job breeding shows GENUINE Mendelian variance across trials (both hybrid and pure outcomes seen)",
@@ -370,13 +420,16 @@ do
   world._fake.cargo[1] = ctx.state.cargo[1]
   world._fake.cargo[2] = ctx.state.cargo[2]
 
-  runToRest(ctx, "Mode", 200)
+  runToRest(ctx, "Mode", 200) -- Enq1 LOADS the apiary
+  check("fix job ran", ctx.state.currentJob ~= nil and ctx.state.currentJob.type == "fix")
 
-  local slot = world._fake.apiarySlots["0:0"]
-  check("fix job ran", slot ~= nil and slot.bredOffspring ~= nil and ctx.state.currentJob.type == "fix")
+  driveApiaryToCompletion(ctx, world, "0:0")
+  local bredOffspring = lastCargoStack(ctx, 20)
+
+  check("fix job bred a real offspring, harvested into cargo", bredOffspring ~= nil)
   local valid = { Common = true, Forest = true, Wintry = true }
-  local a1 = slot.bredOffspring.pure and slot.bredOffspring.species or slot.bredOffspring.alleles[1]
-  local a2 = slot.bredOffspring.pure and slot.bredOffspring.species or slot.bredOffspring.alleles[2]
+  local a1 = bredOffspring and (bredOffspring.pure and bredOffspring.species or bredOffspring.alleles[1])
+  local a2 = bredOffspring and (bredOffspring.pure and bredOffspring.species or bredOffspring.alleles[2])
   check("offspring alleles are a valid pick from the REAL carriers' actual allele pools (not fabricated)",
     valid[a1] and valid[a2], "got " .. tostring(a1) .. "," .. tostring(a2))
 end
