@@ -45,9 +45,14 @@
            trait-state breakdown (GG/Gb/bb per quality trait, colored
            green/red per allele -- see core/nodes/ui_core.lua's
            traitSegments/verboseStackSegments, ported from legacy
-           bee_keeper_sim.lua's dumpWorld). Works with or without "ui"
-           (prints as plain colored-ANSI text either way, interleaving
-           with the dashboard's redraws when combined with "ui").
+           bee_keeper_sim.lua's dumpWorld). Without "ui", prints as plain
+           scrolling colored-ANSI text. WITH "ui", it's written using the
+           SAME absolute-cursor-position technique as the dashboard
+           itself, directly below its frame (never plain scrolling
+           print() -- that would corrupt the dashboard's own fixed-
+           position redraws, exactly the failure mode legacy's own
+           bee_keeper_local_sim_run.lua explicitly built its ui-mode
+           verbose sink to avoid -- see sim/run.lua's draw() for details).
   cycles=N how many full Start->...->Cycle sweeps to run (default 1
            without ui, 20 with ui -- a single sweep is over almost
            instantly, so ui mode defaults to enough cycles to actually
@@ -300,9 +305,10 @@ end
 local UI = require("core.nodes.ui_core")
 
 -- Renders one line's segments as 24-bit ANSI true color -- this file's
--- equivalent of legacy's ansiPrintSink. Every verbose line goes through
--- this, whether in plain-trace or ui mode (ui mode interleaves it with
--- the dashboard's own absolute-position writes, same as legacy).
+-- equivalent of legacy's ansiPrintSink (the PLAIN-TRACE-mode renderer --
+-- ui mode uses sim/ui_draw.lua's M.setSegmentsAt instead, an absolute-
+-- position writer, so verbose output never corrupts the dashboard's own
+-- fixed-position redraws -- see buildWorldDump's header note).
 local function printSegments(segments)
   local parts = {}
   for _, seg in ipairs(segments) do
@@ -314,44 +320,57 @@ local function printSegments(segments)
   print(table.concat(parts) .. "\27[0m")
 end
 
--- Dumps drone status + every occupied cargo/storage slot with full
--- genotype trait-state breakdowns, PLUS every site's real apiary
--- occupancy (princess/drone mid-breeding genomes + product slots) --
--- this codebase's equivalent of legacy bee_keeper_sim.lua's dumpWorld,
--- including its "--- apiaries ---" section (bee_keeper_sim.lua:1700-1734),
--- which this function previously omitted.
-local function dumpWorld()
-  print(string.format("--- drone/agent --- pos=(%d,%d) energy=%.0f%% cargo=%d/%d",
+-- Builds every line of the verbose diagnostics dump (drone status +
+-- every occupied cargo/storage slot with full genotype trait-state
+-- breakdowns, PLUS every site's real apiary occupancy) as an array of
+-- SEGMENT ARRAYS (not printed strings) -- this codebase's equivalent of
+-- legacy bee_keeper_sim.lua's M.dumpWorld, including its "--- apiaries
+-- ---" section (bee_keeper_sim.lua:1700-1734).
+--
+-- Returning structured lines instead of printing them directly is what
+-- lets THIS SAME dump feed two different renderers: plain scrolling
+-- print() in trace mode (see dumpWorld below), or ui mode's absolute-
+-- position writer (sim/ui_draw.lua's M.setSegmentsAt, appended directly
+-- below the dashboard's own frame) -- exactly legacy's own
+-- "sink(segments)" pattern (bee_keeper_sim.lua:1631-1639's header note:
+-- "so verbose output can be part of the live dashboard, not separate
+-- scrolling text that would corrupt its fixed-position redraws").
+local function buildWorldDump()
+  local lines = {}
+  local function textLine(s) table.insert(lines, { { text = s, color = UI.COLORS.text } }) end
+  local function segLine(segments) table.insert(lines, segments) end
+
+  textLine(string.format("--- drone/agent --- pos=(%d,%d) energy=%.0f%% cargo=%d/%d",
     world._fake.navPos.x, world._fake.navPos.z, (world._fake.energy / world._fake.maxEnergy) * 100,
     #listCargoInventory(), world._fake.cargoSize))
-  print()
+  textLine("")
 
-  print("--- cargo ---")
+  textLine("--- cargo ---")
   local cargo = listCargoInventory()
-  if #cargo == 0 then print("  (empty)") end
+  if #cargo == 0 then textLine("  (empty)") end
   for _, entry in ipairs(cargo) do
     local segs = UI.verboseStackSegments(entry.stack, true, nil)
     local prefix = { { text = string.format("  slot %d: ", entry.slot), color = UI.COLORS.text } }
     for _, s in ipairs(segs) do table.insert(prefix, s) end
-    printSegments(prefix)
+    segLine(prefix)
   end
-  print()
+  textLine("")
 
-  print("--- storage ---")
+  textLine("--- storage ---")
   local storage = listStorageInventory()
   if not storage then
-    print("  (not scanned yet)")
+    textLine("  (not scanned yet)")
   elseif #storage == 0 then
-    print("  (empty)")
+    textLine("  (empty)")
   else
     for _, entry in ipairs(storage) do
       local segs = UI.verboseStackSegments(entry.stack, true, nil)
       local prefix = { { text = string.format("  slot %d: ", entry.slot), color = UI.COLORS.text } }
       for _, s in ipairs(segs) do table.insert(prefix, s) end
-      printSegments(prefix)
+      segLine(prefix)
     end
   end
-  print()
+  textLine("")
 
   -- Apiaries: real occupancy (world._fake.apiaryOccupancy, keyed by
   -- "x:z" -- see that field's own header note in fake_world.lua) for
@@ -361,11 +380,11 @@ local function dumpWorld()
   -- occupancy entry yet (never visited, or visited but never loaded --
   -- e.g. a species/traitmax mode site) shows as empty, same as legacy's
   -- "a.princessRaw = nil" case.
-  print("--- apiaries ---")
+  textLine("--- apiaries ---")
   for _, s in ipairs(sites) do
     local key = world._fake._posKey(s.x, s.z)
     local occ = world._fake.apiaryOccupancy[key]
-    print(string.format("  %s @ (%s) -- work %d/%d:",
+    textLine(string.format("  %s @ (%s) -- work %d/%d:",
       s.name or key, key, occ and occ.workTicks or 0, occ and occ.workNeeded or world._fake.apiaryWorkNeeded))
 
     local princessSegs = (occ and occ.princessStack)
@@ -373,14 +392,14 @@ local function dumpWorld()
       or { { text = "empty", color = UI.COLORS.default } }
     local princessPrefix = { { text = "    slot 1 (princess): ", color = UI.COLORS.text } }
     for _, seg in ipairs(princessSegs) do table.insert(princessPrefix, seg) end
-    printSegments(princessPrefix)
+    segLine(princessPrefix)
 
     local droneSegs = (occ and occ.droneStack)
       and UI.verboseStackSegments(occ.droneStack, true, nil)
       or { { text = "empty", color = UI.COLORS.default } }
     local dronePrefix = { { text = "    slot 2 (drone): ", color = UI.COLORS.text } }
     for _, seg in ipairs(droneSegs) do table.insert(dronePrefix, seg) end
-    printSegments(dronePrefix)
+    segLine(dronePrefix)
 
     local productSlots = {}
     if occ and occ.products then
@@ -388,16 +407,28 @@ local function dumpWorld()
       table.sort(productSlots)
     end
     if #productSlots == 0 then
-      print("    outputs: (empty)")
+      textLine("    outputs: (empty)")
     else
       for _, productSlot in ipairs(productSlots) do
         local segs = UI.verboseStackSegments(occ.products[productSlot], false, nil)
         local prefix = { { text = string.format("    slot %d (output): ", productSlot), color = UI.COLORS.text } }
         for _, seg in ipairs(segs) do table.insert(prefix, seg) end
-        printSegments(prefix)
+        segLine(prefix)
       end
     end
-    print()
+    textLine("")
+  end
+
+  return lines
+end
+
+-- Plain-trace-mode renderer: prints buildWorldDump()'s lines as normal
+-- scrolling text (safe there -- trace mode never does any fixed-position
+-- drawing, see the header note on why ui mode instead uses
+-- sim/ui_draw.lua's M.setSegmentsAt).
+local function dumpWorld()
+  for _, line in ipairs(buildWorldDump()) do
+    printSegments(line)
   end
 end
 
@@ -416,10 +447,45 @@ if uiEnabled then
 
   UIDraw.beginScreen()
 
+  -- Tracks how many verbose-dump lines the LAST redraw wrote below the
+  -- dashboard frame, so a redraw that produces fewer lines (e.g. cargo
+  -- just emptied out, or an apiary's output slots were just harvested)
+  -- blanks the now-stale trailing lines instead of leaving old text
+  -- sitting there forever (M.setSegmentsAt only overwrites the row width
+  -- for lines it actually writes this call -- it has no way to know a
+  -- PREVIOUS call left more rows than this one needs).
+  local lastVerboseLineCount = 0
+
   local function draw()
     UIDraw.draw(sites, world._fake.navPos, extras, Status.get(),
       world._fake.energy / world._fake.maxEnergy, width, height,
       listCargoInventory(), listStorageInventory())
+
+    -- Verbose diagnostics, if enabled, are written via the SAME absolute-
+    -- position technique as the dashboard itself -- directly below its
+    -- last row -- instead of plain scrolling print() text. Printing
+    -- verbose as normal scrolling output while the dashboard keeps
+    -- redrawing at fixed cursor positions corrupts BOTH: the scrolling
+    -- text pushes the terminal's viewport down past where the dashboard
+    -- is being redrawn, so the two interleave into garbled, overlapping
+    -- output instead of either one being legible -- exactly the failure
+    -- mode legacy's own bee_keeper_local_sim_run.lua explicitly built
+    -- Nav.onStep/Status.onChange's draw() to avoid (see that file's
+    -- header note: "Built into the SAME redraw as the dashboard above,
+    -- right below its last row -- not separate scrolling print() text,
+    -- which would corrupt the dashboard's fixed-position writes").
+    if verboseEnabled then
+      local lines = buildWorldDump()
+      local startRow = height + 2 -- one blank row of separation below the frame
+      for i, segments in ipairs(lines) do
+        UIDraw.setSegmentsAt(startRow + i - 1, 1, segments, width)
+      end
+      if #lines < lastVerboseLineCount then
+        UIDraw.clearRows(startRow + #lines, lastVerboseLineCount - #lines, width)
+      end
+      lastVerboseLineCount = #lines
+      io.flush()
+    end
   end
 
   -- Fires on EVERY Engine.step, including nested steps inside Cycle's/
@@ -454,13 +520,7 @@ if uiEnabled then
   local lastKnownMoves = world._fake.stats.moves
   Engine.onStep = function(result)
     Status.setStep(string.format("%s: %s", result.node, result.status or "(decision)"))
-    draw()
-    if verboseEnabled then
-      -- Printed as plain scrolling text BELOW the dashboard's absolute-
-      -- position redraw, same as legacy's own "verbose interleaves with
-      -- ui" convention (see this file's header note).
-      dumpWorld()
-    end
+    draw() -- verbose (if enabled) is now part of this same redraw -- see draw()'s own header note
     local movesAfter = world._fake.stats.moves
     pacedDelay(lastKnownMoves, movesAfter)
     lastKnownMoves = movesAfter

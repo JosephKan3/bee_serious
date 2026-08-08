@@ -115,9 +115,13 @@ local function project(x, z, minX, minZ, mapWidth, mapHeight)
 end
 
 -- One-line summary of an inventory stack for the cargo/storage panel:
--- species name for an analyzed bee (marked "*" if it's a hybrid/carrier,
--- matching this sim's {species=,pure=,alleles=} shape), a generic marker
--- for an unanalyzed one, or the item's own name (honey, etc.) otherwise.
+-- plain species name for a PURE analyzed bee, or the full "A/B" allele
+-- breakdown for a HYBRID/carrier (matching this sim's
+-- {species=,pure=,alleles=} shape -- alleles=nil for a pure stack, since
+-- there's only ever one real species to show; alleles={active,inactive}
+-- for a hybrid, see fake_world.lua's rawGenotypeToStack), a generic
+-- marker for an unanalyzed one, or the item's own name (honey, etc.)
+-- otherwise.
 function M.summarizeStack(stack)
   if not stack then return nil end
   -- A bee-shaped stack in this sim always has a `species` or `alleles`
@@ -125,11 +129,24 @@ function M.summarizeStack(stack)
   -- drops, etc.) falls through to the plain item-name case below.
   if stack.species ~= nil or stack.alleles ~= nil then
     if stack.analyzed == false then return "unanalyzed bee" end
+    if stack.pure == false then
+      -- Show the REAL allele breakdown (e.g. "Meadows/Forest"), not just
+      -- the active species with a generic "*" marker -- a hybrid's whole
+      -- point is carrying two different species/traits at once, and the
+      -- panel should say which two, not just flag "hybrid, details
+      -- unknown". Falls back to a "*" marker only if this hybrid somehow
+      -- has no alleles pair recorded (shouldn't happen for anything this
+      -- codebase itself produces, but stays defensive for a hand-seeded
+      -- stack in a test/harness).
+      if stack.alleles and stack.alleles[1] and stack.alleles[2] then
+        return stack.alleles[1] .. "/" .. stack.alleles[2]
+      end
+      local species = stack.species or (stack.alleles and stack.alleles[1])
+      return species and (species .. "*") or "bee*"
+    end
     local species = stack.species
     if not species and stack.alleles then species = stack.alleles[1] end
-    if not species then return "bee" end
-    if stack.pure == false then return species .. "*" end -- hybrid/carrier marker
-    return species
+    return species or "bee"
   end
   return stack.name or "item"
 end

@@ -105,10 +105,12 @@ do
   check("summarizeStack: unanalyzed bee", UI.summarizeStack({ species = "Forest", analyzed = false }) == "unanalyzed bee")
   check("summarizeStack: analyzed PURE bee shows plain species name",
     UI.summarizeStack({ species = "Forest", pure = true, analyzed = true }) == "Forest")
-  check("summarizeStack: analyzed HYBRID bee shows species name with a carrier marker",
+  check("summarizeStack: analyzed HYBRID bee with no alleles pair falls back to a carrier marker",
     UI.summarizeStack({ species = "Forest", pure = false, analyzed = true }) == "Forest*")
-  check("summarizeStack: hybrid with only alleles (no species field) falls back to first allele",
-    UI.summarizeStack({ alleles = { "Forest", "Meadows" }, pure = false, analyzed = true }) == "Forest*")
+  check("summarizeStack: analyzed HYBRID bee shows the REAL allele breakdown, not just a '*' marker",
+    UI.summarizeStack({ species = "Forest", alleles = { "Forest", "Meadows" }, pure = false, analyzed = true }) == "Forest/Meadows")
+  check("summarizeStack: hybrid with only alleles (no species field) shows the full breakdown too",
+    UI.summarizeStack({ alleles = { "Forest", "Meadows" }, pure = false, analyzed = true }) == "Forest/Meadows")
   check("summarizeStack: non-bee item shows its name", UI.summarizeStack({ name = "forestry:honey_drop" }) == "forestry:honey_drop")
 end
 

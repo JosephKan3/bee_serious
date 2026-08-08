@@ -114,6 +114,47 @@ function M.draw(sites, dronePos, extras, statusInfo, chargePercent, width, heigh
   io.flush()
 end
 
+-- Writes one line of colored segments (core/nodes/ui_core.lua's
+-- {text=,color=} segment shape) at an absolute (row, col) position --
+-- this sim's equivalent of legacy's gpu-based verbose sink
+-- (bee_keeper_local_sim_run.lua:250-258's own header note on exactly
+-- this: "Built into the SAME redraw as the dashboard above... not
+-- separate scrolling print() text, which would corrupt the dashboard's
+-- fixed-position writes"). sim/run.lua's verbose diagnostics dump uses
+-- this in ui mode instead of plain print(), for exactly that reason.
+--
+-- Blanks the FULL row width first (if `width` is given) before writing
+-- the segments over it -- a later redraw's line at this same row may be
+-- shorter than what was there before (verbose content -- cargo count,
+-- apiary occupancy -- varies call to call), and simply writing new text
+-- over old would leave stale trailing characters from the longer
+-- previous line.
+function M.setSegmentsAt(row, col, segments, width)
+  if width then
+    setColor(UI.COLORS.default)
+    setAt(row, 1, string.rep(" ", width))
+  end
+  local c = col
+  for _, seg in ipairs(segments) do
+    setColor(seg.color)
+    setAt(row, c, seg.text)
+    c = c + #seg.text
+  end
+end
+
+-- Blanks `count` full-width rows starting at `row` -- used to erase any
+-- stale verbose-dump lines left over from a previous, longer redraw
+-- (this call's dump produced FEWER lines total than the last one did,
+-- e.g. cargo emptied out or an apiary's output slots were harvested).
+function M.clearRows(row, count, width)
+  setColor(UI.COLORS.default)
+  local blank = string.rep(" ", width)
+  for i = 0, count - 1 do
+    setAt(row + i, 1, blank)
+  end
+  io.flush()
+end
+
 -- Best-effort real terminal size via $COLUMNS/$LINES env vars (PowerShell
 -- sets these automatically on Windows; POSIX shells vary). Falls back to
 -- the given defaults if unset -- this sim's equivalent of legacy
