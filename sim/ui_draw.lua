@@ -175,19 +175,42 @@ function M.clearRows(row, count, width)
   io.flush()
 end
 
--- Best-effort real terminal size. Tries $COLUMNS/$LINES first (POSIX
--- shells, and some Windows shells set these), then falls back to
--- Windows' own `mode con` (BUG FIX: $COLUMNS/$LINES are NOT set by
--- PowerShell or Git Bash/MINGW64 in practice -- verified directly, both
--- come back nil -- so this previously always silently fell through to
--- the 70x22 default even in a real, much wider terminal, needlessly
--- clipping/wasting space; `mode con`'s "Columns:"/"Lines:" output IS
--- reliably available on Windows regardless of shell). Legacy's own
--- Sim.detectTermSize instead falls back to POSIX `tput`, which doesn't
--- exist on Windows -- `mode con` is this sim's equivalent for that
--- platform. Falls back to the given defaults only if NEITHER source is
--- available (e.g. output truly isn't a terminal at all, like a redirected
--- file).
+-- Best-effort real terminal size. Tries, in order: $COLUMNS/$LINES env
+-- vars (only ever set if a shell explicitly exports them -- neither
+-- PowerShell nor Git Bash/MINGW64 does by default, verified directly),
+-- then `stty size` (the REAL pty query -- this is the tool that
+-- actually works correctly under a mintty/Git Bash/MINGW64 terminal, see
+-- below), then Windows' own `mode con` (works for a genuine Win32
+-- console -- PowerShell/cmd.exe -- but NOT for mintty).
+--
+-- BUG FIX: `mode con` alone is WRONG for mintty (Git Bash/MINGW64,
+-- confirmed by the user's own report: a 120-col `mode con` reading
+-- against an actually much narrower visible mintty window, producing a
+-- dashboard far wider than the real terminal that wrapped/corrupted
+-- itself). mintty is a PTY-EMULATING terminal, not a real Win32 console
+-- host -- a plain console-mode executable (this sim's `lua.exe`) run
+-- under it still gets silently allocated a HIDDEN, separate phantom
+-- Win32 console by the OS (since there's no real conhost.exe backing
+-- mintty), and `mode con`/GetConsoleScreenBufferInfo report THAT hidden
+-- buffer's size, not the actual visible mintty window -- the exact
+-- mismatch that produced the garbled/wrapped output. `stty size`
+-- instead queries the REAL pty device mintty provides directly, so it's
+-- correct there -- and it's also what legacy's own Sim.detectTermSize
+-- effectively relies on via POSIX `tput` (`stty` is this platform's
+-- directly-equivalent tool, since `tput cols`/`tput lines` themselves
+-- aren't available in Git Bash's minimal toolset the way `stty` is).
+-- `mode con` is kept as the LAST fallback, for a genuine Win32 console
+-- (PowerShell/cmd.exe) where stty isn't on PATH at all.
+local function sttySize()
+  local ok, pipe = pcall(io.popen, "stty size 2>/dev/null")
+  if not ok or not pipe then return nil, nil end
+  local out = pipe:read("*l")
+  pipe:close()
+  if not out then return nil, nil end
+  local lines, cols = out:match("^(%d+)%s+(%d+)$")
+  return tonumber(cols), tonumber(lines)
+end
+
 local function modeConSize()
   local ok, pipe = pcall(io.popen, "mode con 2>NUL")
   if not ok or not pipe then return nil, nil end
@@ -202,6 +225,11 @@ end
 function M.detectTermSize(defaultW, defaultH)
   local w = tonumber(os.getenv("COLUMNS"))
   local h = tonumber(os.getenv("LINES"))
+  if not w or not h then
+    local sw, sh = sttySize()
+    w = w or sw
+    h = h or sh
+  end
   if not w or not h then
     local mw, mh = modeConSize()
     w = w or mw
