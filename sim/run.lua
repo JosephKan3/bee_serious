@@ -192,19 +192,29 @@ local world = FakeWorld.newBackend({
 -- (core/world/interface.md's scanAllStorage) rebuilds the real P/D/V/W
 -- census from this physical stock itself, honestly.
 --
--- Starting stack size PER SPECIES is N+10, where N is the number of
--- apiaries (`#sites` -- the dashboard's own "Apiaries:" panel lists
--- exactly this array, same convention legacy uses: config.sites IS the
--- apiary set, see legacy bee_keeper_sim.lua:677's identical
+-- Starting stock PER SPECIES is N+10 TOTAL individuals, where N is the
+-- number of apiaries (`#sites` -- the dashboard's own "Apiaries:" panel
+-- lists exactly this array, same convention legacy uses: config.sites
+-- IS the apiary set, see legacy bee_keeper_sim.lua:677's identical
 -- `for _, s in ipairs(sites) do world.apiaries[...] end` seeding).
 -- N+10 is comfortably above minPrincesses(1)/minDrones(8) for any
 -- realistic apiary count, so the scheduler always has real surplus to
 -- spend and the climb loop's very first job is a genuine `mutate`, not
 -- a `grow` bootstrapping step (see s1_scheduler_core.lua's tier logic).
+--
+-- REAL FORESTRY STACKING RULES (per the item's actual behavior, not a
+-- simplification): a princess/queen item NEVER stacks, regardless of
+-- genotype -- every individual princess occupies her own separate slot.
+-- A drone item stacks with other GENETICALLY IDENTICAL drones, capped
+-- at 64 per slot (matches legacy bee_keeper_sim.lua's own MAX_STACK=64
+-- convention). So N+10 princesses means N+10 SEPARATE slots (one bee
+-- each), while N+10 drones is a single slot up to 64, spilling into
+-- additional slots beyond that cap.
 local traitList = { "species" }
 for _, t in ipairs(TraitConfig.allTraits) do traitList[#traitList + 1] = t end
 
 local STARTING_STOCK_PER_SPECIES = #sites + 10
+local DRONE_MAX_STACK = 64
 
 local workingKey = world._fake._posKey(world._fake.storagePositions[1].x, world._fake.storagePositions[1].z)
 local slot = 1
@@ -212,16 +222,33 @@ for _, leaf in ipairs({ "Forest", "Meadows" }) do
   local rawGenome = AlleleValues.defaultGenome(AlleleValues.SPECIES_TEMPLATES[leaf])
   local pureGenotype = Genetics.pureGenotypeFromRawGenome(traitList, leaf, rawGenome)
 
-  local princessStack = { name = "forestry:bee_princess", species = leaf, pure = true,
-    size = STARTING_STOCK_PER_SPECIES, analyzed = true, _genotype = pureGenotype }
-  local droneStack = { name = "forestry:bee_drone", species = leaf, pure = true,
-    size = STARTING_STOCK_PER_SPECIES, analyzed = true, _genotype = pureGenotype }
-  world._fake.storageSlots[workingKey][slot] = princessStack
-  world._fake.workingSlotsByKey["P:" .. leaf] = { { pos = "working", stack = princessStack, slot = slot } }
-  slot = slot + 1
-  world._fake.storageSlots[workingKey][slot] = droneStack
-  world._fake.workingSlotsByKey["D:" .. leaf] = { { pos = "working", stack = droneStack, slot = slot } }
-  slot = slot + 1
+  -- Princesses: N+10 separate single-item slots (never stack).
+  world._fake.workingSlotsByKey["P:" .. leaf] = {}
+  for _ = 1, STARTING_STOCK_PER_SPECIES do
+    local princessStack = { name = "forestry:bee_princess", species = leaf, pure = true,
+      size = 1, analyzed = true, _genotype = pureGenotype }
+    world._fake.storageSlots[workingKey][slot] = princessStack
+    table.insert(world._fake.workingSlotsByKey["P:" .. leaf],
+      { pos = "working", stack = princessStack, slot = slot })
+    slot = slot + 1
+  end
+
+  -- Drones: identical-genotype units stack together, capped at 64 per
+  -- slot -- N+10 drones fits in one slot for any apiary count this
+  -- demo realistically uses, but still spills into a second slot
+  -- correctly if it ever doesn't.
+  world._fake.workingSlotsByKey["D:" .. leaf] = {}
+  local remaining = STARTING_STOCK_PER_SPECIES
+  while remaining > 0 do
+    local stackSize = math.min(remaining, DRONE_MAX_STACK)
+    local droneStack = { name = "forestry:bee_drone", species = leaf, pure = true,
+      size = stackSize, analyzed = true, _genotype = pureGenotype }
+    world._fake.storageSlots[workingKey][slot] = droneStack
+    table.insert(world._fake.workingSlotsByKey["D:" .. leaf],
+      { pos = "working", stack = droneStack, slot = slot })
+    slot = slot + 1
+    remaining = remaining - stackSize
+  end
 end
 
 local ctx = Context.new(world, {

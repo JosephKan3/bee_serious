@@ -23,8 +23,10 @@ local M = {}
 
 -- Disables auto-wrap and hides the cursor -- mirrors legacy's
 -- Sim.beginScreen (bee_keeper_sim.lua:114-116), same ANSI sequences.
+-- ALSO clears the screen once here (see M.draw's own header note on why
+-- draw() itself no longer does a full-screen clear every redraw).
 function M.beginScreen()
-  io.write("\27[?7l\27[?25l")
+  io.write("\27[?7l\27[?25l\27[2J\27[H")
 end
 
 -- Restores auto-wrap and the cursor. Call on normal exit; if interrupted
@@ -58,10 +60,24 @@ local function clearScreen()
   io.write("\27[2J\27[H")
 end
 
--- Draws one full dashboard frame: clears the screen, paints the base
--- text dim, then repaints header/footer/panel text bright and each
--- placement (drone/apiary/storage/bank/charger/trash) in its own color
--- -- exactly legacy M.draw's layering, just via ANSI instead of gpu.
+-- Draws one full dashboard frame: repaints the base text dim, then
+-- repaints header/footer/panel text bright and each placement (drone/
+-- apiary/storage/bank/charger/trash) in its own color -- exactly legacy
+-- M.draw's layering, just via ANSI instead of gpu.
+--
+-- Deliberately does NOT clear the screen every call (unlike a naive
+-- port of legacy's own gpu.fill-then-redraw -- gpu is a real fixed
+-- framebuffer with no scrollback, this is a real terminal that DOES
+-- have one). Every row `renderBuffer` returns is already padded to the
+-- full frame width (see ui_core.lua's padRight), so overwriting every
+-- row in place is sufficient -- no stale characters can show through.
+-- A full-screen clear (\27[2J) on EVERY call -- including the many
+-- per-block redraws onWalkStep fires during a single walk (see
+-- sim/run.lua) -- was wiping out sim/run.lua's verbose diagnostics text
+-- printed as normal scrolling output below the frame: the very next
+-- block moved would clear the whole visible screen before that text
+-- was ever reprinted, making it flicker away mid-walk. M.beginScreen
+-- clears once, up front, instead.
 --
 -- width/height: terminal size to render at (see M.resolveTermSize).
 -- Every other parameter matches core/nodes/ui_core.lua's M.renderBuffer
@@ -69,8 +85,6 @@ end
 function M.draw(sites, dronePos, extras, statusInfo, chargePercent, width, height, droneInventory, storageInventory)
   local rows, placements, mapWidth = UI.renderBuffer(
     sites, dronePos, extras, statusInfo, chargePercent, width, height, droneInventory, storageInventory)
-
-  clearScreen()
 
   setColor(UI.COLORS.default)
   for i, row in ipairs(rows) do

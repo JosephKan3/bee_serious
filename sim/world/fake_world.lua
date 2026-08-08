@@ -1521,27 +1521,48 @@ function M.enqueueBreedingJob(ctx)
       droneGenotype = stackToRawGenotype(world, droneStack, dir.allele2)
     end
 
-    -- Physically REMOVE the parents from wherever they were resident
-    -- (cargo or a working-store slot the fetch trip already pulled into
-    -- cargo -- either way they're in ctx.state.cargo/world.cargo by the
-    -- time Enq1 runs, per rescheck/fetchFree/fetchTrip's own contract) --
-    -- a real princess/drone can't be simultaneously "available in cargo"
-    -- and "breeding in the apiary".
-    local function removeFromCargo(stack)
-      if not stack then return end
-      for slot = 1, world.cargoSize do
-        if world.cargo[slot] == stack then
-          world.cargo[slot] = nil
-          ctx.state.cargo[slot] = nil
-          return
+    -- Splits OFF exactly ONE physical unit from a resident cargo stack to
+    -- load into the apiary -- ported concept from legacy's
+    -- ensureSingleItemSlot (bee_keeper_manager.lua:371-379): a drone slot
+    -- can legitimately hold many genetically identical drones stacked
+    -- together (Forestry caps any stack at 64, and princess stacks never
+    -- exceed 1 -- see sim/run.lua's seeding, one slot per princess), but
+    -- swapDrone/swapQueen only ever hand over what's in ONE selected
+    -- slot, and an apiary only ever consumes ONE princess + ONE drone per
+    -- mating -- never the whole stack. A princess is always already
+    -- size<=1 (real Forestry: princesses/queens never stack at all), so
+    -- for her this just removes her single slot outright; a drone stack
+    -- of >1 is decremented in place (the rest stays resident, available
+    -- for a LATER mating) and a fresh single-unit clone is what actually
+    -- gets loaded -- matching real hardware exactly instead of handing
+    -- the entire stack over and silently discarding every extra unit in
+    -- it (the bug this replaces: a size-12 stack used to load ALL 12 at
+    -- once, wasting 11 of them the apiary can never actually use).
+    local function splitOneUnit(stack)
+      if not stack then return nil end
+      local size = stack.size or 1
+      if size <= 1 then
+        for slot = 1, world.cargoSize do
+          if world.cargo[slot] == stack then
+            world.cargo[slot] = nil
+            ctx.state.cargo[slot] = nil
+            break
+          end
         end
+        return stack
       end
+      stack.size = size - 1 -- remainder stays resident in its own cargo slot
+      local single = {}
+      for k, v in pairs(stack) do single[k] = v end
+      single.size = 1
+      return single
     end
-    removeFromCargo(princessStack)
-    removeFromCargo(droneStack)
 
-    occ.princessStack = princessStack or { name = "forestry:bee_princess", species = dir.allele1 }
-    occ.droneStack = droneStack or { name = "forestry:bee_drone", species = dir.allele2 }
+    local loadedPrincess = splitOneUnit(princessStack)
+    local loadedDrone = splitOneUnit(droneStack)
+
+    occ.princessStack = loadedPrincess or { name = "forestry:bee_princess", species = dir.allele1 }
+    occ.droneStack = loadedDrone or { name = "forestry:bee_drone", species = dir.allele2 }
     occ.princessGenotype = princessGenotype
     occ.droneGenotype = droneGenotype
     occ.workTicks = 0
