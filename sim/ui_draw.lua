@@ -175,14 +175,38 @@ function M.clearRows(row, count, width)
   io.flush()
 end
 
--- Best-effort real terminal size via $COLUMNS/$LINES env vars (PowerShell
--- sets these automatically on Windows; POSIX shells vary). Falls back to
--- the given defaults if unset -- this sim's equivalent of legacy
--- Sim.detectTermSize, minus the `tput` fallback (not reliably available
--- from a plain `lua` invocation on Windows).
+-- Best-effort real terminal size. Tries $COLUMNS/$LINES first (POSIX
+-- shells, and some Windows shells set these), then falls back to
+-- Windows' own `mode con` (BUG FIX: $COLUMNS/$LINES are NOT set by
+-- PowerShell or Git Bash/MINGW64 in practice -- verified directly, both
+-- come back nil -- so this previously always silently fell through to
+-- the 70x22 default even in a real, much wider terminal, needlessly
+-- clipping/wasting space; `mode con`'s "Columns:"/"Lines:" output IS
+-- reliably available on Windows regardless of shell). Legacy's own
+-- Sim.detectTermSize instead falls back to POSIX `tput`, which doesn't
+-- exist on Windows -- `mode con` is this sim's equivalent for that
+-- platform. Falls back to the given defaults only if NEITHER source is
+-- available (e.g. output truly isn't a terminal at all, like a redirected
+-- file).
+local function modeConSize()
+  local ok, pipe = pcall(io.popen, "mode con 2>NUL")
+  if not ok or not pipe then return nil, nil end
+  local out = pipe:read("*a")
+  pipe:close()
+  if not out then return nil, nil end
+  local lines = tonumber(out:match("Lines:%s*(%d+)"))
+  local cols = tonumber(out:match("Columns:%s*(%d+)"))
+  return cols, lines
+end
+
 function M.detectTermSize(defaultW, defaultH)
   local w = tonumber(os.getenv("COLUMNS"))
   local h = tonumber(os.getenv("LINES"))
+  if not w or not h then
+    local mw, mh = modeConSize()
+    w = w or mw
+    h = h or mh
+  end
   w = w or defaultW or 70
   h = h or defaultH or 22
   h = h - 1 -- keep one row spare for the shell prompt on exit

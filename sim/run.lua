@@ -296,6 +296,28 @@ local function listStorageInventory()
   return list
 end
 
+-- Same convention, for the physically SEPARATE bank store (see
+-- depositToStorage's own header note on why bank is a distinct physical
+-- container from working storage, not just a subset of it). Gated on
+-- ctx.state.storage (NOT ctx.state.bank -- that field tracks a totally
+-- different thing, the per-species BANKED RECORD the `Bank` node writes,
+-- not "has the bank chest been physically scanned"): Scan's own
+-- scanAllStorage walks BOTH storagePositions and bankPositions in the
+-- SAME pass and sets ctx.state.storage once for both (fake_world.lua's
+-- scanAllStorage), so that's the correct "has this ever been visited"
+-- signal for either container.
+local function listBankInventory()
+  if not ctx.state.storage then return nil end
+  local bankKey = world._fake._posKey(world._fake.bankPositions[1].x, world._fake.bankPositions[1].z)
+  local slots = world._fake.bankSlots[bankKey]
+  local list = {}
+  for slot = 1, world._fake.bankSlotCount do
+    local stack = slots[slot]
+    if stack then table.insert(list, { slot = slot, stack = stack }) end
+  end
+  return list
+end
+
 -- ============================================================
 -- Verbose diagnostics dump (matches legacy bee_keeper_sim.lua's
 -- dumpWorld -- see core/nodes/ui_core.lua's traitSegments/
@@ -364,6 +386,25 @@ local function buildWorldDump()
     textLine("  (empty)")
   else
     for _, entry in ipairs(storage) do
+      local segs = UI.verboseStackSegments(entry.stack, true, nil)
+      local prefix = { { text = string.format("  slot %d: ", entry.slot), color = UI.COLORS.text } }
+      for _, s in ipairs(segs) do table.insert(prefix, s) end
+      segLine(prefix)
+    end
+  end
+  textLine("")
+
+  -- Bank: the physically SEPARATE reserve store (see depositToStorage's
+  -- own header note) -- was previously missing from this dump entirely,
+  -- even though it's a real, distinct container the robot deposits into.
+  textLine("--- bank ---")
+  local bank = listBankInventory()
+  if not bank then
+    textLine("  (not scanned yet)")
+  elseif #bank == 0 then
+    textLine("  (empty)")
+  else
+    for _, entry in ipairs(bank) do
       local segs = UI.verboseStackSegments(entry.stack, true, nil)
       local prefix = { { text = string.format("  slot %d: ", entry.slot), color = UI.COLORS.text } }
       for _, s in ipairs(segs) do table.insert(prefix, s) end
