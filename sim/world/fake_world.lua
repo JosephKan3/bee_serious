@@ -1831,7 +1831,16 @@ end
 -- SEPARATE analyze events could each land a matching stack in a
 -- different slot; here, since scanNewBees processes the whole cargo
 -- array in one pass, this mostly catches a fetchJobParents pull landing
--- next to an already-matching stack). Matches on name+species+pure+analyzed.
+-- next to an already-matching stack). Matches on name+species+pure+analyzed
+-- -- EXCEPT princesses/queens, which NEVER stack in real Forestry
+-- regardless of matching genotype (see enqueueBreedingJob's splitOneUnit
+-- header note on this same real-hardware rule) -- every princess stays
+-- in her own separate cargo slot, matching legacy's own isPrincessOrQueenStack
+-- exclusion (bee_keeper_manager.lua:2044-2047, "princesses/queens never
+-- stack at all regardless of genotype").
+local function isPrincessOrQueenStack(stack)
+  return stack.name ~= nil and stack.name:find("princess") ~= nil
+end
 function M.consolidateCargo(ctx)
   local world = ctx.world._fake
   local function matches(a, b)
@@ -1840,7 +1849,7 @@ function M.consolidateCargo(ctx)
   local merged = 0
   for i = 1, world.cargoSize do
     local a = world.cargo[i]
-    if a then
+    if a and not isPrincessOrQueenStack(a) then
       for j = i + 1, world.cargoSize do
         local b = world.cargo[j]
         if b and matches(a, b) then
