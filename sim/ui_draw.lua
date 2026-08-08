@@ -129,6 +129,20 @@ end
 -- apiary occupancy -- varies call to call), and simply writing new text
 -- over old would leave stale trailing characters from the longer
 -- previous line.
+--
+-- BUG FIX: segment text is now CLIPPED to `width` (when given), same as
+-- ui_core.lua's own padRight already clips the dashboard's own rows
+-- (`if #s >= width then return s:sub(1, width) end`). A verbose line
+-- (a full trait-genotype dump, e.g. "fert=bb,life=bb,...") is routinely
+-- much longer than the dashboard's own configured width -- writing past
+-- the terminal's actual right edge at an absolute cursor position
+-- doesn't just get silently dropped on every terminal: some (mintty/Git
+-- Bash included) still wrap the overflow onto the FOLLOWING screen row
+-- even with auto-wrap disabled (M.beginScreen's `\27[?7l`), bleeding
+-- into and corrupting whatever the next fixed-position write was
+-- supposed to show there -- exactly the garbled/overlapping text this
+-- fixes. A segment straddling the clip boundary is cut mid-segment (not
+-- dropped whole), so coloring right up to the edge stays correct.
 function M.setSegmentsAt(row, col, segments, width)
   if width then
     setColor(UI.COLORS.default)
@@ -136,9 +150,15 @@ function M.setSegmentsAt(row, col, segments, width)
   end
   local c = col
   for _, seg in ipairs(segments) do
+    local text = seg.text
+    if width then
+      local remaining = width - c + 1
+      if remaining <= 0 then break end
+      if #text > remaining then text = text:sub(1, remaining) end
+    end
     setColor(seg.color)
-    setAt(row, c, seg.text)
-    c = c + #seg.text
+    setAt(row, c, text)
+    c = c + #text
   end
 end
 

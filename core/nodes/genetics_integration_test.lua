@@ -139,8 +139,13 @@ do
 
   check("breeding completed: apiary occupancy cleared (princess/drone consumed)",
     occ ~= nil and occ.princessStack == nil and occ.droneStack == nil)
-  check("real breeding produced a real offspring, harvested into cargo",
-    countCargo(ctx) == 1 and bredOffspring ~= nil, "cargo count=" .. countCargo(ctx))
+  -- A completed mating produces 3 real offspring (1 replacement princess
+  -- + 2 drones -- matches legacy's own getBeeProgress, bee_keeper_sim.lua
+  -- :1226-1300's `{ makeOffspring(), makeOffspring(), makeOffspring() }`),
+  -- not just one -- see completeApiaryBreeding's own header note on the
+  -- bug this fixes (drones used to be consumed and never replaced).
+  check("real breeding produced 3 real offspring (1 princess + 2 drones), harvested into cargo",
+    countCargo(ctx) == 3 and bredOffspring ~= nil, "cargo count=" .. countCargo(ctx))
   check("bred offspring carries the Common allele (100%% chance recipe)",
     bredOffspring ~= nil and (bredOffspring.species == "Common" or
     (bredOffspring.alleles and (bredOffspring.alleles[1] == "Common" or bredOffspring.alleles[2] == "Common"))),
@@ -337,7 +342,9 @@ do
   driveApiaryToCompletion(ctx, world, "0:0") -- extra visits until breeding completes+harvests
   local bredOffspring = lastCargoStack(ctx, 20)
 
-  check("grow job real breeding produced offspring, harvested into cargo", countCargo(ctx) == 1)
+  -- 3 offspring per completed mating (1 princess + 2 drones) -- see the
+  -- Common-mutation scenario above's own note on completeApiaryBreeding.
+  check("grow job real breeding produced 3 offspring, harvested into cargo", countCargo(ctx) == 3)
   check("grow: pure Forest x pure Forest bred a real, deterministically pure Forest offspring",
     bredOffspring ~= nil and bredOffspring.pure == true and bredOffspring.species == "Forest",
     bredOffspring and (tostring(bredOffspring.pure) .. "/" .. tostring(bredOffspring.species)))

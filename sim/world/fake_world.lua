@@ -1409,24 +1409,51 @@ end
 -- the princess/drone so the apiary shows empty again, matching legacy's
 -- own "a.princessRaw = nil; a.droneRaw = nil" on completion
 -- (bee_keeper_sim.lua:1302-1303).
+-- BUG FIX: this used to draw exactly ONE offspring from the mating and
+-- always stack it as a PRINCESS (rawGenotypeToStack(offspringRaw, true),
+-- hardcoded true) -- so the drone that bred was simply consumed and
+-- NEVER replaced by anything, drone stock only ever draining across a
+-- run, never being replenished by breeding the way princesses were.
+-- Real Forestry (and legacy's own getBeeProgress, bee_keeper_sim.lua:
+-- 1226-1300): a completed mating produces an ORDERED offspring list --
+-- offspring[1] is the QUEEN'S REPLACEMENT PRINCESS, offspring[2..] are
+-- DRONE offspring -- 3 independent matings total by default (matches
+-- legacy's own `{ makeOffspring(), makeOffspring(), makeOffspring() }`),
+-- each its own independent mutation/Mendelian roll from the SAME parent
+-- pair (computed before the parents are cleared below, so all three
+-- genuinely descend from them). Freshly bred offspring start UNANALYZED
+-- (real Forestry doesn't reveal a bred individual's traits until
+-- identified with honey -- matches legacy's own toStack(...,
+-- false) calls here).
 completeApiaryBreeding = function(world, occ)
   local Genetics = require("core.nodes.genetics_core")
   local job = occ.job
-  local offspringRaw
-
-  if world.mutationGraph and job and job.type == "mutate" then
+  local useMutation = world.mutationGraph and job and job.type == "mutate"
+  if useMutation then
     world.mutationPairIndex = world.mutationPairIndex or Genetics.buildMutationPairIndex(world.mutationGraph)
-    offspringRaw = Genetics.mate(world.traitList, occ.princessGenotype, occ.droneGenotype,
-      world.mutationPairIndex, world.defaultGenomeFn, world.mutationBoost or 1)
-  else
-    offspringRaw = Genetics.crossRaw(world.traitList, occ.princessGenotype, occ.droneGenotype)
   end
 
-  local offspringStack = rawGenotypeToStack(offspringRaw, true)
+  local function makeOffspring()
+    if useMutation then
+      return Genetics.mate(world.traitList, occ.princessGenotype, occ.droneGenotype,
+        world.mutationPairIndex, world.defaultGenomeFn, world.mutationBoost or 1)
+    end
+    return Genetics.crossRaw(world.traitList, occ.princessGenotype, occ.droneGenotype)
+  end
+
+  local OFFSPRING_COUNT = 3 -- 1 replacement princess + 2 drones, matches legacy
   occ.products = occ.products or {}
   local outSlot = 1
   while occ.products[outSlot] do outSlot = outSlot + 1 end
-  occ.products[outSlot] = offspringStack
+  for i = 1, OFFSPRING_COUNT do
+    local offspringRaw = makeOffspring()
+    local isPrincess = (i == 1)
+    local offspringStack = rawGenotypeToStack(offspringRaw, isPrincess)
+    offspringStack.analyzed = false
+    occ.products[outSlot] = offspringStack
+    outSlot = outSlot + 1
+    while occ.products[outSlot] do outSlot = outSlot + 1 end
+  end
 
   -- The princess/drone that just bred are CONSUMED -- a real Forestry
   -- queen only ever completes one breeding cycle before being spent
