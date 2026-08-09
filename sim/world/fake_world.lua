@@ -120,6 +120,48 @@ local function indexRemove(index, pos, slot)
   end
 end
 
+-- Reverses depositToStorage's census increment for ONE stack being
+-- pulled OUT of a persistent store (working or bank) -- pureCensus'
+-- purePrincesses/pureDrones counts, or carrierCensus/carrierDroneCensus'
+-- per-allele counts for a hybrid, decremented by the stack's real size.
+--
+-- BUG FIX (the actual root cause of a whole species' stock becoming
+-- permanently STUCK -- e.g. the "endlessly cycling between the far
+-- apiary and storage, doing nothing" deadlock reported): depositToStorage
+-- increments these census fields every time a stack is deposited, but
+-- nothing decremented them when a stack was later pulled back OUT (by
+-- restockFromStorage, or fetchJobParents' own pull) -- since
+-- restockFromStorage's whole job is repeatedly cycling stock storage ->
+-- cargo -> storage every cycle, the SAME physical bees got counted
+-- again on every single redeposit, with pureCensus.Species.pureDrones
+-- inflating without bound (confirmed directly: it grew every cycle even
+-- though real stock wasn't increasing). Worse, once a hybrid carrier was
+-- actually CONSUMED (bred/loaded into an apiary, never redeposited), its
+-- carrierCensus/carrierDroneCensus entry was NEVER decremented at all --
+-- a permanent phantom entry claiming stock that no longer physically
+-- exists anywhere, which the scheduler kept trusting and proposing jobs
+-- for that could never actually be fetched. Every persistent-store
+-- removal now calls this, symmetric to depositToStorage's own increment,
+-- so the census always reflects real physical stock, never a stale or
+-- doubly-counted total.
+local function censusRemove(world, stack)
+  local sp = stack.species or stack.name
+  local isPrincess = stack.name and stack.name:find("princess") ~= nil
+  local role = isPrincess and "purePrincesses" or "pureDrones"
+  local stackSize = stack.size or 1
+  if stack.pure then
+    local total = world.pureCensus[sp]
+    if total then total[role] = math.max(0, total[role] - stackSize) end
+  else
+    local carrierMap = isPrincess and world.carrierCensus or world.carrierDroneCensus
+    for _, allele in ipairs(stack.alleles or {}) do
+      if carrierMap[allele] then
+        carrierMap[allele] = math.max(0, carrierMap[allele] - stackSize)
+      end
+    end
+  end
+end
+
 -- Builds a FRESH cargoKeys index from ctx.state.cargo -- cargo-local, no
 -- travel, no slot-query cost (matches VISIT's own cargo-is-free
 -- convention), so this is cheap enough to rebuild every time c0 runs.
@@ -694,24 +736,51 @@ function M.depositToStorage(ctx)
       local sp = stack.species or stack.name
       local isPrincess = stack.name and stack.name:find("princess") ~= nil
       local role = isPrincess and "purePrincesses" or "pureDrones"
+      local stackSize = stack.size or 1
 
       if stack.pure then
         local total = world.pureCensus[sp] or { purePrincesses = 0, pureDrones = 0 }
-        total[role] = total[role] + 1
+        total[role] = total[role] + stackSize
         world.pureCensus[sp] = total
       else
         -- hybrid: bump carrier counts for every allele it carries (V:/W:).
         local carrierMap = isPrincess and world.carrierCensus or world.carrierDroneCensus
         for _, allele in ipairs(stack.alleles or {}) do
-          carrierMap[allele] = (carrierMap[allele] or 0) + 1
+          carrierMap[allele] = (carrierMap[allele] or 0) + stackSize
         end
       end
 
       local bankCensusEntry = world.bankCensus[sp] or { purePrincesses = 0, pureDrones = 0 }
       local reserve = isPrincess and world.minPrincesses or world.minDrones
-      local roomInBank = stack.pure and (bankCensusEntry[role] < reserve)
+      local roomLeft = stack.pure and math.max(0, reserve - bankCensusEntry[role]) or 0
 
-      if roomInBank then
+      -- BUG FIX (this is the actual root cause of a whole species'
+      -- drones/princesses becoming permanently stuck and unreachable):
+      -- legacy's depositBeesAcrossStores operates on INDIVIDUAL bees, one
+      -- at a time, so decrementing bank room by exactly 1 per bee is
+      -- correct there. This codebase's world instead operates on STACKS
+      -- (a `.size` field, e.g. a size-11 drone stack), and used to treat
+      -- "does this STACK have any room in bank at all" as an all-or-
+      -- nothing decision, incrementing the census by a flat +1 regardless
+      -- of the stack's real size -- so a single size-11 stack would get
+      -- deposited to bank WHOLESALE the moment bank showed even 1 unit
+      -- of room (1 < minDrones(8)), trapping all 11 units there at once.
+      -- Since fetchJobParents only allows the BANK to be read for a
+      -- `grow` job (readsBank), never `mutate`/`fix`/etc, those 11 units
+      -- become invisible and permanently unreachable to every OTHER job
+      -- type -- exactly the "endlessly cycling, doing nothing" deadlock:
+      -- the census still counts them (pureCensus folds bank+working
+      -- together), so the scheduler keeps happily proposing jobs that
+      -- need them, but the physical stock can never actually be fetched.
+      --
+      -- Fixed to match legacy's real per-unit semantics even through a
+      -- stack: a stack is SPLIT at the bank reserve boundary -- only the
+      -- portion that actually fits within `reserve` (roomLeft units) goes
+      -- to bank, the remainder (guaranteed >= reserve worth of surplus)
+      -- goes to working, where every job type can reach it.
+      local toBankSize = math.min(stackSize, roomLeft)
+
+      if toBankSize > 0 then
         if not visitedBank then
           walkTo(world, world.bankPositions[1].x, world.bankPositions[1].z)
           visitedBank = true
@@ -719,18 +788,37 @@ function M.depositToStorage(ctx)
         world.stats.slotQueries = world.stats.slotQueries + 1
         local dest = firstFreeSlot(bankSlots, world.bankSlotCount)
         if dest then
-          bankSlots[dest] = stack
-          bankCensusEntry[role] = bankCensusEntry[role] + 1
+          local bankPortion = stack
+          if toBankSize < stackSize then
+            -- Splits the stack: a fresh single-purpose clone (sized to
+            -- exactly what fits in reserve) goes to bank; the ORIGINAL
+            -- stack object is shrunk in place and falls through to the
+            -- working-store branch below for its remainder.
+            bankPortion = {}
+            for k, v in pairs(stack) do bankPortion[k] = v end
+            bankPortion.size = toBankSize
+            stack.size = stackSize - toBankSize
+          else
+            -- The whole stack fit -- consumed entirely, nothing left for
+            -- the working branch below.
+            world.cargo[slot] = nil
+            ctx.state.cargo[slot] = nil
+          end
+          bankSlots[dest] = bankPortion
+          bankCensusEntry[role] = bankCensusEntry[role] + toBankSize
           world.bankCensus[sp] = bankCensusEntry
-          world.cargo[slot] = nil
-          ctx.state.cargo[slot] = nil
           toBank = toBank + 1
           deposited = deposited + 1
           -- Keep the persistent bank census-key index in sync incrementally
           -- (see M.fetchJobParents' header note) -- no full rescan needed.
-          indexAdd(world.bankSlotsByKey, "bank", dest, stack)
+          indexAdd(world.bankSlotsByKey, "bank", dest, bankPortion)
         end
-      else
+      end
+
+      -- Whatever's left in this cargo slot (the whole stack, if none of
+      -- it went to bank; the shrunk remainder, if a split happened above)
+      -- goes to working storage, where every job type can reach it.
+      if world.cargo[slot] then
         if not visitedWorking then
           walkTo(world, world.storagePositions[1].x, world.storagePositions[1].z)
           visitedWorking = true
@@ -1226,6 +1314,9 @@ function M.fetchJobParents(ctx)
         world.bankSlots[bankKey][entry.slot] = nil
         indexRemove(world.bankSlotsByKey, "bank", entry.slot)
       end
+      -- Reverses depositToStorage's own increment -- see censusRemove's
+      -- header note.
+      censusRemove(world, entry.stack)
       world.cargo[dest] = entry.stack
       ctx.state.cargo[dest] = entry.stack
     end
@@ -1920,6 +2011,11 @@ function M.restockFromStorage(ctx)
       ctx.state.cargo[dest] = stack
       workingSlots[slot] = nil
       indexRemove(world.workingSlotsByKey, "working", slot)
+      -- Reverses depositToStorage's own increment -- see censusRemove's
+      -- header note on why this was the actual root cause of a runaway
+      -- census inflation (this exact call site cycles the same physical
+      -- stock storage -> cargo -> storage every starved cycle).
+      censusRemove(world, stack)
       restocked = restocked + 1
     end
   end
