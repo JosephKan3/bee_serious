@@ -204,14 +204,70 @@ local function isLikelyMintty()
     or (os.getenv("OSTYPE") or ""):match("^msys") ~= nil
 end
 
-local function sttySize()
-  local ok, pipe = pcall(io.popen, "stty size 2>/dev/null")
+-- Tries one stty COMMAND (bare "stty", or a full "C:\...\stty.exe" path)
+-- and parses its "rows cols" output. nil, nil on any failure (not
+-- found, not a real tty, etc.) -- every caller just tries the next
+-- candidate.
+local function tryStty(cmd)
+  local ok, pipe = pcall(io.popen, cmd .. " size 2>/dev/null")
   if not ok or not pipe then return nil, nil end
   local out = pipe:read("*l")
   pipe:close()
   if not out then return nil, nil end
   local lines, cols = out:match("^(%d+)%s+(%d+)$")
   return tonumber(cols), tonumber(lines)
+end
+
+-- BUG FIX (third pass): the bare "stty" command resolves fine INSIDE an
+-- actual Git Bash session (mintty starts bash with its usr/bin already
+-- on PATH), but this sim's own lua.exe is a plain native Windows
+-- executable -- its io.popen spawns a FRESH cmd.exe subprocess, which
+-- only inherits whatever's on the SYSTEM/user PATH, not bash's own
+-- interactively-extended one. Confirmed directly on the user's own
+-- machine: stty.exe genuinely exists at Git's usr/bin, but only
+-- Git\cmd is on the system PATH -- so the bare "stty" command was
+-- silently failing every time, quietly falling through past this
+-- entirely (mode con was already correctly being skipped by
+-- isLikelyMintty, so the previous fix "worked" in the sense of no
+-- longer actively corrupting the screen -- but with NO real size
+-- available at all, it fell all the way to the small, deliberately-safe
+-- 60-col default, needlessly truncating a real, much wider terminal).
+-- Fixed by ALSO trying stty.exe's full path directly, derived from
+-- wherever "Git\cmd" or "Git\bin" is found on PATH (Git for Windows'
+-- own consistent layout always has usr\bin as a sibling of cmd/bin),
+-- plus the two standard install locations as a final hardcoded
+-- fallback, before giving up and using the safe default.
+local function sttySize()
+  local w, h = tryStty("stty")
+  if w and h then return w, h end
+
+  local checked = {}
+  local function tryPath(path)
+    if checked[path] then return nil, nil end
+    checked[path] = true
+    local f = io.open(path, "rb")
+    if not f then return nil, nil end
+    f:close()
+    return tryStty('"' .. path .. '"')
+  end
+
+  for entry in (os.getenv("PATH") or ""):gmatch("[^;]+") do
+    local gitRoot = entry:match("^(.-)[\\/][Gg]it[\\/]cmd$") or entry:match("^(.-)[\\/][Gg]it[\\/]bin$")
+    if gitRoot then
+      w, h = tryPath(gitRoot .. "\\Git\\usr\\bin\\stty.exe")
+      if w and h then return w, h end
+    end
+  end
+
+  for _, guess in ipairs({
+    "C:\\Program Files\\Git\\usr\\bin\\stty.exe",
+    "C:\\Program Files (x86)\\Git\\usr\\bin\\stty.exe",
+  }) do
+    w, h = tryPath(guess)
+    if w and h then return w, h end
+  end
+
+  return nil, nil
 end
 
 local function modeConSize()
@@ -243,16 +299,27 @@ function M.detectTermSize(defaultW, defaultH)
     w = w or mw
     h = h or mh
   end
-  -- SAFE DEFAULT, deliberately conservative (well below any realistic
-  -- terminal) rather than legacy's own larger 60x18 -- a too-small
-  -- dashboard just wastes some screen space, but a too-LARGE one (this
-  -- whole bug's actual failure mode) actively corrupts itself by
-  -- wrapping past the real terminal's right edge.
-  w = w or defaultW or 60
-  h = h or defaultH or 20
+  -- SAFE DEFAULT: matches a typical terminal window's own default size
+  -- (80x24 is the traditional standard -- mintty, Windows Terminal, and
+  -- cmd.exe all default new windows to it) rather than guessing smaller.
+  -- Real auto-detection (above) proved unreliable across three different
+  -- approaches on at least one real machine (env vars unset; stty
+  -- unreachable/silently failing even when its exe was located directly;
+  -- mode con actively wrong under mintty) -- see M.lastDetection's own
+  -- note below on how to tell what actually happened and override it.
+  local usedDefault = (w == nil or h == nil)
+  w = w or defaultW or 80
+  h = h or defaultH or 24
   h = h - 1 -- keep one row spare for the shell prompt on exit
   w = math.max(40, math.min(w, 200))
   h = math.max(12, math.min(h, 60))
+  -- Records what just happened (real detection vs. the guessed default)
+  -- so a caller (sim/run.lua's startup banner) can tell the user exactly
+  -- what size was used and that "WxH" is available to override it if
+  -- it's wrong -- auto-detection is fundamentally a best-effort guess
+  -- from a plain console executable (no real terminal API on Windows
+  -- outside a genuine Win32 console), not something to trust silently.
+  M.lastDetectionWasGuessed = usedDefault
   return w, h
 end
 

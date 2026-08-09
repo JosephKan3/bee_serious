@@ -486,6 +486,24 @@ if uiEnabled then
     bankPos = world._fake.bankPositions[1],
   }
 
+  -- Auto-detecting the REAL terminal size from a plain console
+  -- executable is fundamentally a best-effort guess on Windows (no
+  -- portable terminal-size API outside a genuine Win32 console, and
+  -- mintty/Git Bash actively lies via mode con -- see
+  -- ui_draw.lua's detectTermSize for the full story of what's tried and
+  -- why each can fail). If nothing worked, this GUESSES a traditional
+  -- 80x24 default rather than silently guessing something smaller --
+  -- printed here, BEFORE the screen clears, so a wrong guess is visible
+  -- and correctable via the "WxH" CLI arg instead of silently
+  -- truncating/wrapping content with no explanation.
+  if not gridWidth and UIDraw.lastDetectionWasGuessed then
+    print(string.format(
+      "note: could not auto-detect your real terminal size -- using a %dx%d default. " ..
+      "If the dashboard looks wrong, pass an explicit size, e.g.: lua sim/run.lua ui WxH (your real columns x rows).",
+      width, height + 1))
+    sleepSeconds(2)
+  end
+
   UIDraw.beginScreen()
 
   -- Tracks how many verbose-dump lines the LAST redraw wrote below the
