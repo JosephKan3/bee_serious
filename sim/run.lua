@@ -31,14 +31,14 @@
   hand-seeded shortcut.
 
   Usage:
-    lua sim/run.lua [ui] [verbose] [cycles=N] [WxH]
+    lua sim/run.lua [ui] [verbose] [step] [animate] [cycles=N] [WxH]
 
   ui       show the live grid dashboard (sim/ui_draw.lua, this codebase's
            equivalent of legacy bee_keeper_ui.lua's live view) instead of
            the plain per-step trace. Redraws on every Engine.step,
            including nested steps inside Cycle/Visit1/Visit2's own
            internal loops (see core/engine/engine.lua's Engine.onStep).
-  verbose  after every step, dump EVERYTHING in the simulated world: the
+   verbose  after every step, dump EVERYTHING in the simulated world: the
            drone's own status (position/energy/cargo slot count), every
            occupied cargo slot, every occupied storage slot -- item,
            quantity, species, and (when analyzed) the FULL genotype
@@ -53,6 +53,21 @@
            position redraws, exactly the failure mode legacy's own
            bee_keeper_local_sim_run.lua explicitly built its ui-mode
            verbose sink to avoid -- see sim/run.lua's draw() for details).
+  step     pause after EVERY step (including every individual block of a
+           walk) and wait for Enter before continuing -- for actually
+           debugging a specific stuck/looping decision instead of
+           guessing from a paced auto-scroll. Overrides the normal 0.5s
+           step pacing and the per-block walk pacing/delay entirely.
+           Works with or without "ui". Ctrl+C to abort early.
+  animate  opt back INTO the old default of a small per-block delay
+           (0.04s) so a long walk visibly steps block-by-block in "ui"
+           mode instead of jumping straight to its destination. OFF by
+           default now -- movement completes instantly (still redraws
+           once at the final position) unless this flag or "step" is
+           given, so a long cross-map walk no longer stalls the dashboard
+           for real wall-clock seconds just to animate something that
+           isn't the actual decision being made. Has no effect without
+           "ui" (there's nothing to animate in the plain trace).
   cycles=N how many full Start->...->Cycle sweeps to run (default 1
            without ui, 20 with ui -- a single sweep is over almost
            instantly, so ui mode defaults to enough cycles to actually
@@ -71,7 +86,10 @@
   step -- see fake_world.lua's walkTo). Movement steps run back-to-back
   at full speed; every other step (a decision, a scan/breed/deposit
   action, etc.) pauses so the trace/dashboard is watchable instead of
-  scrolling past instantly.
+  scrolling past instantly. "step" replaces this entire scheme with a
+  manual Enter-to-continue prompt; "animate" only affects per-block walk
+  redraws in "ui" mode (see its own note above) and otherwise leaves this
+  pacing as-is.
 --]]
 
 package.path = "./?.lua;" .. package.path
@@ -107,11 +125,31 @@ end
 
 local STEP_DELAY_SECONDS = 0.5
 
+-- Set once CLI args are parsed below (stepEnabled needs to exist before
+-- this is defined, since it changes pacedDelay's own behavior). Declared
+-- here so pacedDelay's closure can see the later assignment.
+local stepEnabled = false
+
+-- "step" mode: block on real user input (Enter) after EVERY step, no
+-- auto-timing involved at all -- for actually debugging a specific
+-- stuck/looping decision (e.g. "why is siteFar never getting real
+-- parents") by walking through it one decision at a time instead of
+-- guessing from a paced auto-scroll or waiting through many irrelevant
+-- steps to reach the one that matters.
+local function waitForStep()
+  io.write("-- press Enter to step --")
+  io.flush()
+  io.read("*l")
+end
+
 -- Delays after a step UNLESS that step itself walked the robot (a
 -- movement step, per the request: "walking each step should be
 -- excluded"). movesBefore/movesAfter bracket world._fake.stats.moves
--- around the Engine.step call in each onStep handler below.
+-- around the Engine.step call in each onStep handler below. In "step"
+-- mode, this is bypassed entirely in favor of waitForStep() -- see each
+-- Engine.onStep handler below for where that's actually called.
 local function pacedDelay(movesBefore, movesAfter)
+  if stepEnabled then return end
   if movesAfter == movesBefore then
     sleepSeconds(STEP_DELAY_SECONDS)
   end
@@ -123,6 +161,7 @@ end
 
 local uiEnabled = false
 local verboseEnabled = false
+local animateEnabled = false
 local cycles = nil
 local gridWidth, gridHeight = nil, nil
 
@@ -133,6 +172,10 @@ for _, a in ipairs({ ... }) do
     uiEnabled = true
   elseif a == "verbose" then
     verboseEnabled = true
+  elseif a == "step" then
+    stepEnabled = true
+  elseif a == "animate" then
+    animateEnabled = true
   elseif w then
     gridWidth, gridHeight = tonumber(w), tonumber(h)
   elseif cyclesArg then
@@ -589,24 +632,46 @@ if uiEnabled then
   -- Fires from fake_world.walkTo ONCE PER INDIVIDUAL BLOCK moved (see
   -- that file's own header note on world.onWalkStep) -- redraws the
   -- dashboard at each intermediate position so the drone visibly steps
-  -- block-by-block toward its destination instead of jumping straight
-  -- there, mirroring legacy Nav.onStep's per-block redraw. A short
-  -- per-block delay (much shorter than STEP_DELAY_SECONDS, since a walk
-  -- can be dozens of blocks) keeps this watchable without stalling a
-  -- long cross-map walk for many seconds.
+  -- block-by-block toward its destination, mirroring legacy Nav.onStep's
+  -- per-block redraw.
+  --
+  -- OFF BY DEFAULT (BUG FIX): a per-block delay here used to ALWAYS run
+  -- (0.04s x however many blocks a walk covers), so a long cross-map
+  -- walk -- the exact scenario this demo's two far-apart sites (see this
+  -- file's header, "seeded far apart so movement cost is visible") is
+  -- DESIGNED to produce -- stalled real wall-clock seconds on every
+  -- single walk, for an animation of movement itself rather than the
+  -- actual decision being made. Movement now completes INSTANTLY by
+  -- default (still redraws once, at the final position, via the
+  -- Engine.onStep handler below -- nothing is lost, just not
+  -- block-by-block animated). Pass "animate" to opt back into the old
+  -- per-block animated behavior; "step" (see waitForStep's own note)
+  -- takes priority over both and pauses on every single block instead.
   local BLOCK_STEP_DELAY_SECONDS = 0.04
   world._fake.onWalkStep = function()
-    draw()
-    sleepSeconds(BLOCK_STEP_DELAY_SECONDS)
+    if stepEnabled then
+      draw()
+      waitForStep()
+    elseif animateEnabled then
+      draw()
+      sleepSeconds(BLOCK_STEP_DELAY_SECONDS)
+    end
+    -- Neither flag given: no per-block redraw at all -- walkTo just
+    -- updates world._fake.navPos in a tight loop with no I/O, so a long
+    -- walk finishes as fast as the interpreter can run it.
   end
 
   local lastKnownMoves = world._fake.stats.moves
   Engine.onStep = function(result)
     Status.setStep(string.format("%s: %s", result.node, result.status or "(decision)"))
     draw() -- verbose (if enabled) is now part of this same redraw -- see draw()'s own header note
-    local movesAfter = world._fake.stats.moves
-    pacedDelay(lastKnownMoves, movesAfter)
-    lastKnownMoves = movesAfter
+    if stepEnabled then
+      waitForStep()
+    else
+      local movesAfter = world._fake.stats.moves
+      pacedDelay(lastKnownMoves, movesAfter)
+      lastKnownMoves = movesAfter
+    end
   end
 
   -- Start->Scan->Init run ONCE (Scan is the expensive full-inventory
@@ -697,9 +762,13 @@ Engine.onStep = function(result)
       bredOffspringSeen[apiarySlot.bredOffspring] = apiarySlot.bredOffspring
     end
   end
-  local movesAfter = world._fake.stats.moves
-  pacedDelay(lastKnownMoves, movesAfter)
-  lastKnownMoves = movesAfter
+  if stepEnabled then
+    waitForStep()
+  else
+    local movesAfter = world._fake.stats.moves
+    pacedDelay(lastKnownMoves, movesAfter)
+    lastKnownMoves = movesAfter
+  end
 end
 
 -- See the ui-mode block above for why Start->Scan->Init only ever runs
