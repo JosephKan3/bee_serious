@@ -738,15 +738,35 @@ function M.depositToStorage(ctx)
       local role = isPrincess and "purePrincesses" or "pureDrones"
       local stackSize = stack.size or 1
 
-      if stack.pure then
-        local total = world.pureCensus[sp] or { purePrincesses = 0, pureDrones = 0 }
-        total[role] = total[role] + stackSize
-        world.pureCensus[sp] = total
-      else
-        -- hybrid: bump carrier counts for every allele it carries (V:/W:).
-        local carrierMap = isPrincess and world.carrierCensus or world.carrierDroneCensus
-        for _, allele in ipairs(stack.alleles or {}) do
-          carrierMap[allele] = (carrierMap[allele] or 0) + stackSize
+      -- BUG FIX (a THIRD instance of the same census class of bug --
+      -- see censusRemove's header note on the first two): this used to
+      -- increment pureCensus/carrierCensus/carrierDroneCensus
+      -- UNCONDITIONALLY, before checking whether either destination
+      -- store actually has room. If BOTH bank and working storage are
+      -- genuinely full, the stack stays in cargo (world.cargo[slot] is
+      -- never cleared below) -- but the census was already bumped as if
+      -- the deposit succeeded. Confirmed via a seeded reproduction: with
+      -- storage bloated by many separate size-1 princess slots (real
+      -- Forestry: princesses never stack), the SAME still-resident cargo
+      -- stack got re-counted on every single later `ins` call that
+      -- reached it again, without ever actually being deposited --
+      -- carrierCensus.Common climbing 0->1->1->1...->2 while genuinely
+      -- ZERO physical V:Common princesses existed anywhere once the one
+      -- real one was later consumed elsewhere. Fixed by moving the
+      -- increment to fire ONLY once a destination slot is actually
+      -- claimed (inside the `if dest then` branches below), symmetric
+      -- with every other census mutation in this file already being
+      -- tied to a real, successful store/removal.
+      local function creditDeposit(creditSize)
+        if stack.pure then
+          local total = world.pureCensus[sp] or { purePrincesses = 0, pureDrones = 0 }
+          total[role] = total[role] + creditSize
+          world.pureCensus[sp] = total
+        else
+          local carrierMap = isPrincess and world.carrierCensus or world.carrierDroneCensus
+          for _, allele in ipairs(stack.alleles or {}) do
+            carrierMap[allele] = (carrierMap[allele] or 0) + creditSize
+          end
         end
       end
 
@@ -807,6 +827,7 @@ function M.depositToStorage(ctx)
           bankSlots[dest] = bankPortion
           bankCensusEntry[role] = bankCensusEntry[role] + toBankSize
           world.bankCensus[sp] = bankCensusEntry
+          creditDeposit(toBankSize) -- census only counted once this genuinely succeeded
           toBank = toBank + 1
           deposited = deposited + 1
           -- Keep the persistent bank census-key index in sync incrementally
@@ -829,11 +850,17 @@ function M.depositToStorage(ctx)
           workingSlots[dest] = stack
           world.cargo[slot] = nil
           ctx.state.cargo[slot] = nil
+          creditDeposit(stack.size or 1) -- census only counted once this genuinely succeeded
           toWorking = toWorking + 1
           deposited = deposited + 1
           -- Same incremental sync for the working store's index.
           indexAdd(world.workingSlotsByKey, "working", dest, stack)
         end
+        -- else: BOTH stores are genuinely full -- the stack stays resident
+        -- in cargo, uncounted, exactly matching physical reality (no
+        -- deposit happened, so nothing should be tracked as deposited).
+        -- It will be retried on the NEXT depositToStorage call, same as a
+        -- real robot just carrying it around until room opens up.
       end
     end
   end
@@ -906,10 +933,21 @@ function M.discardSurplus(ctx)
     return true
   end
 
+  -- BUG FIX (same class as fetchJobParents'/restockFromStorage's own
+  -- censusRemove call -- this was the ONE remaining place a stack could
+  -- be permanently removed from the world without a matching census
+  -- decrement, confirmed via a seeded reproduction: a discarded hybrid
+  -- carrier's carrierCensus/carrierDroneCensus entry lingered forever,
+  -- eventually causing the exact same "phantom W:<species> stock the
+  -- scheduler trusts but fetchTrip can never actually find" deadlock
+  -- fixed elsewhere -- discardSurplus PHYSICALLY DESTROYS the stack
+  -- (unlike every other consumer, which moves it somewhere still
+  -- tracked), so it must decrement here or nowhere ever will).
   local discarded = 0
   for slot = 1, world.cargoSize do
     local stack = world.cargo[slot]
     if stack and isBankedHybrid(stack) then
+      censusRemove(world, stack)
       world.cargo[slot] = nil
       ctx.state.cargo[slot] = nil
       discarded = discarded + 1
@@ -1230,7 +1268,30 @@ function M.fetchJobParents(ctx)
   local spec = ctx.state.currentJobSpec
   if not spec then return "fetch_failed: no spec" end
 
-  local readsBank = ctx.state.currentJob and ctx.state.currentJob.type == "grow"
+  -- BUG FIX (this is what caused a species to deadlock PERMANENTLY the
+  -- moment its very first pure drone was bred, e.g. the reported
+  -- Common/Common drone sitting in bank with zero princesses): `convert`
+  -- (bpj's "haveV and h.pureDrones >= 1" branch, s1_scheduler_core.lua)
+  -- builds a species' OWN pure princess from a hybrid carrier princess
+  -- PLUS that SAME species' own pure drone (jobParentSpec's `dKey =
+  -- "D:" .. job.to` -- always the species itself, s1_parent_spec.lua) --
+  -- never a foreign parent, unlike mutate/fix/seedPrincess/seedDrone,
+  -- which really do spend ANOTHER species' surplus and must stay
+  -- bank-blind. depositToStorage banks a pure drone the moment its OWN
+  -- role shows room below reserve, with no idea whether the princess
+  -- side has anything yet -- so the very first pure drone bred for a
+  -- brand-new species routinely lands in bank before any princess
+  -- exists to pair with it. Since only `grow` could read bank before
+  -- this fix, that drone became invisible to the ONE job (`convert`)
+  -- that could actually use it to complete the very reserve it's
+  -- sitting in -- a real, confirmed 76/76 convert-fetch failure rate in
+  -- one traced run, with the apiary showing 100% progress forever
+  -- (workTicks frozen, never re-loaded). `convert` reading its OWN
+  -- species' bank drone isn't "spending reserve on someone else" the
+  -- way the other job types would be -- it's the one operation that
+  -- LEGITIMATELY completes that reserve, same as `grow` already could.
+  local jobType = ctx.state.currentJob and ctx.state.currentJob.type
+  local readsBank = jobType == "grow" or jobType == "convert"
   local workingKey = world._posKey(world.storagePositions[1].x, world.storagePositions[1].z)
   local bankKey = world._posKey(world.bankPositions[1].x, world.bankPositions[1].z)
 
