@@ -487,19 +487,24 @@ if uiEnabled then
   }
 
   -- Auto-detecting the REAL terminal size from a plain console
-  -- executable is fundamentally a best-effort guess on Windows (no
-  -- portable terminal-size API outside a genuine Win32 console, and
-  -- mintty/Git Bash actively lies via mode con -- see
-  -- ui_draw.lua's detectTermSize for the full story of what's tried and
-  -- why each can fail). If nothing worked, this GUESSES a traditional
-  -- 80x24 default rather than silently guessing something smaller --
-  -- printed here, BEFORE the screen clears, so a wrong guess is visible
-  -- and correctable via the "WxH" CLI arg instead of silently
-  -- truncating/wrapping content with no explanation.
+  -- executable is NOT ATTEMPTED at all (see ui_draw.lua's
+  -- detectTermSize for the full history of why: four different OS-
+  -- querying strategies each failed a DIFFERENT way on a real machine,
+  -- and every failure mode was an oversized/corrupted dashboard, never
+  -- an undersized one -- so guessing was actively harmful, not just
+  -- imprecise). This ALWAYS uses a small fixed default UNLESS the size
+  -- is given explicitly -- printed here, BEFORE the screen clears, with
+  -- the two ways to fix it for good: pass "WxH" every time, or export
+  -- COLUMNS/LINES once (e.g. Git Bash: add
+  -- `export COLUMNS LINES` to ~/.bashrc so your shell keeps them
+  -- updated on resize -- this sim then always uses the real value with
+  -- no flag needed).
   if not gridWidth and UIDraw.lastDetectionWasGuessed then
     print(string.format(
-      "note: could not auto-detect your real terminal size -- using a %dx%d default. " ..
-      "If the dashboard looks wrong, pass an explicit size, e.g.: lua sim/run.lua ui WxH (your real columns x rows).",
+      "note: using a fixed %dx%d dashboard size (terminal auto-detection is intentionally " ..
+      "disabled -- see sim/ui_draw.lua's detectTermSize). To match your real terminal: pass an " ..
+      "explicit size, e.g. `lua sim/run.lua ui WxH` (your real columns x rows), or run " ..
+      "`export COLUMNS LINES` once in your shell so it's detected automatically from now on.",
       width, height + 1))
     sleepSeconds(2)
   end

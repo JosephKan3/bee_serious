@@ -175,162 +175,52 @@ function M.clearRows(row, count, width)
   io.flush()
 end
 
--- Best-effort real terminal size. Tries, in order: $COLUMNS/$LINES env
--- vars (only ever set if a shell explicitly exports them -- neither
--- PowerShell nor Git Bash/MINGW64 does by default, verified directly),
--- then `stty size` (the REAL pty query -- correct under mintty/Git
--- Bash/MINGW64 -- see below), then, ONLY if nothing indicates a mintty-
--- style shell, Windows' own `mode con` (correct for a genuine Win32
--- console -- PowerShell/cmd.exe -- but ACTIVELY WRONG under mintty, see
--- isLikelyMintty's own note).
+-- Best-effort real terminal size.
 --
--- BUG FIX (second pass -- the first attempt still used `mode con` as a
--- blind fallback, which is WRONG under mintty, not just "less accurate"
--- -- confirmed by the user's own report: `stty size` apparently wasn't
--- resolving on their PATH either (no stty.exe bundled/discoverable in
--- their Git install's PATH setup), so detection silently fell through
--- to `mode con`'s WRONG 120-col phantom-console reading again, same
--- oversized/corrupted dashboard as before this file's first fix).
--- isLikelyMintty below detects the shell environment DIRECTLY (mintty/
--- Git Bash sets MSYSTEM, and/or a POSIX-style TERM, regardless of
--- whether stty itself is reachable) and REFUSES to trust mode con's
--- number there at all -- falling back to a small, safe, known-working
--- default instead of a confidently wrong large one. mode con is only
--- ever consulted when NEITHER stty succeeded NOR any mintty signal is
--- present (a genuine native Win32 console, where it's actually correct).
-local function isLikelyMintty()
-  return os.getenv("MSYSTEM") ~= nil or os.getenv("MSYSTEM_CHOST") ~= nil
-    or (os.getenv("TERM") or ""):match("^xterm") ~= nil
-    or (os.getenv("OSTYPE") or ""):match("^msys") ~= nil
-end
-
--- Tries one stty COMMAND (bare "stty", or a full "C:\...\stty.exe" path)
--- and parses its "rows cols" output. nil, nil on any failure (not
--- found, not a real tty, etc.) -- every caller just tries the next
--- candidate.
+-- HISTORY (why this is now deliberately simple, after four rounds of
+-- increasingly specific OS-querying heuristics -- `mode con`, `stty`
+-- (bare and full-path), MSYSTEM/TERM/OSTYPE shell-detection -- each of
+-- which failed a DIFFERENT way on the same real machine): a plain
+-- console-mode executable (this sim's own lua.exe, not a real terminal
+-- app) has NO reliable, portable way to ask Windows "what is the ACTUAL
+-- visible size of the terminal window I'm running inside" when that
+-- terminal is mintty (Git Bash/MINGW64) -- mintty is a PTY-emulating
+-- terminal, not a genuine Win32 console host, so Windows silently
+-- allocates the process its own separate HIDDEN phantom console with
+-- whatever default size Windows feels like (often 120x30, unrelated to
+-- mintty's real window) -- `mode con` reports THAT phantom buffer, not
+-- mintty's real one. `stty size` queries the real pty correctly in
+-- principle, but requires `stty.exe` to actually be reachable from a
+-- FRESH subprocess this sim's own io.popen spawns (not bash's own
+-- interactively-extended PATH) -- unreliable to locate in general.
+-- Detecting "is this mintty at all" via env vars (MSYSTEM/TERM/OSTYPE)
+-- ALSO proved unreliable -- confirmed directly: none of those are set
+-- on at least one real mintty session, so the detector silently voted
+-- "not mintty" and let the wrong mode con reading through anyway.
 --
--- BUG FIX: redirects stderr to Windows' own `NUL` device, not POSIX
--- `/dev/null` -- io.popen here spawns a Windows cmd.exe subprocess
--- (this sim runs under plain native lua.exe, not bash), which doesn't
--- understand `/dev/null` as a path at all: it tried to open a literal
--- file called `\dev\null`, failed, and printed "The system cannot find
--- the path specified." directly to the INHERITED stderr -- which is
--- this sim's own real terminal, not silently swallowed the way a
--- genuine redirect would be. That's exactly the two stray error lines
--- reported (once for the bare "stty" attempt below, once for
--- modeConSize's own now-fixed 2>NUL usage nearby -- this was the one
--- spot in this file that still used the wrong syntax).
-local function tryStty(cmd)
-  local ok, pipe = pcall(io.popen, cmd .. " size 2>NUL")
-  if not ok or not pipe then return nil, nil end
-  local out = pipe:read("*l")
-  pipe:close()
-  if not out then return nil, nil end
-  local lines, cols = out:match("^(%d+)%s+(%d+)$")
-  return tonumber(cols), tonumber(lines)
-end
-
--- BUG FIX (third pass): the bare "stty" command resolves fine INSIDE an
--- actual Git Bash session (mintty starts bash with its usr/bin already
--- on PATH), but this sim's own lua.exe is a plain native Windows
--- executable -- its io.popen spawns a FRESH cmd.exe subprocess, which
--- only inherits whatever's on the SYSTEM/user PATH, not bash's own
--- interactively-extended one. Confirmed directly on the user's own
--- machine: stty.exe genuinely exists at Git's usr/bin, but only
--- Git\cmd is on the system PATH -- so the bare "stty" command was
--- silently failing every time, quietly falling through past this
--- entirely (mode con was already correctly being skipped by
--- isLikelyMintty, so the previous fix "worked" in the sense of no
--- longer actively corrupting the screen -- but with NO real size
--- available at all, it fell all the way to the small, deliberately-safe
--- 60-col default, needlessly truncating a real, much wider terminal).
--- Fixed by ALSO trying stty.exe's full path directly, derived from
--- wherever "Git\cmd" or "Git\bin" is found on PATH (Git for Windows'
--- own consistent layout always has usr\bin as a sibling of cmd/bin),
--- plus the two standard install locations as a final hardcoded
--- fallback, before giving up and using the safe default.
-local function sttySize()
-  local w, h = tryStty("stty")
-  if w and h then return w, h end
-
-  local checked = {}
-  local function tryPath(path)
-    if checked[path] then return nil, nil end
-    checked[path] = true
-    local f = io.open(path, "rb")
-    if not f then return nil, nil end
-    f:close()
-    return tryStty('"' .. path .. '"')
-  end
-
-  for entry in (os.getenv("PATH") or ""):gmatch("[^;]+") do
-    local gitRoot = entry:match("^(.-)[\\/][Gg]it[\\/]cmd$") or entry:match("^(.-)[\\/][Gg]it[\\/]bin$")
-    if gitRoot then
-      w, h = tryPath(gitRoot .. "\\Git\\usr\\bin\\stty.exe")
-      if w and h then return w, h end
-    end
-  end
-
-  for _, guess in ipairs({
-    "C:\\Program Files\\Git\\usr\\bin\\stty.exe",
-    "C:\\Program Files (x86)\\Git\\usr\\bin\\stty.exe",
-  }) do
-    w, h = tryPath(guess)
-    if w and h then return w, h end
-  end
-
-  return nil, nil
-end
-
-local function modeConSize()
-  local ok, pipe = pcall(io.popen, "mode con 2>NUL")
-  if not ok or not pipe then return nil, nil end
-  local out = pipe:read("*a")
-  pipe:close()
-  if not out then return nil, nil end
-  local lines = tonumber(out:match("Lines:%s*(%d+)"))
-  local cols = tonumber(out:match("Columns:%s*(%d+)"))
-  return cols, lines
-end
-
+-- Given FOUR different silent-guessing strategies each failed
+-- differently, this now does the one thing that's actually reliable:
+-- trusts ONLY $COLUMNS/$LINES (an EXPLICIT value the user's shell chose
+-- to export -- see M.detectTermSize's own usage note below for how to
+-- set these), and otherwise uses a small, fixed, conservative default
+-- every time, with zero attempt to query the OS. A too-small dashboard
+-- just wastes some screen space (fully legible, nothing wraps); every
+-- oversized/corrupted report so far was from a WRONG large guess, never
+-- from this small default -- so "always guess small" is the only
+-- direction that's actually safe to guess at all.
 function M.detectTermSize(defaultW, defaultH)
   local w = tonumber(os.getenv("COLUMNS"))
   local h = tonumber(os.getenv("LINES"))
-  if not w or not h then
-    local sw, sh = sttySize()
-    w = w or sw
-    h = h or sh
-  end
-  -- mode con is only trustworthy on a genuine Win32 console -- never
-  -- consult it if the environment looks like mintty (stty already
-  -- failed to resolve the real size above in that case, e.g. stty.exe
-  -- not on this particular PATH), since its number would be actively
-  -- WRONG there, not just a fallback worth trying.
-  if (not w or not h) and not isLikelyMintty() then
-    local mw, mh = modeConSize()
-    w = w or mw
-    h = h or mh
-  end
-  -- SAFE DEFAULT: matches a typical terminal window's own default size
-  -- (80x24 is the traditional standard -- mintty, Windows Terminal, and
-  -- cmd.exe all default new windows to it) rather than guessing smaller.
-  -- Real auto-detection (above) proved unreliable across three different
-  -- approaches on at least one real machine (env vars unset; stty
-  -- unreachable/silently failing even when its exe was located directly;
-  -- mode con actively wrong under mintty) -- see M.lastDetection's own
-  -- note below on how to tell what actually happened and override it.
   local usedDefault = (w == nil or h == nil)
   w = w or defaultW or 80
   h = h or defaultH or 24
   h = h - 1 -- keep one row spare for the shell prompt on exit
   w = math.max(40, math.min(w, 200))
   h = math.max(12, math.min(h, 60))
-  -- Records what just happened (real detection vs. the guessed default)
-  -- so a caller (sim/run.lua's startup banner) can tell the user exactly
-  -- what size was used and that "WxH" is available to override it if
-  -- it's wrong -- auto-detection is fundamentally a best-effort guess
-  -- from a plain console executable (no real terminal API on Windows
-  -- outside a genuine Win32 console), not something to trust silently.
+  -- Records whether $COLUMNS/$LINES were actually found, vs. the fixed
+  -- default was used -- sim/run.lua's startup banner uses this to tell
+  -- the user exactly what happened and how to fix it (pass "WxH", or
+  -- export COLUMNS/LINES themselves) instead of silently guessing.
   M.lastDetectionWasGuessed = usedDefault
   return w, h
 end
