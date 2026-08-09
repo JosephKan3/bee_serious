@@ -216,6 +216,31 @@ end
 -- `showTraits` is true (cargo/storage always; an apiary's own princess/
 -- drone slots specifically, but not its raw output slots — matches
 -- legacy's own convention).
+-- Real active/inactive species-name PAIR for a stack, e.g. "Meadows/Meadows"
+-- for a pure bee or "Meadows/Forest" for a hybrid -- not just the single
+-- active species name a plain summary shows. Prefers the REAL raw
+-- genotype (stack._genotype.species.active/.inactive -- genetics_core's
+-- shape, always present on both alleles even for a pure bee, since a
+-- pure bee's active and inactive alleles are simply the same species)
+-- when available, since that's the actual source of truth; falls back to
+-- stack.species/stack.alleles (the simpler summary shape used before a
+-- bee has a real genotype attached, or for a hand-seeded stack in a
+-- test/harness) only if _genotype is missing.
+local function speciesAllelePair(stack)
+  local g = stack._genotype
+  local speciesAlleles = g and g.species
+  if speciesAlleles and speciesAlleles.active and speciesAlleles.inactive then
+    local activeName = type(speciesAlleles.active) == "table" and speciesAlleles.active.name or speciesAlleles.active
+    local inactiveName = type(speciesAlleles.inactive) == "table" and speciesAlleles.inactive.name or speciesAlleles.inactive
+    if activeName and inactiveName then return activeName, inactiveName end
+  end
+  if stack.alleles and stack.alleles[1] and stack.alleles[2] then
+    return stack.alleles[1], stack.alleles[2]
+  end
+  local plain = stack.species or (stack.alleles and stack.alleles[1])
+  return plain, plain
+end
+
 function M.verboseStackSegments(stack, showTraits, targetSpecies)
   if not stack then return { { text = "empty", color = M.COLORS.default } } end
 
@@ -228,9 +253,16 @@ function M.verboseStackSegments(stack, showTraits, targetSpecies)
   local segments = { { text = stack.name or "?", color = nameColor } }
 
   if stack.species ~= nil or stack.alleles ~= nil then
-    local speciesName = stack.species or (stack.alleles and stack.alleles[1]) or "?"
+    -- Shows the REAL active/inactive PAIR (e.g. "Meadows/Meadows" pure,
+    -- "Meadows/Forest" hybrid), not just the single active species name
+    -- -- a bee's genome always carries two alleles for species, same as
+    -- every other trait; showing only one hid which species a hybrid was
+    -- actually carrying as its recessive/inactive allele.
+    local activeName, inactiveName = speciesAllelePair(stack)
+    local pairText = (activeName and inactiveName) and (activeName .. "/" .. inactiveName)
+      or activeName or inactiveName or "?"
     table.insert(segments, {
-      text = string.format(" x%s (%s)", tostring(stack.size or 1), speciesName),
+      text = string.format(" x%s (%s)", tostring(stack.size or 1), pairText),
       color = M.COLORS.default,
     })
     if showTraits then

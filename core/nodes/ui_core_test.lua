@@ -333,8 +333,23 @@ do
 
   local joined = ""
   for _, s in ipairs(segs) do joined = joined .. s.text end
-  check("verboseStackSegments includes the species name and size", joined:find("x1 %(Forest%)") ~= nil, joined)
+  -- A PURE bee's active/inactive species alleles are the same name --
+  -- shows the real "Forest/Forest" pair, not just a single "Forest" (see
+  -- verboseStackSegments' own header note on why the full pair is shown
+  -- for every bee, not just hybrids).
+  check("verboseStackSegments includes the species allele pair and size",
+    joined:find("x1 %(Forest/Forest%)") ~= nil, joined)
   check("verboseStackSegments with showTraits=true includes the trait braces", joined:find("{") and joined:find("}"))
+end
+
+do
+  local stack = { name = "forestry:bee_drone", species = "Common", pure = false, size = 1,
+    _genotype = { species = { active = { name = "Common" }, inactive = { name = "Forest" } } } }
+  local segs = UI.verboseStackSegments(stack, true, nil)
+  local joined = ""
+  for _, s in ipairs(segs) do joined = joined .. s.text end
+  check("verboseStackSegments shows a HYBRID's real active/inactive pair, not just the active species",
+    joined:find("x1 %(Common/Forest%)") ~= nil, joined)
 end
 
 do
