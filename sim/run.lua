@@ -538,14 +538,33 @@ if uiEnabled then
     -- header note: "Built into the SAME redraw as the dashboard above,
     -- right below its last row -- not separate scrolling print() text,
     -- which would corrupt the dashboard's fixed-position writes").
+    --
+    -- Clipped to VERBOSE_WIDTH, NOT the dashboard's own `width` -- the
+    -- two are otherwise independent (verbose lines are their own rows
+    -- below the box, never sharing a row with the map/panel), so there
+    -- was never a real reason to force them to the same size. Keeping
+    -- the dashboard box itself small/fixed (per the previous fix -- a
+    -- too-large BOX actively wraps and corrupts itself) while still
+    -- clipping verbose content to only 80 chars was needlessly cutting
+    -- off full genotype dumps (e.g. "fert=bb,life=bb,...") that easily
+    -- run past 100 characters, even on a real terminal with plenty of
+    -- room to show them. VERBOSE_WIDTH is deliberately more generous
+    -- (160) since it's just being clipped defensively against runaway
+    -- content, not sized to actually match any real terminal -- a
+    -- narrower real terminal will still wrap this in the normal way
+    -- terminals handle long lines (unlike the fixed-position dashboard
+    -- BOX, which corrupts itself on wrap since it's redrawn in place;
+    -- these verbose lines are only ever written once per redraw, never
+    -- overlapping their own wrapped continuation).
     if verboseEnabled then
       local lines = buildWorldDump()
       local startRow = height + 2 -- one blank row of separation below the frame
+      local VERBOSE_WIDTH = 160
       for i, segments in ipairs(lines) do
-        UIDraw.setSegmentsAt(startRow + i - 1, 1, segments, width)
+        UIDraw.setSegmentsAt(startRow + i - 1, 1, segments, VERBOSE_WIDTH)
       end
       if #lines < lastVerboseLineCount then
-        UIDraw.clearRows(startRow + #lines, lastVerboseLineCount - #lines, width)
+        UIDraw.clearRows(startRow + #lines, lastVerboseLineCount - #lines, VERBOSE_WIDTH)
       end
       lastVerboseLineCount = #lines
       io.flush()
