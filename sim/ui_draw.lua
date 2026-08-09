@@ -178,29 +178,32 @@ end
 -- Best-effort real terminal size. Tries, in order: $COLUMNS/$LINES env
 -- vars (only ever set if a shell explicitly exports them -- neither
 -- PowerShell nor Git Bash/MINGW64 does by default, verified directly),
--- then `stty size` (the REAL pty query -- this is the tool that
--- actually works correctly under a mintty/Git Bash/MINGW64 terminal, see
--- below), then Windows' own `mode con` (works for a genuine Win32
--- console -- PowerShell/cmd.exe -- but NOT for mintty).
+-- then `stty size` (the REAL pty query -- correct under mintty/Git
+-- Bash/MINGW64 -- see below), then, ONLY if nothing indicates a mintty-
+-- style shell, Windows' own `mode con` (correct for a genuine Win32
+-- console -- PowerShell/cmd.exe -- but ACTIVELY WRONG under mintty, see
+-- isLikelyMintty's own note).
 --
--- BUG FIX: `mode con` alone is WRONG for mintty (Git Bash/MINGW64,
--- confirmed by the user's own report: a 120-col `mode con` reading
--- against an actually much narrower visible mintty window, producing a
--- dashboard far wider than the real terminal that wrapped/corrupted
--- itself). mintty is a PTY-EMULATING terminal, not a real Win32 console
--- host -- a plain console-mode executable (this sim's `lua.exe`) run
--- under it still gets silently allocated a HIDDEN, separate phantom
--- Win32 console by the OS (since there's no real conhost.exe backing
--- mintty), and `mode con`/GetConsoleScreenBufferInfo report THAT hidden
--- buffer's size, not the actual visible mintty window -- the exact
--- mismatch that produced the garbled/wrapped output. `stty size`
--- instead queries the REAL pty device mintty provides directly, so it's
--- correct there -- and it's also what legacy's own Sim.detectTermSize
--- effectively relies on via POSIX `tput` (`stty` is this platform's
--- directly-equivalent tool, since `tput cols`/`tput lines` themselves
--- aren't available in Git Bash's minimal toolset the way `stty` is).
--- `mode con` is kept as the LAST fallback, for a genuine Win32 console
--- (PowerShell/cmd.exe) where stty isn't on PATH at all.
+-- BUG FIX (second pass -- the first attempt still used `mode con` as a
+-- blind fallback, which is WRONG under mintty, not just "less accurate"
+-- -- confirmed by the user's own report: `stty size` apparently wasn't
+-- resolving on their PATH either (no stty.exe bundled/discoverable in
+-- their Git install's PATH setup), so detection silently fell through
+-- to `mode con`'s WRONG 120-col phantom-console reading again, same
+-- oversized/corrupted dashboard as before this file's first fix).
+-- isLikelyMintty below detects the shell environment DIRECTLY (mintty/
+-- Git Bash sets MSYSTEM, and/or a POSIX-style TERM, regardless of
+-- whether stty itself is reachable) and REFUSES to trust mode con's
+-- number there at all -- falling back to a small, safe, known-working
+-- default instead of a confidently wrong large one. mode con is only
+-- ever consulted when NEITHER stty succeeded NOR any mintty signal is
+-- present (a genuine native Win32 console, where it's actually correct).
+local function isLikelyMintty()
+  return os.getenv("MSYSTEM") ~= nil or os.getenv("MSYSTEM_CHOST") ~= nil
+    or (os.getenv("TERM") or ""):match("^xterm") ~= nil
+    or (os.getenv("OSTYPE") or ""):match("^msys") ~= nil
+end
+
 local function sttySize()
   local ok, pipe = pcall(io.popen, "stty size 2>/dev/null")
   if not ok or not pipe then return nil, nil end
@@ -230,13 +233,23 @@ function M.detectTermSize(defaultW, defaultH)
     w = w or sw
     h = h or sh
   end
-  if not w or not h then
+  -- mode con is only trustworthy on a genuine Win32 console -- never
+  -- consult it if the environment looks like mintty (stty already
+  -- failed to resolve the real size above in that case, e.g. stty.exe
+  -- not on this particular PATH), since its number would be actively
+  -- WRONG there, not just a fallback worth trying.
+  if (not w or not h) and not isLikelyMintty() then
     local mw, mh = modeConSize()
     w = w or mw
     h = h or mh
   end
-  w = w or defaultW or 70
-  h = h or defaultH or 22
+  -- SAFE DEFAULT, deliberately conservative (well below any realistic
+  -- terminal) rather than legacy's own larger 60x18 -- a too-small
+  -- dashboard just wastes some screen space, but a too-LARGE one (this
+  -- whole bug's actual failure mode) actively corrupts itself by
+  -- wrapping past the real terminal's right edge.
+  w = w or defaultW or 60
+  h = h or defaultH or 20
   h = h - 1 -- keep one row spare for the shell prompt on exit
   w = math.max(40, math.min(w, 200))
   h = math.max(12, math.min(h, 60))
