@@ -208,8 +208,20 @@ end
 -- and parses its "rows cols" output. nil, nil on any failure (not
 -- found, not a real tty, etc.) -- every caller just tries the next
 -- candidate.
+--
+-- BUG FIX: redirects stderr to Windows' own `NUL` device, not POSIX
+-- `/dev/null` -- io.popen here spawns a Windows cmd.exe subprocess
+-- (this sim runs under plain native lua.exe, not bash), which doesn't
+-- understand `/dev/null` as a path at all: it tried to open a literal
+-- file called `\dev\null`, failed, and printed "The system cannot find
+-- the path specified." directly to the INHERITED stderr -- which is
+-- this sim's own real terminal, not silently swallowed the way a
+-- genuine redirect would be. That's exactly the two stray error lines
+-- reported (once for the bare "stty" attempt below, once for
+-- modeConSize's own now-fixed 2>NUL usage nearby -- this was the one
+-- spot in this file that still used the wrong syntax).
 local function tryStty(cmd)
-  local ok, pipe = pcall(io.popen, cmd .. " size 2>/dev/null")
+  local ok, pipe = pcall(io.popen, cmd .. " size 2>NUL")
   if not ok or not pipe then return nil, nil end
   local out = pipe:read("*l")
   pipe:close()
