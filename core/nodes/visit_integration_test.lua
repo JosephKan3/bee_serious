@@ -55,8 +55,11 @@ do
   })
 
   local r1 = Engine.step(ctx, "ex")
-  check("scenario1: ex extracts the princess into cargo", ctx.state.cargo[1] ~= nil,
-    "cargo=" .. tostring(ctx.state.cargo[1]))
+  -- Lands in slot 2, NOT slot 1 -- cargo slot 1 is reserved for honey (see
+  -- fake_world.lua's HONEY_SLOT/firstFreeCargoSlot), so every other cargo
+  -- placement skips it.
+  check("scenario1: ex extracts the princess into cargo", ctx.state.cargo[2] ~= nil,
+    "cargo=" .. tostring(ctx.state.cargo[2]))
   check("scenario1: ex->newb next (cargo not full)", r1.next == "newb")
 
   local r2 = Engine.step(ctx, r1.next)
@@ -74,18 +77,28 @@ end
 
 do
   freshVisit()
-  local world = FakeWorld.newBackend({ cargoSize = 4, honeyPerRefuel = 10 })
-  local ctx = Context.new(world, { cargoSize = 4, cargo = {}, honeyCount = 0,
+  -- cargoSize bumped from 4 -- honey now occupies a real slot (slot 1) once
+  -- refueled below, which itself counts toward cargo pressure (a real
+  -- physical item, same as any other stack) -- a too-small cargoSize would
+  -- make "room to spare" no longer hold once honey lands, which isn't what
+  -- this scenario is testing.
+  local world = FakeWorld.newBackend({ cargoSize = 6, honeyPerRefuel = 10 })
+  local ctx = Context.new(world, { cargoSize = 6, cargo = {}, honeyCount = 0,
     config = { minFreeSlotsBeforeDiscard = 3 } })
-  seedCargo(world, ctx, { [1] = { name = "forestry:bee_princess", species = "Forest", pure = false } })
+  -- Slot 2, not 1 -- slot 1 is reserved for honey (see scenario1's own note).
+  seedCargo(world, ctx, { [2] = { name = "forestry:bee_princess", species = "Forest", pure = false } })
 
   local rHoney = Engine.step(ctx, "honey")
   check("scenario2: refuel raised honeyCount", ctx.state.honeyCount == 10,
     "honeyCount=" .. tostring(ctx.state.honeyCount))
   check("scenario2: honey is a leaf (no next)", rHoney.next == nil)
+  -- Refueling deposits a REAL honey stack into cargo slot 1 (see
+  -- refuelFromHoneyBarrel's own header note) -- not just an abstract counter.
+  check("scenario2: honey refuel deposited a real stack in cargo slot 1",
+    ctx.state.cargo[1] ~= nil and ctx.state.cargo[1].name == "forestry:honey_drop")
 
   local rNewb = Engine.step(ctx, "newb")
-  check("scenario2: newb analyzed the pending bee", ctx.state.cargo[1].analyzed == true)
+  check("scenario2: newb analyzed the pending bee", ctx.state.cargo[2].analyzed == true)
   check("scenario2: honeyCount decremented by one analyze", ctx.state.honeyCount == 9)
   check("scenario2: newb now rests (room to spare, no pressure)", rNewb.next == nil)
 end

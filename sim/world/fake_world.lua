@@ -220,9 +220,21 @@ function M.new(opts)
     pureCensus = opts.pureCensus or {},
     carrierCensus = opts.carrierCensus or {}, -- carrier PRINCESSES (V:)
     carrierDroneCensus = opts.carrierDroneCensus or {}, -- carrier DRONES (W:)
-    -- Honey barrel: robot's own analyze-fuel refill source (legacy restockHoney).
+    -- Honey barrel: robot's own analyze-fuel refill source (legacy
+    -- restockHoney, bee_keeper_manager.lua:2841 -- "flies to a honey
+    -- source... pulls a full stack back into config.honeySlot"). Per this
+    -- project's own sim-fidelity scope, honey storage slot 1 is modeled
+    -- as an INFINITE source (honeyRemaining is never decremented -- see
+    -- refuelFromHoneyBarrel below): a real base always keeps a Honey
+    -- Generator/apiary output topping up the barrel faster than one
+    -- robot's own analyze-fuel usage could ever plausibly drain it, so
+    -- there's no real scenario this project cares about simulating where
+    -- the barrel itself runs dry -- what actually matters (and IS
+    -- modeled with real cost) is that refueling still costs a real walk
+    -- + a real slot-query every time the robot's OWN cargo-side reserve
+    -- (ctx.state.honeyCount) runs low, exactly like a real trip for a
+    -- finite resource would.
     honeyBarrel = { x = opts.honeyBarrelX or -3, z = opts.honeyBarrelZ or 0 },
-    honeyRemaining = opts.honeyRemaining or 640,
     honeyPerRefuel = opts.honeyPerRefuel or 64,
     -- config surfaced into ctx.state.config by the harness; kept on world too
     -- so a test can seed it in one place.
@@ -460,6 +472,20 @@ end
 function M.initializeInventory(ctx)
   local world = ctx.world._fake
   ctx.state.cargo = {}
+  -- BUG FIX: ctx.state.cargoSize was NEVER set anywhere in the real
+  -- integration path (only ever hand-set directly by visit_guards_test.lua's
+  -- own unit-test fixtures) -- visit_guards.lua's cargoFreeSlots does
+  -- `local size = ctx.state.cargoSize or 0`, so it silently always fell to
+  -- the `or 0` branch, making cargoFreeSlots permanently NEGATIVE
+  -- (0 - occupied) and isCargoFull/isWorkingPressured permanently TRUE
+  -- regardless of real cargo occupancy -- confirmed directly via a live
+  -- trace: `ins` (depositToStorage) fired on every single VISIT pass even
+  -- with 11-16 of 16 cargo slots still free, exactly the reported "jumps to
+  -- dump things into storage" behavior instead of only depositing once
+  -- cargo actually needs emptying. Set here, once, from the real world's
+  -- own cargoSize -- the single source of truth every guard should have
+  -- been reading against all along.
+  ctx.state.cargoSize = world.cargoSize
   local occupied = 0
   for slot = 1, world.cargoSize do
     world.stats.slotQueries = world.stats.slotQueries + 1
@@ -568,6 +594,33 @@ function M.scanAllStorage(ctx)
     #world.storagePositions + #world.bankPositions, totalOccupied, totalSlots)
 end
 
+-- ---------------------------------------------------------------------
+-- VISIT subgraph methods (ex / ins / newb / honey / disc) -- see
+-- core/nodes/visit.lua and core/world/interface.md.
+-- ---------------------------------------------------------------------
+
+local function firstFreeSlot(map, size)
+  for slot = 1, size do
+    if not map[slot] then return slot end
+  end
+  return nil
+end
+
+-- Cargo slot 1 is RESERVED for honey (see refuelFromHoneyBarrel/
+-- scanNewBees' own header notes -- honey is modeled as a real physical
+-- item there, matching legacy's own dedicated config.honeySlot
+-- convention), so every OTHER cargo placement (harvested bee products,
+-- fetched parents, imprint offspring, etc.) must skip it -- otherwise a
+-- bee could land in slot 1 before honey ever gets deposited there, and
+-- refuelFromHoneyBarrel would silently clobber it.
+local HONEY_SLOT = 1
+local function firstFreeCargoSlot(world)
+  for slot = 1, world.cargoSize do
+    if slot ~= HONEY_SLOT and not world.cargo[slot] then return slot end
+  end
+  return nil
+end
+
 -- ctx.world.visitAllApiaries(ctx) -- visits every apiary once: extracts any
 -- output into cargo (first free slot), tops up honey if reported empty (not
 -- modeled yet -- always "not needed" until honey is wired into this fake
@@ -576,13 +629,6 @@ function M.visitAllApiaries(ctx)
   local world = ctx.world._fake
   ctx.state.apiaries = {}
   local extracted = 0
-
-  local function firstFreeCargoSlot()
-    for slot = 1, world.cargoSize do
-      if not world.cargo[slot] then return slot end
-    end
-    return nil
-  end
 
   -- Real proximity-ordered walk between apiaries (mirrors Nav.orderByProximity,
   -- bee_keeper_nav.lua:229), not a flat "+1 per apiary" placeholder.
@@ -593,7 +639,7 @@ function M.visitAllApiaries(ctx)
 
     for _, item in ipairs(a.output) do
       world.stats.slotQueries = world.stats.slotQueries + 1 -- inspecting the output slot
-      local dest = firstFreeCargoSlot()
+      local dest = firstFreeCargoSlot(world) -- module-level helper, honey-slot-aware -- see its own header note
       if dest then
         world.cargo[dest] = item
         ctx.state.cargo[dest] = item
@@ -607,18 +653,6 @@ function M.visitAllApiaries(ctx)
 
   return string.format("visited %d apiary(ies), extracted %d item(s)",
     #world.apiaries, extracted)
-end
-
--- ---------------------------------------------------------------------
--- VISIT subgraph methods (ex / ins / newb / honey / disc) -- see
--- core/nodes/visit.lua and core/world/interface.md.
--- ---------------------------------------------------------------------
-
-local function firstFreeSlot(map, size)
-  for slot = 1, size do
-    if not map[slot] then return slot end
-  end
-  return nil
 end
 
 -- Forward-declared: defined near enqueueBreedingJob (needs
@@ -669,7 +703,7 @@ function M.extractInputOutputBees(ctx)
   if occ and occ.products then
     for slot, stack in pairs(occ.products) do
       world.stats.slotQueries = world.stats.slotQueries + 1 -- inspecting the product slot
-      local dest = firstFreeSlot(world.cargo, world.cargoSize)
+      local dest = firstFreeCargoSlot(world)
       if dest then
         world.cargo[dest] = stack
         ctx.state.cargo[dest] = stack
@@ -683,7 +717,7 @@ function M.extractInputOutputBees(ctx)
   -- convention) still honors a hand-set site.output array.
   for _, item in ipairs(site.output or {}) do
     world.stats.slotQueries = world.stats.slotQueries + 1
-    local dest = firstFreeSlot(world.cargo, world.cargoSize)
+    local dest = firstFreeCargoSlot(world)
     if dest then
       world.cargo[dest] = item
       ctx.state.cargo[dest] = item
@@ -868,10 +902,26 @@ function M.depositToStorage(ctx)
   return string.format("deposited %d (bank=%d, working=%d)", deposited, toBank, toWorking)
 end
 
--- ctx.world.scanNewBees(ctx) -- ported from legacy analyzeWorkingSlots.
--- "Analyzes" any un-analyzed cargo bee (marks it .analyzed = true), one
--- world.honeyRemaining^H^H^H ctx.state.honeyCount unit spent per bee. Does
--- NOT travel or query storage -- purely a cargo-local + honeyCount op.
+-- ctx.world.scanNewBees(ctx) -- ported from legacy analyzeWorkingSlots
+-- (bee_keeper_manager.lua:2925-2985): identifies ("analyzes") every
+-- un-analyzed cargo bee, one real honey unit spent per bee -- matching
+-- real Forestry, where beekeeper.analyze() is what makes an unknown
+-- bee's alleles/species actually readable at all, and (per this project's
+-- own real-hardware note in the same legacy function) an ANALYZED and
+-- an UNANALYZED bee never stack together even with identical alleles --
+-- confirmed already correct here: consolidateCargo's own `matches`
+-- compares `a.analyzed == b.analyzed`, so this function marking a stack
+-- analyzed is also what lets it start merging with other already-
+-- analyzed matching stacks (via the next consolidateCargo pass), not
+-- just a display-only flag.
+--
+-- Does NOT travel or query storage itself -- purely a cargo-local op
+-- (the honey ITSELF is a real physical cargo item, ctx.state.honeyCount
+-- unit == ctx.state.cargo[HONEY_SLOT]'s stack size, see
+-- refuelFromHoneyBarrel's own header note on why honey is modeled as a
+-- real occupied slot, not just an abstract counter). HONEY_SLOT itself
+-- is declared earlier, alongside firstFreeCargoSlot (both need to be in
+-- scope before this file's very first cargo-placement call site).
 function M.scanNewBees(ctx)
   local world = ctx.world._fake
   ctx.state.honeyCount = ctx.state.honeyCount or 0
@@ -879,10 +929,18 @@ function M.scanNewBees(ctx)
 
   for slot = 1, world.cargoSize do
     local stack = world.cargo[slot]
-    if stack and not stack.analyzed then
+    if stack and slot ~= HONEY_SLOT and not stack.analyzed then
       if ctx.state.honeyCount <= 0 then break end -- out of analyze fuel this pass
       stack.analyzed = true
       ctx.state.honeyCount = ctx.state.honeyCount - 1
+      -- Keep the physical honey stack's own size in sync with the
+      -- running count it's tracking, exactly like any other real
+      -- consumed-per-use cargo item (matches legacy's own
+      -- `beekeeper().analyze(honeySlot)` -- the item ITSELF is what's
+      -- consumed, config.honeyCount is just this sim's/that sim's
+      -- tracked mirror of the real slot).
+      local honeyStack = world.cargo[HONEY_SLOT]
+      if honeyStack then honeyStack.size = ctx.state.honeyCount end
       analyzed = analyzed + 1
     end
   end
@@ -890,23 +948,42 @@ function M.scanNewBees(ctx)
   return string.format("analyzed %d bee(s), honeyCount now %d", analyzed, ctx.state.honeyCount)
 end
 
--- ctx.world.refuelFromHoneyBarrel(ctx) -- ported from legacy restockHoney.
--- Tops ctx.state.honeyCount up from the honey barrel (one move + one slot
--- scan, per the cost model -- no free remote refill).
+-- ctx.world.refuelFromHoneyBarrel(ctx) -- ported from legacy restockHoney
+-- (bee_keeper_manager.lua:2841-2923): "flies to a honey source... pulls
+-- a full stack back into config.honeySlot specifically" -- modeled here
+-- as a real physical cargo item in HONEY_SLOT (slot 1), not an abstract
+-- counter, matching the request that honey be a real slot-1 stack a
+-- fresh scanNewBees pass can see and stack against.
+--
+-- The BARREL SOURCE ITSELF is modeled as INFINITE (per this project's
+-- own sim-fidelity scope -- see world.honeyBarrel's header note: no
+-- real scenario this project cares about simulating has the barrel
+-- genuinely running dry). What DOES cost real, uncapped resources every
+-- time -- exactly like fetching any other real physical stock -- is the
+-- WALK there and the SLOT QUERY, so this still isn't a free/instant
+-- refuel.
 function M.refuelFromHoneyBarrel(ctx)
   local world = ctx.world._fake
   walkTo(world, world.honeyBarrel.x, world.honeyBarrel.z) -- real walk to the barrel
   world.stats.slotQueries = world.stats.slotQueries + 1 -- scan the barrel slot
 
-  if world.honeyRemaining <= 0 then
-    return "refuel_failed: barrel empty"
-  end
-
-  local amount = math.min(world.honeyPerRefuel, world.honeyRemaining)
-  world.honeyRemaining = world.honeyRemaining - amount
+  local amount = world.honeyPerRefuel
   ctx.state.honeyCount = (ctx.state.honeyCount or 0) + amount
 
-  return string.format("refueled %d honey (barrel has %d left)", amount, world.honeyRemaining)
+  -- Deposits a REAL stack into cargo slot 1 (merging with whatever
+  -- honey, if any, is already resident there -- matches legacy's own
+  -- "landing restocked honey in config.honeySlot, merging with
+  -- whatever's already there" convention).
+  local existing = world.cargo[HONEY_SLOT]
+  if existing and existing.name == "forestry:honey_drop" then
+    existing.size = (existing.size or 0) + amount
+  else
+    local honeyStack = { name = "forestry:honey_drop", size = amount }
+    world.cargo[HONEY_SLOT] = honeyStack
+    ctx.state.cargo[HONEY_SLOT] = honeyStack
+  end
+
+  return string.format("refueled %d honey (barrel has infinite supply)", amount)
 end
 
 -- ctx.world.discardSurplus(ctx) -- ported from legacy dumpDiscards /
@@ -1366,7 +1443,7 @@ function M.fetchJobParents(ctx)
     elseif entry.pos == "bank" then
       walkTo(world, world.bankPositions[1].x, world.bankPositions[1].z)
     end
-    local dest = firstFreeSlot(world.cargo, world.cargoSize)
+    local dest = firstFreeCargoSlot(world)
     if dest and entry.stack then
       if entry.pos == "working" then
         world.storageSlots[workingKey][entry.slot] = nil
@@ -1799,7 +1876,7 @@ function M.enqueueBreedingJob(ctx)
     local offspringStack = rawGenotypeToStack(offspringRaw, true)
 
     local slot = { imprint = { princess = ctx.state.imprintPrincess, drone = ctx.state.imprintDrone } }
-    local dest = firstFreeSlot(world.cargo, world.cargoSize)
+    local dest = firstFreeCargoSlot(world)
     if dest then
       world.cargo[dest] = offspringStack
       ctx.state.cargo[dest] = offspringStack
@@ -2066,7 +2143,7 @@ function M.restockFromStorage(ctx)
     world.stats.slotQueries = world.stats.slotQueries + 1
     local stack = workingSlots[slot]
     if stack then
-      local dest = firstFreeSlot(world.cargo, world.cargoSize)
+      local dest = firstFreeCargoSlot(world)
       if not dest then break end
       world.cargo[dest] = stack
       ctx.state.cargo[dest] = stack
