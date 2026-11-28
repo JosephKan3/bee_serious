@@ -221,7 +221,12 @@ Minecraft backend is a drop-in with the same method names, no node changes.
 - `mc/world/robot_world.lua` implements the same contract as
   `fake_world.lua` by **delegating to the legacy hardware functions**
   already deployed on the robot (they encode hard-won quirks: product
-  slots 3..N, drawer side, per-slot costs). It never re-implements I/O.
+  slots 3..N, drawer side, per-slot costs). Exception: **storage**. All
+  chest reads/writes go through `mc/world/storage_cache.lua`, one slot map
+  read once at Scan and kept current from the robot's own moves (each
+  confirmed by one read; a mismatch re-reads that chest). The census and
+  fetch index derive from it. `mc/run ... nocache` falls back to legacy's
+  storage calls.
 - Coverage v1: Start/Scan/Init, the whole VISIT subgraph except
   `discardSurplus`, Cycle's bookkeeping, and the **traitmax climb**
   (T7/Climb/S1 incl. real fetch + apiary load). Planning reuses legacy's
@@ -231,8 +236,7 @@ Minecraft backend is a drop-in with the same method names, no node changes.
   the rest one method at a time, each checked in-game with
   `tools/world/dumpstate.lua` before and after.
 - Known v1 simplifications: Enq1 takes the FIRST matching cargo
-  princess/drone (legacy ranks by purity / `BB.selectBestDrone`); no
-  special-condition gate for mutate jobs yet.
+  princess/drone (legacy ranks by purity / `BB.selectBestDrone`).
 - Nav is dead reckoning relative to the robot's facing at startup: the
   robot must start on the Charger facing the way it faced during the setup
   scan (west in the test pen). See `docs/mc_controls.md`.

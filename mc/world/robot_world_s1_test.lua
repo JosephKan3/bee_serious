@@ -107,8 +107,16 @@ local nav = {
 }
 local function here() return (navAt.x == STORE.x and navAt.z == STORE.z) and store
   or ((navAt.x == site.x and navAt.z == site.z) and apiary) or {} end
+local CACHE = rawget(_G, "RW_S1_CACHE") == true
 local ic = {
   getStackInInternalSlot = function(s) return cargo[s] end,
+  getInventorySize = function() return (navAt.x == STORE.x and navAt.z == STORE.z) and 125 or 12 end,
+  dropIntoSlot = function(_, s)
+    local inv = here()
+    if inv[s] or not cargo[selected] then return false end
+    inv[s], cargo[selected] = cargo[selected], nil
+    return true
+  end,
   getStackInSlot = function(_, s) return here()[s] end,
   suckFromSlot = function(_, s, n)
     local inv = here(); local st = inv[s]
@@ -142,7 +150,14 @@ local world = RW.new({
   legacy = legacy, nav = nav, config = config, ic = ic, robotLib = robotLib,
   beekeeper = beekeeper, sides = { down = 0 },
   traitmax = require("bee_traitmax"), traitCfg = require("bee_trait_config"),
+  storageCache = CACHE,
+  classify = CACHE and function(st)
+    if not st.sp then return nil end
+    return { species = st.sp, role = st.role == "Princess" and "princess" or "drone", pure = true,
+             alleles = { [st.sp] = true }, size = st.size }
+  end or nil,
 })
+print(CACHE and "-- mode: STORAGE CACHE" or "-- mode: legacy storage calls")
 local ctx = Context.new(world, { config = {} })
 
 -- --------------------------------------------------------------- run
@@ -230,5 +245,18 @@ check("harvesting that site clears the pending queen", ctx.state.pendingGrowQuee
 cen = RW.refreshCensus(ctx)
 check("...and the census stops counting it", (cen.summary.Cultivated or { purePrincesses = 0 }).purePrincesses == 0)
 
+if CACHE then
+  local st = RW._storage(ctx)
+  check("cache mode: one full chest read at Scan, then only targeted reads",
+    st and st.stats.rescans == 0 and st.stats.reads <= 125 + 10, st and tostring(st.stats.reads))
+  check("cache mode: the map tracks the fetch (chest no longer shows the pulled princess)",
+    st and (function()
+      local n = 0
+      for _, v in pairs(st.stores[1].slots) do if v and v.role == "Princess" then n = n + 1 end end
+      local real = 0
+      for _, v in pairs(store) do if v.role == "Princess" then real = real + 1 end end
+      return n == real
+    end)())
+end
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

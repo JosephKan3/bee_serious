@@ -16,6 +16,8 @@
                            Mutations needing a special condition are
                            DEFERRED (logged); add "interactive" as a 3rd
                            arg for legacy's beep-and-wait instead.
+      ... nocache       -- (any mode) storage through legacy's calls instead
+                           of the slot cache (mc/world/storage_cache.lua)
 
   Writes:
       mc_run.log    -- every print + one "[step]" line per engine step
@@ -50,6 +52,12 @@ _G.print = function(...)
 end
 
 local args = { ... }
+-- "nocache" anywhere in the args: use legacy's storage calls instead of the
+-- storage cache (mc/world/storage_cache.lua)
+local useCache = true
+for i = #args, 1, -1 do
+  if args[i] == "nocache" then useCache = false; table.remove(args, i) end
+end
 
 local function main()
   local mode = args[1] or "probe"
@@ -137,7 +145,9 @@ local function main()
     ic = component.inventory_controller, robotLib = robotLib,
     beekeeper = component.beekeeper, sides = require("sides"),
     traitmax = require("bee_traitmax"), traitCfg = require("bee_trait_config"),
+    storageCache = useCache,
   })
+  print("storage: " .. (useCache and "slot cache (mc/world/storage_cache)" or "legacy calls (nocache)"))
   local ctx = Context.new(world, { config = { chargeThreshold = config.chargeThreshold } })
 
   Engine.onStep = function(r)
@@ -241,6 +251,12 @@ local function main()
   out:write(serialization.serialize(summary))
   out:close()
   print("mc_state.txt written; " .. #cargo .. " cargo stacks")
+  local st = RobotWorld._storage(ctx)
+  if st then
+    local s = st.stats
+    print(string.format("[storage-cache] chest reads=%d drops=%d sucks=%d refusedMerges=%d mismatches=%d rescans=%d",
+      s.reads, s.drops, s.sucks, s.refusedMerges, s.mismatches, s.rescans))
+  end
 end
 
 local ok, err = xpcall(main, debug.traceback)

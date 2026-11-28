@@ -216,6 +216,32 @@ procedure".
     items per block (robot first, then frees memory between blocks), but
     chest (0,3)'s contents still don't come through. Open.
 
+25. **Why look-alike stacks don't merge (follow-up to #22).** Diffing
+    unmerged neighbours in chest (1,3): Common/Common x7 vs x1 differ only
+    in the second LIFESPAN allele; Noble/Common x1 vs x2 have their SPEED
+    alleles in swapped ORDER. Minecraft stacks only byte-identical NBT
+    (allele order included, plus Health/GEN/IsAnalyzed), but OC shows only
+    active/inactive (by dominance), so a swapped heterozygous pair is
+    invisible to `stacksMatch`. That can't be fixed from OC's view, and it
+    doesn't matter for breeding (same expressed genome). Handle it as a
+    maybe: try, remember the refusal, fall back.
+26. **Storage slot cache (new): `mc/world/storage_cache.lua`, on by
+    default in `mc/run` (`nocache` reverts to legacy calls).** One in-memory
+    map of every chest slot, read once at Scan, kept current from the
+    robot's own deposits/withdrawals, each confirmed by ONE read of the
+    slot touched. The census and fetch index are derived from the map (no
+    I/O) and pushed into legacy's `_bankCensus` fields. A mismatch on a
+    confirming read means someone else changed the chest: that chest is
+    re-read and the move retried once. Refused merges are remembered per
+    slot+genome until the slot changes. **Verified in-game**
+    (`tools/world/cache_probe.lua`): scan = 250 reads (2 x 125); a forced
+    offload of 4 drone stacks = **5 reads total** (legacy: ~125 per stack),
+    1 refused look-alike merge handled; afterwards the cache's census was
+    IDENTICAL to legacy's independent full re-read (pure P/D, V, W per
+    species). Off-hardware: `storage_cache_test.lua` (18 checks incl.
+    hand-edited chests) + `robot_world_s1_cache_test.lua` (the parity
+    test with the cache on).
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

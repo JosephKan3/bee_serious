@@ -32,6 +32,7 @@
 --]]
 
 local M = {}
+local SC = require("mc.world.storage_cache")
 
 -- --------------------------------------------------------------------- --
 -- cargo snapshot helpers
@@ -73,6 +74,177 @@ local function bump(ctx, key)
   ctx.state.mcCalls[key] = (ctx.state.mcCalls[key] or 0) + 1
 end
 
+
+-- --------------------------------------------------------------------- --
+-- storage cache (mc/world/storage_cache.lua): when enabled (opts.storageCache),
+-- every storage read/write goes through one in-memory slot map instead of
+-- legacy's re-read-the-whole-chest-per-bee calls. Legacy's census fields
+-- (config._bankCensus & co.) are refreshed FROM the map so legacy planning
+-- code that reads them stays consistent.
+-- --------------------------------------------------------------------- --
+
+-- Legacy classifyBee semantics (bee_keeper_manager.lua classifyBee), from
+-- the functions legacy exports.
+local function legacyClassify(w)
+  local L, Cfg = w.legacy, w.traitCfg
+  return function(stack)
+    local ind = L.readIndividual and L.readIndividual(stack)
+    if not (ind and ind.active and ind.active.species and ind.inactive and ind.inactive.species) then
+      return nil
+    end
+    local n = (stack.name or ""):lower()
+    local role = (n:find("princess") or n:find("queen")) and "princess" or (n:find("drone") and "drone" or nil)
+    if not role then return nil end
+    local a, i = Cfg.speciesKey(ind.active.species), Cfg.speciesKey(ind.inactive.species)
+    return { species = a, role = role, pure = (a == i), alleles = { [a] = true, [i] = true }, size = stack.size or 1 }
+  end
+end
+
+local function storage(ctx)
+  local w = ctx.world
+  if not w.storageCache then return nil end
+  if not w._store then
+    local down = w.sides.down
+    w._store = SC.new({
+      stores = w.legacy.storagePositions(w.config),
+      io = {
+        gotoXZ = function(x, z) return w.nav.gotoXZ(x, z) end,
+        size = function() return w.ic.getInventorySize(down) end,
+        get = function(s) return w.ic.getStackInSlot(down, s) end,
+        drop = function(s) return w.ic.dropIntoSlot(down, s) end,
+        suck = function(s, n) return w.ic.suckFromSlot(down, s, n) end,
+        select = function(s) return w.robotLib.select(s) end,
+        cargoGet = function(s) return w.ic.getStackInInternalSlot(s) end,
+      },
+      classify = w.classify or legacyClassify(w),
+      isBank = function(i) return w.legacy.isBankStore and w.legacy.isBankStore(w.config, i) or false end,
+      log = print,
+    })
+  end
+  return w._store
+end
+M._storage = storage
+
+-- push the map's census into legacy's cached fields; count the cache's
+-- chest reads into the run's slotQueries stat
+local function syncFromCache(ctx, st)
+  local w = ctx.world
+  local cen = st:census()
+  w.config._bankCensus = cen.summary
+  w.config._bankConvertible = cen.convertible
+  w.config._bankConvertibleDrones = cen.convertibleDrones
+  w.config._bankSlotsByKey = cen.slotsByKey
+  w.stats.slotQueries = w.stats.slotQueries + (st.stats.reads - (w._storeReadsCounted or 0))
+  w._storeReadsCounted = st.stats.reads
+  return cen
+end
+
+local function censusKeys(bee)
+  if bee.role == "princess" and bee.pure then return { "P:" .. bee.species } end
+  if bee.role == "drone" and bee.pure then return { "D:" .. bee.species } end
+  local k, pre = {}, bee.role == "princess" and "V:" or "W:"
+  for a in pairs(bee.alleles) do k[#k + 1] = pre .. a end
+  return k
+end
+
+-- Which stores a bee should try, in order. No bank store configured (the
+-- test pen): all stores in configured order. With bank stores (legacy
+-- depositBeesAcrossStores): a PURE bee whose species is still short of its
+-- reserve in the bank goes bank-first; everything else only to working
+-- stores. A bank-routed bee that doesn't fit spills into working stores.
+local function depositOrder(st, bee, bankRoom)
+  local bank, work = {}, {}
+  for i = 1, #st.stores do
+    if st.isBank(i) then bank[#bank + 1] = i else work[#work + 1] = i end
+  end
+  if #bank == 0 then return nil end
+  local key = bee.pure and ((bee.role == "princess" and "P:" or "D:") .. bee.species)
+  if key and (bankRoom[key] or 0) > 0 then
+    bankRoom[key] = bankRoom[key] - bee.size
+    local order = {}
+    for _, i in ipairs(bank) do order[#order + 1] = i end
+    for _, i in ipairs(work) do order[#order + 1] = i end
+    return order
+  end
+  return work
+end
+
+-- legacy offloadSurplus's policy (only under cargo pressure; keep the job's
+-- parents, residentPrincessTarget princesses and the biggest
+-- workingDroneStacks drone stacks; deposit the rest), with the deposit done
+-- through the cache. Returns stacks deposited, stacks left in cargo.
+local function offloadWithCache(ctx, st)
+  local w = ctx.world
+  local cfg, L = w.config, w.legacy
+  if L.cargoFreeSlots(cfg) >= (cfg.extractReserve or 3) then return 0, 0 end
+  local protect = {}
+  local spec = ctx.state.currentJobSpec
+  if spec then
+    for _, k in ipairs({ spec.pKey, spec.pAltKey, spec.dKey, spec.dAltKey }) do
+      if k then protect[k] = true end
+    end
+  end
+  local princesses, drones = {}, {}
+  for _, cslot in ipairs(cfg.workingSlots) do
+    if cslot ~= cfg.honeySlot then
+      local stack = w.ic.getStackInInternalSlot(cslot)
+      local bee = stack and st.classify(stack)
+      if bee then
+        local prot = false
+        for _, k in ipairs(censusKeys(bee)) do if protect[k] then prot = true end end
+        local rec = { slot = cslot, size = bee.size, protected = prot, bee = bee }
+        if bee.role == "princess" then princesses[#princesses + 1] = rec else drones[#drones + 1] = rec end
+      end
+    end
+  end
+  local function keepRank(x, y)
+    if x.protected ~= y.protected then return x.protected end
+    if x.size ~= y.size then return x.size > y.size end
+    return x.slot < y.slot
+  end
+  table.sort(princesses, keepRank)
+  table.sort(drones, keepRank)
+  local keepP, keepD = L.residentPrincessTarget(cfg), cfg.workingDroneStacks or 4
+  local toDeposit = {}
+  for i, p in ipairs(princesses) do if i > keepP then toDeposit[#toDeposit + 1] = p end end
+  for i, d in ipairs(drones) do if i > keepD then toDeposit[#toDeposit + 1] = d end end
+  if #toDeposit == 0 then return 0, 0 end
+
+  -- bank reserve room per pure key, from the map (only used with bank stores)
+  local gb = cfg.genebank or {}
+  local minP, minD = gb.minPrincesses or 1, gb.minDrones or 8
+  local bankRoom = {}
+  for key, list in pairs(st:census().slotsByKey) do
+    local kind = key:sub(1, 2)
+    if kind == "P:" or kind == "D:" then
+      local have = 0
+      for _, e in ipairs(list) do
+        if e.bank then have = have + ((st.stores[e.pos].slots[e.slot] or {}).size or 0) end
+      end
+      bankRoom[key] = (kind == "P:" and minP or minD) - have
+    end
+  end
+  for _, e in ipairs(toDeposit) do
+    local key = e.bee.pure and ((e.bee.role == "princess" and "P:" or "D:") .. e.bee.species)
+    if key and bankRoom[key] == nil then bankRoom[key] = (e.bee.role == "princess") and minP or minD end
+  end
+
+  local dropped, left = 0, {}
+  for _, e in ipairs(toDeposit) do
+    local moved = st:deposit(e.slot, depositOrder(st, e.bee, bankRoom))
+    if moved > 0 then dropped = dropped + 1 end
+    local rest = w.ic.getStackInInternalSlot(e.slot)
+    if rest and rest.name then
+      left[#left + 1] = string.format("s%d:%s x%d", e.slot, tostring(rest.label), rest.size or 0)
+    end
+  end
+  if #left > 0 then
+    print(string.format("[storage full] %d stack(s) had no room in any store (kept in cargo): %s",
+      #left, table.concat(left, ", ")))
+  end
+  return dropped, #left
+end
+
 -- --------------------------------------------------------------------- --
 -- REAL methods
 -- --------------------------------------------------------------------- --
@@ -88,7 +260,15 @@ end
 function M.scanAllStorage(ctx)
   bump(ctx, "scanAllStorage")
   local L = ctx.world.legacy
-  local summary, convertible, slotsByKey = L.scanStorageCensus(ctx.world.config)
+  local summary, convertible, slotsByKey
+  local st = storage(ctx)
+  if st then
+    st:scanAll()
+    local cen = syncFromCache(ctx, st)
+    summary, convertible, slotsByKey = cen.summary, cen.convertible, cen.slotsByKey
+  else
+    summary, convertible, slotsByKey = L.scanStorageCensus(ctx.world.config)
+  end
   ctx.state.storage = ctx.state.storage or {}
   ctx.state.storage.census = summary or {}
   ctx.state.storage.convertible = convertible or {}
@@ -138,6 +318,13 @@ function M.depositToStorage(ctx)
   local w = ctx.world
   -- legacy keeps a resident working set and only offloads surplus (bank
   -- reserve first) -- the real cargo-pressure valve
+  local st = storage(ctx)
+  if st then
+    local dropped, left = offloadWithCache(ctx, st)
+    syncFromCache(ctx, st)
+    readCargo(ctx)
+    return "deposited:" .. dropped .. (left > 0 and ("_kept:" .. left) or "")
+  end
   local dropped = w.legacy.offloadSurplus(w.config) or 0
   readCargo(ctx)
   return "deposited:" .. dropped
@@ -171,6 +358,8 @@ function M.restockFromStorage(ctx)
   bump(ctx, "restockFromStorage")
   local w = ctx.world
   local n = w.legacy.restockFromStorage(w.config) or 0
+  local st = storage(ctx)
+  if st and n > 0 then st:scanAll(); syncFromCache(ctx, st) end -- legacy moved bees itself
   readCargo(ctx)
   return "restocked:" .. n
 end
@@ -199,7 +388,13 @@ end
 local function refreshCensus(ctx)
   local w = ctx.world
   local L, config = w.legacy, w.config
-  if not config._bankCensus then L.scanStorageCensus(config) end
+  local st = storage(ctx)
+  if st then
+    if not (st.stores[1] and st.stores[1].scanned) then st:scanAll() end
+    syncFromCache(ctx, st)
+  elseif not config._bankCensus then
+    L.scanStorageCensus(config)
+  end
   local cSum, cConv, cKeys, cConvD = L.cargoCensus(config)
   local summary = L.mergeCensus(config._bankCensus, cSum)
   -- Queens of GROW jobs (pure x pure, one species) are in an apiary, not in
@@ -316,6 +511,24 @@ local function pullParent(ctx, keys, wholeStack, allowBank)
   local cen = ctx.state.census
   for _, key in ipairs(keys) do
     if firstEntry(cen.cargoKeys, key) then return "resident:" .. key end
+  end
+  local st = storage(ctx)
+  if st then
+    for _, key in ipairs(keys) do
+      for _, e in ipairs(cen.storageKeys[key] or {}) do
+        if allowBank or not e.bank then
+          local free = freeCargoSlot(ctx)
+          if not free then return nil, "cargo_full" end
+          local moved = st:withdraw(e.pos, e.slot, (not wholeStack) and 1 or nil, free)
+          if moved and moved > 0 then
+            syncFromCache(ctx, st)
+            return "fetched:" .. key .. "x" .. moved
+          end
+        end
+      end
+    end
+    syncFromCache(ctx, st)
+    return nil, "no " .. table.concat(keys, "/")
   end
   local down = w.sides.down
   for _, key in ipairs(keys) do
@@ -508,11 +721,13 @@ function M.new(opts)
     traitmax = opts.traitmax,
     traitCfg = opts.traitCfg,
     stats = { slotQueries = 0 },
+    storageCache = opts.storageCache, -- route storage through mc/world/storage_cache
+    classify = opts.classify,         -- optional override of legacy classifyBee
     backend = "mc",
   }
   for k, v in pairs(M) do
     if type(v) == "function" and k ~= "new" and k ~= "readCargo" and k ~= "refreshCensus"
-        and k ~= "_conditionGate" then
+        and k ~= "_conditionGate" and k ~= "_storage" then
       world[k] = v
     end
   end
