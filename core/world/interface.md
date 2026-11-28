@@ -154,6 +154,14 @@ needs — never stash world-shaped data anywhere else.
   per-slot/per-position like real hardware (no shortcuts the real robot
   doesn't have), so timing/step-count behavior observed here is honest, not
   just a placeholder that happens to return a string.
-- A Minecraft/real-hardware backend is a later drop-in: same method names,
-  same `ctx.state` shapes, backed by `component`/`sides` instead of Lua
-  tables. No node file changes when that lands.
+- `mc/world/robot_world.lua` — the real-hardware backend (v0, 2026-11-28).
+  It wraps the proven legacy hardware functions (`harvestSite`,
+  `offloadSurplus`, `analyzeWorkingSlots`, `restockHoney`, `scanStorageCensus`,
+  `consolidateCargo`, `restockFromStorage`, `Nav.*`) and refreshes
+  `ctx.state.cargo`/`cargoSize`/`honeyCount` from a per-slot inventory read
+  after every call. All planning/breeding methods and `discardSurplus` are
+  still **stubs**: they return `mc_todo:<name>`, count themselves in
+  `ctx.state.mcTodo`, and never touch the world. Driven by `mc/run.lua`
+  (probe: Start→Scan→Init + VISIT per site); unit-tested off-hardware by
+  `mc/world/robot_world_test.lua`; verified in-game (see
+  `docs/mc_divergences.md`). No node file changed for it.

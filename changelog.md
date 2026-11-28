@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-11-28
+
+### First real-hardware run of the rewrite + in-game test tooling
+
+- **`mc/world/robot_world.lua`**: the real-hardware `ctx.world` backend.
+  It wraps the legacy hardware functions and refreshes cargo/honey state
+  from a per-slot read after each call. Planning/breeding methods and
+  `discardSurplus` are safe stubs. 13 off-hardware checks in
+  `mc/world/robot_world_test.lua`.
+- **`mc/run.lua`**: on-robot entry that drives Start→Scan→Init and VISIT per
+  site through the real core engine. Ran end-to-end in the GTNH test pen:
+  the storage census matched the chest exactly, and the robot returned home.
+- **`tools/world/`**: Debug Card `penreset.lua` (pen reset incl. honeydew
+  top-up) and `dumpstate.lua` (live JSON snapshot); host-side
+  `pen_report.py`, `compare_cargo.py` (log vs real cargo), `deploy_mc.py`.
+- **Docs**: `docs/mc_controls.md` (driving the client, reset + test
+  procedure) and `docs/mc_divergences.md` (7 findings so far, e.g. the Charger
+  counted as a bee store, honey restock owned by analysis, storage drained).
+
 ## 2026-08-01
 
 ### Modular rewrite: the full `rainbow_traitmax_flow.md` diagram is now built, tested, and running in `sim/`
