@@ -35,33 +35,6 @@ local function plain(node)
   return v
 end
 
--- collect every compound that looks like an ItemStack (has id + Count)
-local function collectItems(node, path, out)
-  if type(node) ~= "table" then return end
-  if node.type == 10 then
-    local v = node.value
-    -- OC robot cargo: {slot=<0-based int>, item={...ItemStack}}. The robot
-    -- inventory's first 4 internal slots are the tool + 3 container slots,
-    -- so main-inventory slot N (what robot.select(N) sees) = internal - 3.
-    if v.item and v.item.type == 10 and v.slot then
-      local it = plain(v.item)
-      it.Slot = v.slot.value
-      local s = v.slot.value - 3
-      out[#out + 1] = {path = path, item = it, robotSlot = s >= 1 and s or nil,
-                       equipSlot = s < 1 and v.slot.value or nil}
-      return
-    end
-    -- vanilla ItemStack (id+Count) or Storage Drawers slot (Item+Count)
-    if v.Count and ((v.id and (v.id.type == 2 or v.id.type == 8)) or v.Item) then
-      out[#out + 1] = {path = path, item = plain(node)}
-      return
-    end
-    for k, n in pairs(v) do collectItems(n, path .. "/" .. k, out) end
-  elseif node.type == 9 then
-    for i, n in ipairs(node.value) do collectItems(n, path .. "[" .. i .. "]", out) end
-  end
-end
-
 -- minimal STREAMING JSON writer: writes straight to the file handle so a
 -- robot full of genome-tagged bees never has to fit in memory as one
 -- string (that ran the 2 MB computer out of memory).
@@ -98,26 +71,59 @@ local function emit(f, v)
   else f:write("null") end
 end
 
-local function snapshot(name, x, y, z)
-  local entry = {name = name, x = x, y = y, z = z,
-                 blockId = w.getBlockId(x, y, z), meta = w.getMetadata(x, y, z)}
+-- Stream every ItemStack-looking compound under a typed NBT node straight to
+-- the file. The earlier version built a plain() copy of each block's whole
+-- tree, which ran the 2 MB Debug Card computer out of memory once both
+-- chests held ~100 genome-tagged stacks.
+local function streamItems(f, node, path, first)
+  if type(node) ~= "table" then return first end
+  if node.type == 10 then
+    local v = node.value
+    -- OC robot cargo: {slot=<0-based int>, item={...ItemStack}}. The robot
+    -- inventory's first 4 internal slots are the tool + 3 container slots,
+    -- so main-inventory slot N (what robot.select(N) sees) = internal - 3.
+    if v.item and v.item.type == 10 and v.slot then
+      local it = plain(v.item)
+      it.Slot = v.slot.value
+      local s = v.slot.value - 3
+      if not first then f:write(",") end
+      emit(f, {path = path, item = it, robotSlot = s >= 1 and s or nil,
+               equipSlot = s < 1 and v.slot.value or nil})
+      return false
+    end
+    -- vanilla ItemStack (id+Count) or Storage Drawers slot (Item+Count)
+    if v.Count and ((v.id and (v.id.type == 2 or v.id.type == 8)) or v.Item) then
+      if not first then f:write(",") end
+      emit(f, {path = path, item = plain(node)})
+      return false
+    end
+    for k, n in pairs(v) do first = streamItems(f, n, path .. "/" .. k, first) end
+  elseif node.type == 9 then
+    for i, n in ipairs(node.value) do first = streamItems(f, n, path .. "[" .. i .. "]", first) end
+  end
+  return first
+end
+
+local function snapshot(f, name, x, y, z)
+  f:write("{")
+  emit(f, "name"); f:write(":"); emit(f, name)
+  f:write(string.format(',"x":%d,"y":%d,"z":%d,"blockId":%d,"meta":%d', x, y, z,
+    w.getBlockId(x, y, z) or -1, w.getMetadata(x, y, z) or -1))
   local nbt = w.getTileNBT(x, y, z)
   if nbt then
-    entry.te = nbt.value.id and nbt.value.id.value or "?"
-    local items = {}
-    collectItems(nbt, "", items)
-    entry.items = items
+    f:write(',"te":'); emit(f, nbt.value.id and nbt.value.id.value or "?")
+    f:write(',"items":[')
+    streamItems(f, nbt, "", true)
+    f:write("]")
   end
-  return entry
+  f:write("}")
+  nbt = nil
+  os.sleep(0) -- OpenOS has no collectgarbage; yielding lets OC run its GC
 end
 
 local f = assert(io.open("/home/manhat/pen_state.json", "w"))
-f:write('{"time":', tostring(os.time()), ',"blocks":[')
-for i, b in ipairs(BLOCKS) do
-  if i > 1 then f:write(",") end
-  emit(f, snapshot(b.name, b.x, b.y, b.z))
-end
-f:write('],"robots":[')
+-- robots FIRST: if a huge chest still exhausts memory, the cargo is on disk
+f:write('{"time":', tostring(os.time()), ',"robots":[')
 -- the robot flies at y79; search well beyond the pen so a robot that has
 -- wandered off (dead-reckoning/facing errors) still shows up
 local nRobots = 0
@@ -125,11 +131,19 @@ for x = -226, -206 do
   for z = -20, -2 do
     if w.getBlockId(x, 79, z) == ROBOT_ID then
       if nRobots > 0 then f:write(",") end
-      emit(f, snapshot("robot", x, 79, z))
+      snapshot(f, "robot", x, 79, z)
       nRobots = nRobots + 1
     end
   end
 end
+f:write('],"blocks":[')
+f:flush()
+for i, b in ipairs(BLOCKS) do
+  if i > 1 then f:write(",") end
+  snapshot(f, b.name, b.x, b.y, b.z)
+  f:flush()
+end
 f:write("]}")
 f:close()
-print(string.format("pen_state.json written: %d blocks, %d robot(s)", #BLOCKS, nRobots))
+print(string.format("pen_state.json written: %d robot(s), %d blocks; free mem %d",
+  nRobots, #BLOCKS, require("computer").freeMemory()))

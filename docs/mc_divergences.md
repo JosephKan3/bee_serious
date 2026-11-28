@@ -183,6 +183,39 @@ procedure".
     reproduce by hand on the robot (`select` + `dropIntoSlot` into an empty
     slot) with one of these drones.
 
+22. **"Storage full" ROOT-CAUSED and FIXED: the robot ran stale legacy
+    v0.7.4.** Traced on hardware (`tools/world/deposit_trace.lua` wraps
+    every `select`/`getStackInSlot`/`dropIntoSlot` legacy's real
+    `offloadSurplus` makes): each refused bee got exactly ONE insert try,
+    a *merge* into an existing look-alike stack (e.g. Common drones in
+    slot 69), answered `false "inventory full/invalid slot"`, and was then
+    given up on with 16 empty slots unread-from. v0.7.4's deposit asks
+    `findStackingSlot` for ONE target (a matching stack, else the first
+    empty) and never falls back. The merge fails because legacy's
+    `stacksMatch` compares genomes only, while Minecraft stacks only items
+    with identical NBT (Health/GEN/etc. can differ). The repo's v0.7.5
+    `depositSelectedInto` already tries every match then every empty slot.
+    It was just never deployed (its comment blames refused later-page
+    slots; the trace shows the merge-target case). Ruled out: the chest and
+    the bee. `tools/world/deposit_probe.lua` dropped the same refused drone
+    into the first empty slot without error, and chest (1,3) holds
+    identical-shape Common/Noble hybrids. **Fix:** deployed v0.7.5's
+    `bee_keeper_manager.lua`, `bee_keeper_manager_config.lua` and
+    `version.lua` to the robot (v0.7.4 backup in `home/bak-0.7.4/`).
+    **Verified:** the same bee (s14, Common drone x3) re-traced: merge into
+    slot 69 refused -> fell back to empty slot 113 -> deposited, no storage
+    full.
+23. **Second `cycle 60` (convert-before-fix, #20): pure Majestic princess
+    banked about 15 rounds in** (27 loads). The remaining rounds report
+    `traitmax_donors_banked:combine (7 uncoverable)` ->
+    `climb_no_steps_pending`: the climb is done and the next phase (S2
+    combine) is still a stub, so the robot idles. Next port: S2.
+24. **Debug Card `getTileNBT` returns nothing for the full main chest
+    (0,3)** (block present, id 1021), and the old `dumpstate` ran the
+    768 KB Debug Card computer out of memory. `dumpstate` now streams
+    items per block (robot first, then frees memory between blocks), but
+    chest (0,3)'s contents still don't come through. Open.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:
