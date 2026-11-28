@@ -195,7 +195,8 @@ flowchart TB
 **`buildPrincessJob` / `buildDroneJob` internal priority ladders** (kept out of the
 chart to avoid clutter — each becomes an ordered `if` chain, first match wins):
 
-- `buildPrincessJob(X,A,B)`: `1 fix` (own V+W) → `2 convert` (V + a pure drone) →
+- `buildPrincessJob(X,A,B)`: `1 convert` (V + a pure drone, ~50% pure) → `2 fix` (own V+W,
+  ~25%, only when no pure drone exists; order swapped from legacy 2026-11-28) →
   `3 seedPrincess` (W but no V, from A surplus) → `4 seedDrone` (V but no W, from B
   surplus) → `5 mutate` (no carriers, A♀×B♂ from surplus **or** carrier).
 - `buildDroneJob(X,A,B)`: `1 grow` (pure pair) → `2 fix` → `3 growDrone` (W + a

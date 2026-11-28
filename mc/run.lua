@@ -108,6 +108,24 @@ local function main()
         return false
       end
     end
+    -- Storage full: legacy beeps and waits for a poke (any signal, so in
+    -- practice an inventory event ends the wait). The cycle-60 run hit it 12
+    -- times while store 2 still had 60+ empty slots, so log WHICH cargo bees
+    -- were refused (slot, label, size, or "slot empty") and carry on; the bees
+    -- just stay in cargo for the next offload.
+    if args[3] ~= "interactive" then
+      config.onStorageFull = function(_, pending)
+        local ic = component.inventory_controller
+        local parts = {}
+        for _, e in ipairs(pending or {}) do
+          local st = ic.getStackInInternalSlot(e._slot)
+          parts[#parts + 1] = st and string.format("s%d:%s x%d", e._slot, tostring(st.label), st.size or 0)
+            or string.format("s%d:<slot empty>", e._slot)
+        end
+        print(string.format("[storage full] %d bee(s) refused by every store (kept in cargo): %s",
+          #(pending or {}), table.concat(parts, ", ")))
+      end
+    end
     local g, gerr = L.loadMutationGraph(config)
     print("mutation graph: " .. (g and "loaded" or ("MISSING " .. tostring(gerr))))
     local t, terr = L.loadTemplates(config)

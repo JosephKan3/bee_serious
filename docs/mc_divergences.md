@@ -150,6 +150,39 @@ procedure".
     #3 (storage drained) are unfixed in legacy; the 1-block drift after the
     very first probe run was not reproduced since.
 
+19. **`cycle 60` (overnight, unattended): 116/120 loads, 0 scheduler blocks,
+    but no pure Majestic princess.** Job mix: 44 seedPrincess, 40 convert,
+    20 fix, 10 grow, 2 mutate. The 4 non-loads were `fetch_failed: no
+    P:Noble` (the grow-queen side effect of #15). End banks (storage only):
+    Common 1P/36D, Cultivated 1P/9D, Noble 1P/17D, **Majestic 0P/6D**,
+    Forest 1P/70D, Meadows 1P (its 6 surplus princesses spent by the #16
+    seed rung, so the reserve held). The climb loops: every Noble/Majestic
+    carrier costs a Common/Noble surplus princess, which then has to be
+    re-converted.
+20. **`fix` chosen over `convert` while pure drones were banked. FIXED in
+    core.** `buildPrincessJob` (ported order from legacy) tried `fix`
+    (V x W, ~25% pure princess) before `convert` (V x pure D, ~50%)
+    whenever both carrier roles existed. That ran 20 fix loads toward
+    Noble/Majestic with 6-17 pure drones of the species on hand. Now
+    convert comes first; fix stays the no-pure-drone bootstrap.
+    Regression check in `s1_scheduler_core_test.lua`.
+21. **False "storage full" (legacy deposit).** 12 times in `cycle 60`:
+    `[store 2] size=125 occupied=57 firstEmpty=58` yet 2-11 bees "had
+    nowhere to go". The run never halted, since legacy's wait ends on ANY
+    signal (inventory events), so the bees just stayed in cargo. Cause
+    not found yet (the refused bees weren't logged). `mc/run` now installs
+    a non-blocking `onStorageFull` that logs each refused cargo slot (label,
+    size, or `<slot empty>` if the entry was stale). Also fixed the pen
+    config: `bee_keeper_sites.dat` storagePositions was `{Charger (0,0),
+    chest (0,3)}`, now `{(0,3), (1,3)}` (second Apiarist's Chest added,
+    Charger removed, see #1). Backup: `bee_keeper_sites.dat.bak-charger`.
+    **Still refused with 2 chests** (next `cycle 60`, round 1): `s21:Common
+    Drone x1, s12:Common Drone x1` (hybrid drones; s12 then served as the
+    W:Noble parent of the next load). So it's not capacity. Suspect the
+    Apiarist's Chest refusing specific stacks via `dropIntoSlot`. Next:
+    reproduce by hand on the robot (`select` + `dropIntoSlot` into an empty
+    slot) with one of these drones.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

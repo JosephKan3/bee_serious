@@ -100,8 +100,14 @@ end
 function M.buildPrincessJob(state, X, A, B)
   local h = M.bankOf(state.banks or {}, X)
   local haveV, haveW = M.hasCarrierPrincess(state, X), M.hasCarrierDrone(state, X)
-  if h.purePrincesses < 1 and haveV and haveW then return { type = "fix", species = X } end
+  -- convert BEFORE fix (2026-11-28, deviates from legacy's order): a carrier
+  -- princess x a PURE drone gives a pure princess ~50% of the time, x a
+  -- carrier drone (fix) only ~25%. Legacy tried fix first whenever both
+  -- carriers existed; on hardware that burned 20 fix loads toward Noble/
+  -- Majestic while 6-17 pure drones of that species sat banked. fix stays the
+  -- bootstrap for when no pure drone exists yet.
   if haveV and h.pureDrones >= 1 then return { type = "convert", to = X } end
+  if h.purePrincesses < 1 and haveV and haveW then return { type = "fix", species = X } end
   if haveW and not haveV and M.princessSurplus(state, A) then
     return { type = "seedPrincess", species = X, princess = A }
   end

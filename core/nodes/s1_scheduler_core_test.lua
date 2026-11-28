@@ -237,6 +237,14 @@ do
   check("buildPrincessJob standalone: both carriers -> fix", job.type == "fix" and job.species == "Common")
 end
 
+do
+  -- carriers of both roles AND a pure drone banked -> convert (50% pure) beats fix (25%)
+  local st = stateD(withReady({ Majestic = b(0, 6) }), { Majestic = 1 }, { Majestic = 2 })
+  local job = S.buildPrincessJob(st, "Majestic", "Noble", "Cultivated")
+  check("buildPrincessJob: V+W carriers but pure drones on hand -> convert, not fix",
+    job.type == "convert" and job.to == "Majestic", job.type)
+end
+
 print("")
 if failures == 0 then
   print("ALL TESTS PASSED")
