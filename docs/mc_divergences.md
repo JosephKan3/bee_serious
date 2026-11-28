@@ -135,6 +135,21 @@ procedure".
     from Meadows, then the normal ladder resumed (`convert`/`grow` Common).
     Regression: `core/nodes/s1_replenish_test.lua` scenario 6.
 
+17. **End state after fixes #15/#16 (`cycle 10`, snapshot 08:10): 20
+    apiary loads, 0 blocks** in 10 rounds × 2 sites. Pure banks: Common
+    2P/15D, Cultivated 1P/9D, a pure Majestic drone; reserves intact
+    (Forest 1P/70D, Meadows 4P/60D); the main chest holds 35 stacks from
+    offloads. The robot ended on the Charger after the third consecutive
+    restart-run. Unexpected: hybrids include `gendustry.bee.red` and
+    Diligent. Not in the plan; check whether they come from a mutation the
+    graph doesn't model, or from the reset copies.
+18. **Still open / next:** S2 (the combine/"spread" phase once donors are
+    banked), rainbow/species modes, and `discardSurplus` are stubs; Enq1
+    picks the first matching cargo bee (legacy ranks by purity /
+    `BB.selectBestDrone`); legacy divergences #1 (Charger as store) and
+    #3 (storage drained) are unfixed in legacy; the 1-block drift after the
+    very first probe run was not reproduced since.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:
