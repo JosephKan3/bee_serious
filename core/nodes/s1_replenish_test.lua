@@ -54,15 +54,36 @@ local rep = S.replenishJob(st)
 check("replenishJob proposes convert toward Forest", rep and rep.type == "convert" and rep.to == "Forest",
   rep and (rep.type .. ":" .. tostring(rep.to)) or "nil")
 
--- 3. it never spends the reserve: no carrier -> nothing to do
+-- invariant for every replenish job: it must never spend a reserve
+local function spendsNoReserve(state, job)
+  if not job then return true end
+  if job.type == "convert" then
+    -- carrier princess + one pure drone of `to`: needs a drone SURPLUS
+    return S.droneSurplus(state, job.to)
+  elseif job.type == "seedPrincess" then
+    -- a pure princess of `princess` becomes the queen: needs a princess SURPLUS
+    return S.princessSurplus(state, job.princess)
+  end
+  return false
+end
+
+-- 3. no V:Forest carrier -> no Forest convert; whatever it picks instead
+--    must not touch a reserve
 st = realDeadlockState()
 st.convertible.Forest = 0
-check("no V:Forest carrier -> no replenish (would have to spend the reserve)", S.replenishJob(st) == nil)
+rep = S.replenishJob(st)
+check("no V:Forest carrier -> never 'convert toward Forest'",
+  not (rep and rep.type == "convert" and rep.to == "Forest"))
+check("...and the fallback it picks spends no reserve", spendsNoReserve(st, rep),
+  rep and (rep.type .. ":" .. tostring(rep.princess or rep.to)) or "nil")
 
--- 4. no SURPLUS pure drone -> nothing to do (the drone reserve is capital too)
+-- 4. no SURPLUS pure drone -> no convert (the drone reserve is capital too)
 st = realDeadlockState()
 st.banks.Forest.pureDrones = 8
-check("Forest drones at reserve -> no replenish", S.replenishJob(st) == nil)
+rep = S.replenishJob(st)
+check("Forest drones at reserve -> never 'convert toward Forest'",
+  not (rep and rep.type == "convert" and rep.to == "Forest"))
+check("...and the fallback it picks spends no reserve", spendsNoReserve(st, rep))
 
 -- 5. once Forest has a surplus princess, the climb proceeds normally again
 st = realDeadlockState()
@@ -71,7 +92,41 @@ local unmet = S.deepestUnmetStep(st)
 check("with a surplus Forest princess the climb seeds Common carriers again",
   unmet and unmet.job.type == "seedPrincess" and unmet.job.princess == "Forest",
   unmet and unmet.job.type or "nil")
-check("and replenish is not needed then", S.replenishJob(st) == nil)
+-- (c4 only consults replenishJob when deepestUnmetStep returns nil, so it
+-- is never reached in this state -- asserted by the check just above)
+
+-- 6. second real deadlock (in-game [s1-diag], climbing toward Majestic):
+--    Common is a princess parent at P=1 with NO carrier princess, only W:Common
+--    drones; Forest (Common's own princess parent) is at reserve; Meadows has
+--    6 surplus princesses that the ladder never considers.
+local maj = {
+  banks = {
+    Common = { purePrincesses = 1, pureDrones = 8 },
+    Cultivated = { purePrincesses = 1, pureDrones = 9 },
+    Forest = { purePrincesses = 1, pureDrones = 70 },
+    Majestic = { purePrincesses = 0, pureDrones = 1 },
+    Meadows = { purePrincesses = 7, pureDrones = 60 },
+    Noble = { purePrincesses = 0, pureDrones = 0 },
+  },
+  convertible = {},
+  convertibleDrones = { Common = 4, Cultivated = 3, Forest = 19, Meadows = 13, Noble = 1 },
+  steps = {
+    { result = "Common", princess = "Forest", drone = "Meadows" },
+    { result = "Cultivated", princess = "Common", drone = "Forest" },
+    { result = "Noble", princess = "Common", drone = "Cultivated" },
+    { result = "Majestic", princess = "Noble", drone = "Cultivated" },
+  },
+  baseSpecies = { Forest = true, Meadows = true },
+  target = "Majestic", minPrincesses = 1, minDrones = 8,
+}
+check("Majestic state: the ladder concedes (the live robot's block)", S.deepestUnmetStep(maj) == nil
+  and S.basePhaseJob(maj) == nil)
+rep = S.replenishJob(maj)
+check("replenish seeds Common carriers with a SURPLUS Meadows princess",
+  rep and rep.type == "seedPrincess" and rep.species == "Common" and rep.princess == "Meadows",
+  rep and (rep.type .. ":" .. tostring(rep.species) .. "/" .. tostring(rep.princess)) or "nil")
+maj.banks.Meadows.purePrincesses = 1
+check("no species with surplus princesses -> nothing (reserve never spent)", S.replenishJob(maj) == nil)
 
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

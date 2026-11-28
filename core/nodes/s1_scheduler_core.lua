@@ -181,12 +181,36 @@ end
 -- a V:Forest carrier princess and 64 pure Forest drones.
 -- Only consulted as a fallback when deepestUnmetStep finds nothing, so
 -- it never pre-empts a job the climb could already run.
+--
+-- Second rung (same day, seen in-game toward Majestic): the stuck parent
+-- has NO carrier princess to convert, only carrier DRONES (W:b), and the
+-- step's own princess species has no surplus either. But seeding a
+-- carrier princess doesn't need that particular species: any SURPLUS pure
+-- princess queen x a W:b drone yields a V:b carrier ~50% of the time, which
+-- the convert rung (or fix) then turns pure. Uses the species with the
+-- most surplus princesses (ties by name), so the reserve is never spent.
 function M.replenishJob(state)
   local princessParent = M.parentRoles(state.steps)
-  for _, b in ipairs(sortedKeys(princessParent)) do
+  local stuck = sortedKeys(princessParent)
+  for _, b in ipairs(stuck) do
     if not M.princessSurplus(state, b) and M.hasCarrierPrincess(state, b)
         and M.droneSurplus(state, b) then
       return { type = "convert", to = b }
+    end
+  end
+  -- richest surplus princess species, deterministic
+  local donor, best = nil, 0
+  local minP = state.minPrincesses or 1
+  for _, sp in ipairs(sortedKeys(state.banks or {})) do
+    local extra = M.bankOf(state.banks, sp).purePrincesses - minP
+    if extra > best then donor, best = sp, extra end
+  end
+  if donor then
+    for _, b in ipairs(stuck) do
+      if b ~= donor and not M.princessSurplus(state, b) and not M.hasCarrierPrincess(state, b)
+          and M.hasCarrierDrone(state, b) then
+        return { type = "seedPrincess", species = b, princess = donor }
+      end
     end
   end
   return nil

@@ -192,5 +192,43 @@ check("storage reserve respected: >=1 pure princess of each species left in the 
     return (left.Forest or 0) >= 1 and (left.Meadows or 0) >= 1
   end)())
 
+-- ------------------------------------------------ special-condition gate
+-- a mutate step that needs a condition must defer WITHOUT moving any bee
+local cargoBefore, swapsBefore = 0, #swaps
+for _ in pairs(cargo) do cargoBefore = cargoBefore + 1 end
+local deferred
+config.confirmCondition = function(conds, sub) deferred = sub .. ":" .. table.concat(conds, ";"); return false end
+ctx.state.currentJob = { type = "mutate", princess = "Forest", drone = "Meadows", result = "Common" }
+ctx.state.currentJobSpec = require("core.nodes.s1_parent_spec").jobParentSpec(ctx.state.currentJob)
+ctx.state.climbPlan = { steps = { { result = "Common", princess = "Forest", drone = "Meadows",
+                                    conditions = { "Requires biome: Forest" } } } }
+local fs = world.fetchJobParents(ctx)
+local es = world.enqueueBreedingJob(ctx)
+local cargoAfter = 0
+for _ in pairs(cargo) do cargoAfter = cargoAfter + 1 end
+check("condition gate: fetch defers", fs:match("^awaiting_special_condition") ~= nil, fs)
+check("condition gate: enqueue defers", es:match("^awaiting_special_condition") ~= nil, es)
+check("condition gate: no bee moved, no swap", cargoAfter == cargoBefore and #swaps == swapsBefore)
+check("condition gate: legacy confirmCondition hook was consulted", deferred == "Common:Requires biome: Forest",
+  tostring(deferred))
+ctx.state.climbPlan.steps[1].conditions = nil
+check("no conditions -> the gate lets the job through", RW._conditionGate(ctx) == nil)
+
+-- --------------------------------------- pending grow queens (in-apiary)
+ctx.state.pendingGrowQueens = { site2 = "Cultivated" }
+local cachedBefore = config._bankCensus.Cultivated
+local cen = RW.refreshCensus(ctx)
+check("a grow queen in an apiary counts as a banked pure princess",
+  cen.summary.Cultivated and cen.summary.Cultivated.purePrincesses == 1)
+check("...without mutating legacy's cached storage census", config._bankCensus.Cultivated == cachedBefore)
+local fakeHarvest = legacy.harvestSite
+legacy.harvestSite = function() return 3 end
+ctx.state.currentSite = { name = "site2", x = 4, z = 1 }
+world.extractInputOutputBees(ctx)
+legacy.harvestSite = fakeHarvest
+check("harvesting that site clears the pending queen", ctx.state.pendingGrowQueens.site2 == nil)
+cen = RW.refreshCensus(ctx)
+check("...and the census stops counting it", (cen.summary.Cultivated or { purePrincesses = 0 }).purePrincesses == 0)
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

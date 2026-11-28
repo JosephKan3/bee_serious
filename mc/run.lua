@@ -13,6 +13,9 @@
                            Climb -> Visit1 -> S1 -> fetch -> Enq1), with the
                            Cycle bookkeeping (consolidate, charge) between
                            rounds. Rainbow/species/S2 still stubbed.
+                           Mutations needing a special condition are
+                           DEFERRED (logged); add "interactive" as a 3rd
+                           arg for legacy's beep-and-wait instead.
 
   Writes:
       mc_run.log    -- every print + one "[step]" line per engine step
@@ -94,6 +97,17 @@ local function main()
   Nav.setHome(nil)
 
   if mode == "cycle" then
+    -- Special conditions: legacy's hardware default BEEPS and BLOCKS the
+    -- whole robot until poked. Unattended, that freezes every site, so
+    -- defer the step instead (logged; the site just tries again next
+    -- round). Pass "interactive" as a 3rd arg for legacy's beep-and-wait.
+    if args[3] ~= "interactive" then
+      config.confirmCondition = function(conds, sub)
+        print(string.format("[special condition] deferring '%s': needs %s", tostring(sub),
+          table.concat(conds, "; ")))
+        return false
+      end
+    end
     local g, gerr = L.loadMutationGraph(config)
     print("mutation graph: " .. (g and "loaded" or ("MISSING " .. tostring(gerr))))
     local t, terr = L.loadTemplates(config)
@@ -138,6 +152,27 @@ local function main()
         -- accounts for on the next round
         if r.node == "Enq1" then break end
         name = r.next
+      end
+      -- [s1-diag]: when the scheduler concedes, dump exactly what it saw
+      -- (plan steps + P/D/V/W per species in them), like legacy's sched-diag
+      local job, s1 = ctx.state.currentJob, ctx.state.s1
+      if job and job.type == "blocked" and s1 then
+        local seen, parts, steps = {}, {}, {}
+        for _, st in ipairs(s1.steps or {}) do
+          steps[#steps + 1] = string.format("%s=%sx%s", st.result, st.princess, st.drone)
+          seen[st.result], seen[st.princess], seen[st.drone] = true, true, true
+        end
+        for sp in pairs(seen) do
+          local b = (s1.banks or {})[sp] or {}
+          parts[#parts + 1] = string.format("%s{P=%d D=%d V=%d W=%d}", sp, b.purePrincesses or 0,
+            b.pureDrones or 0, (s1.convertible or {})[sp] or 0, (s1.convertibleDrones or {})[sp] or 0)
+        end
+        table.sort(parts)
+        local pend = {}
+        for s, sp in pairs(ctx.state.pendingGrowQueens or {}) do pend[#pend + 1] = s .. ":" .. sp end
+        print(string.format("[s1-diag] %s target=%s steps={%s} census: %s pendingGrow={%s}",
+          tostring(site.name), tostring(s1.target), table.concat(steps, ", "),
+          table.concat(parts, " "), table.concat(pend, ",")))
       end
     end
     local os_ = require("os")

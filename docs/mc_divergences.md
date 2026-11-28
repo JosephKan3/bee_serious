@@ -112,6 +112,29 @@ procedure".
     legacy's (#3), which suggests #3 is legacy-specific (it fetches/offloads
     differently), not shared scheduler logic.
 
+15. **Census can't see apiary queens, so a banked donor flips back to
+    unbanked.** Once Cultivated's only pure princess was a grow queen in site2,
+    storage+cargo showed P=0; T7 bounced between Cultivated and Majestic every
+    round, and the other site blocked on parents that were in the apiary
+    (`cycle 12`, rounds 3-11). Legacy's census has the same blind spot.
+    Fix (robot_world): remember pure GROW queens per site
+    (`ctx.state.pendingGrowQueens`) and count each as a pure princess until
+    that site's offspring is harvested (a grow cross always returns one).
+    Verified: T7 stayed on Majestic every round after the fix. Side
+    effect: the other site may plan a job needing that princess and get an
+    honest `fetch_failed: no P:Cultivated` for a round.
+16. **Second scheduler deadlock: princess parent with only carrier
+    DRONES. FIXED.** Toward Majestic (plan Common=Forest×Meadows,
+    Cultivated=Common×Forest, Noble=Common×Cultivated,
+    Majestic=Noble×Cultivated), the new `[s1-diag]` line showed Common
+    P=1 V=0 W=4, Forest P=1 (reserve), Meadows P=7: `seedPrincess` only
+    ever uses the step's own princess species (Forest, no surplus), and
+    nothing used the 6 surplus Meadows princesses. `replenishJob`'s second
+    rung seeds carriers of the stuck parent with the richest surplus
+    princess species. **Verified in-game**: both sites seeded Common carriers
+    from Meadows, then the normal ladder resumed (`convert`/`grow` Common).
+    Regression: `core/nodes/s1_replenish_test.lua` scenario 6.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

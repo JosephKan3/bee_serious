@@ -106,6 +106,9 @@ function M.visitAllApiaries(ctx)
   for _, site in ipairs(w.config.sites) do
     local n = w.legacy.harvestSite(w.config, site) or 0
     total = total + n
+    if n > 0 and ctx.state.pendingGrowQueens then
+      ctx.state.pendingGrowQueens[site.name or (site.x .. ":" .. site.z)] = nil
+    end
     ctx.state.apiaries[site.name or (site.x .. ":" .. site.z)] = { harvested = n }
   end
   readCargo(ctx)
@@ -122,6 +125,10 @@ function M.extractInputOutputBees(ctx)
   local site = ctx.state.currentSite
   if not site then return "no_current_site" end
   local n = w.legacy.harvestSite(w.config, site) or 0
+  -- offspring came out: a pending grow queen at this site has returned
+  if n > 0 and ctx.state.pendingGrowQueens then
+    ctx.state.pendingGrowQueens[site.name or (site.x .. ":" .. site.z)] = nil
+  end
   readCargo(ctx)
   return "harvested:" .. n
 end
@@ -194,8 +201,28 @@ local function refreshCensus(ctx)
   local L, config = w.legacy, w.config
   if not config._bankCensus then L.scanStorageCensus(config) end
   local cSum, cConv, cKeys, cConvD = L.cargoCensus(config)
+  local summary = L.mergeCensus(config._bankCensus, cSum)
+  -- Queens of GROW jobs (pure x pure, one species) are in an apiary, not in
+  -- storage/cargo, so the census can't see them. But a grow cross ALWAYS
+  -- returns a pure princess of that species, so count each one as a pending
+  -- pure princess until that site's offspring is harvested. Without this, a
+  -- donor whose only pure princess is breeding looks UNBANKED: T7 flips
+  -- back to it and the other site blocks on parents that are sitting in the
+  -- apiary (seen in-game, cycle 12, Cultivated).
+  local pending = ctx.state.pendingGrowQueens
+  if pending and next(pending) then
+    local copy = {}
+    for sp, rec in pairs(summary) do
+      copy[sp] = { purePrincesses = rec.purePrincesses or 0, pureDrones = rec.pureDrones or 0 }
+    end
+    for _, sp in pairs(pending) do
+      copy[sp] = copy[sp] or { purePrincesses = 0, pureDrones = 0 }
+      copy[sp].purePrincesses = copy[sp].purePrincesses + 1
+    end
+    summary = copy
+  end
   local cen = {
-    summary = L.mergeCensus(config._bankCensus, cSum),
+    summary = summary,
     convertible = L.mergeConvertible(config._bankConvertible, cConv),
     convertibleDrones = L.mergeConvertible(config._bankConvertibleDrones, cConvD),
     cargoKeys = cKeys,
@@ -317,12 +344,36 @@ local function pullParent(ctx, keys, wholeStack, allowBank)
   return nil, "no " .. table.concat(keys, "/")
 end
 
+-- Special-condition gate for mutate jobs (legacy runGenebankSchedule:1846):
+-- the mutation needs something the robot can't provide (foundation block,
+-- biome, climate, time window). Delegates to legacy gateSpecialConditions,
+-- which honours config.confirmCondition (mc/run installs a non-blocking
+-- "defer" override unless run interactively). Returns a status string when
+-- the job must wait, nil when it may proceed.
+local function conditionGate(ctx)
+  local w, job = ctx.world, ctx.state.currentJob
+  if not job or job.type ~= "mutate" then return nil end
+  local plan = ctx.state.climbPlan
+  local conds
+  for _, st in ipairs(plan and plan.steps or {}) do
+    if st.result == job.result then conds = st.conditions end
+  end
+  if conds and #conds > 0 and not w.legacy.gateSpecialConditions(w.config, conds, job.result) then
+    return "awaiting_special_condition:" .. table.concat(conds, "; ")
+  end
+  return nil
+end
+M._conditionGate = conditionGate
+
 -- fetchTrip: real storage trip for whichever parents aren't resident.
 function M.fetchJobParents(ctx)
   bump(ctx, "fetchJobParents")
   local spec = ctx.state.currentJobSpec
   local job = ctx.state.currentJob
   if not spec then return "no_spec" end
+  -- don't move bees for a step that can't run (legacy gates before fetching)
+  local waiting = conditionGate(ctx)
+  if waiting then ctx.state.parentsReady = false; return waiting end
   refreshCensus(ctx)
   local isGrow = job and (job.type == "grow")
   local pKeys = { spec.pKey }
@@ -345,8 +396,7 @@ end
 -- apiary (legacy executeJobAtApiary's swapQueen/swapDrone sequence).
 -- v1 SIMPLIFICATION (grain of salt): takes the FIRST matching cargo
 -- princess/drone; legacy ranks princesses by purity and drones by
--- BB.selectBestDrone. Special-condition gating for mutate jobs is not
--- ported yet either.
+-- BB.selectBestDrone. Mutate jobs pass the special-condition gate first.
 function M.enqueueBreedingJob(ctx)
   bump(ctx, "enqueueBreedingJob")
   local w = ctx.world
@@ -355,6 +405,8 @@ function M.enqueueBreedingJob(ctx)
   if job.type == "done" then return "job_done:" .. tostring(ctx.state.currentClimbTarget) end
   if job.type == "blocked" then return "blocked:" .. tostring(job.need) end
   if not spec or not site then return "no_spec_or_site" end
+  local waiting = conditionGate(ctx)
+  if waiting then return waiting end
   local cen = refreshCensus(ctx)
   local pKeyUsed, dKeyUsed = spec.pKey, spec.dKey
   local pe = firstEntry(cen.cargoKeys, spec.pKey)
@@ -379,6 +431,10 @@ function M.enqueueBreedingJob(ctx)
   end
   w.robotLib.select(dSlot)
   if not w.beekeeper.swapDrone(down) then readCargo(ctx); return "swap_drone_failed" end
+  if job.type == "grow" then
+    ctx.state.pendingGrowQueens = ctx.state.pendingGrowQueens or {}
+    ctx.state.pendingGrowQueens[site.name or (site.x .. ":" .. site.z)] = job.species
+  end
   readCargo(ctx)
   return string.format("loaded %s at %s: %s(s%d) x %s(s%d)", job.type, tostring(site.name),
     pKeyUsed, pe.slot, dKeyUsed, de.slot)
@@ -455,7 +511,8 @@ function M.new(opts)
     backend = "mc",
   }
   for k, v in pairs(M) do
-    if type(v) == "function" and k ~= "new" and k ~= "readCargo" and k ~= "refreshCensus" then
+    if type(v) == "function" and k ~= "new" and k ~= "readCargo" and k ~= "refreshCensus"
+        and k ~= "_conditionGate" then
       world[k] = v
     end
   end

@@ -163,7 +163,11 @@ Registry.define({
     local rep = Scheduler.replenishJob(ctx.state.s1)
     if rep then
       ctx.state.currentJob = rep
-      return string.format("job = convert (replenish %s princesses: at reserve, carrier available)", rep.to)
+      if rep.type == "convert" then
+        return string.format("job = convert (replenish %s princesses: at reserve, carrier available)", rep.to)
+      end
+      return string.format("job = seedPrincess (replenish %s carriers via surplus %s princess)",
+        rep.species, rep.princess)
     end
     ctx.state.currentJob = { type = "blocked", need = "no actionable job (replan)" }
     return "job = blocked: no actionable job (replan)"
