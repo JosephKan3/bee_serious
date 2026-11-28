@@ -159,9 +159,14 @@ needs — never stash world-shaped data anywhere else.
   `offloadSurplus`, `analyzeWorkingSlots`, `restockHoney`, `scanStorageCensus`,
   `consolidateCargo`, `restockFromStorage`, `Nav.*`) and refreshes
   `ctx.state.cargo`/`cargoSize`/`honeyCount` from a per-slot inventory read
-  after every call. All planning/breeding methods and `discardSurplus` are
-  still **stubs**: they return `mc_todo:<name>`, count themselves in
-  `ctx.state.mcTodo`, and never touch the world. Driven by `mc/run.lua`
-  (probe: Start→Scan→Init + VISIT per site); unit-tested off-hardware by
-  `mc/world/robot_world_test.lua`; verified in-game (see
+  after every call. **v1 adds the traitmax climb**: T7 (legacy
+  traitmaxTarget logic), Climb, c0 (legacy `buildSchedulerState` over the
+  merged storage+cargo census, so core's `s1_scheduler_core` picks the
+  job), and the hardware `fetchJobParents` / `enqueueBreedingJob`
+  (swapQueen + one drone via swapDrone, behind legacy's apiaryLoadGuard).
+  Rainbow/species modes, S2 and `discardSurplus` are still **stubs**
+  (`mc_todo:<name>`, never touch the world). Driven by `mc/run.lua`
+  (`probe`, or `cycle N` = real breeding); off-hardware tests
+  `mc/world/robot_world_test.lua` + `robot_world_s1_test.lua` (parity
+  with the live robot's first job); verified in-game (see
   `docs/mc_divergences.md`). No node file changed for it.

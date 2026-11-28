@@ -16,8 +16,25 @@
   top-up) and `dumpstate.lua` (live JSON snapshot); host-side
   `pen_report.py`, `compare_cargo.py` (log vs real cargo), `deploy_mc.py`.
 - **Docs**: `docs/mc_controls.md` (driving the client, reset + test
-  procedure) and `docs/mc_divergences.md` (7 findings so far, e.g. the Charger
+  procedure) and `docs/mc_divergences.md` (findings, e.g. the Charger
   counted as a bee store, honey restock owned by analysis, storage drained).
+
+### The rewrite breeds on real hardware (traitmax climb)
+
+- `robot_world` v1: T7 (legacy traitmax target logic), Climb, c0 (legacy
+  `buildSchedulerState` over the merged storage+cargo census), and the
+  hardware `fetchJobParents` / `enqueueBreedingJob`. `mc/run cycle N` runs N
+  rounds of the full Mode descent per site. Parity test
+  `mc/world/robot_world_s1_test.lua`: same first job as the live robot.
+- **Scheduler deadlock fixed** (`s1_scheduler_core.replenishJob`, used
+  by `c4` only when it would otherwise block): a princess parent stuck at
+  exactly its reserve is replenished via `convert` (carrier princess + one
+  surplus drone). Legacy and the rewrite were both stuck on this. Regression test
+  from the real in-game state: `core/nodes/s1_replenish_test.lua`.
+  In-game: unblocked, then bred the first pure Common bank and the first
+  pure Cultivated.
+- `mc/run` restores the startup facing after flying home (Nav didn't)
+  and unloads cached modules at startup (OpenOS keeps them across runs).
 
 ## 2026-08-01
 

@@ -1,0 +1,77 @@
+--[[
+  s1_replenish_test.lua — regression for the "princess parent stuck at its
+  reserve" deadlock, using the REAL census the live robot was blocked on
+  (Debug Card dumpstate, 2026-11-28, after `mc/run cycle 8`):
+
+    storage: Forest P=1 (= reserve) D=64, Meadows P=5
+    cargo:   Meadows P=2 (pure), 1x Forest/Meadows hybrid princess (V:Forest,
+             V:Meadows), Meadows D=60, plenty of W:Common / W:Forest /
+             W:Meadows carrier drones, 1 pure Common drone
+    plan:    Common = Forest x Meadows, then Cultivated (Common x Forest)
+
+  Before the fix both legacy and the rewrite returned
+  `blocked: no actionable job (replan)` forever from this state.
+
+  Run: lua core/nodes/s1_replenish_test.lua
+--]]
+
+package.path = "./?.lua;" .. package.path
+
+local S = require("core.nodes.s1_scheduler_core")
+
+local failures = 0
+local function check(name, cond, detail)
+  if cond then print("OK   " .. name)
+  else failures = failures + 1; print("FAIL " .. name .. (detail and (" -- " .. detail) or "")) end
+end
+
+local function realDeadlockState()
+  return {
+    banks = {
+      Forest = { purePrincesses = 1, pureDrones = 64 + 4 },
+      Meadows = { purePrincesses = 5 + 2, pureDrones = 60 },
+      Common = { purePrincesses = 0, pureDrones = 1 },
+    },
+    convertible = { Forest = 1, Meadows = 1 },             -- the hybrid princess
+    convertibleDrones = { Common = 2, Forest = 10, Meadows = 10, Cultivated = 3, Noble = 2 },
+    steps = {
+      { result = "Common", princess = "Forest", drone = "Meadows" },
+      { result = "Cultivated", princess = "Common", drone = "Forest" },
+    },
+    baseSpecies = { Forest = true, Meadows = true },
+    target = "Cultivated",
+    minPrincesses = 1, minDrones = 8,
+  }
+end
+
+-- 1. the deadlock reproduces without the fallback
+local st = realDeadlockState()
+check("base phase has nothing to do (Forest is AT, not below, its reserve)", S.basePhaseJob(st) == nil)
+check("deepestUnmetStep finds no job (the live robot's 'blocked' state)", S.deepestUnmetStep(st) == nil)
+
+-- 2. the fallback breaks it the right way
+local rep = S.replenishJob(st)
+check("replenishJob proposes convert toward Forest", rep and rep.type == "convert" and rep.to == "Forest",
+  rep and (rep.type .. ":" .. tostring(rep.to)) or "nil")
+
+-- 3. it never spends the reserve: no carrier -> nothing to do
+st = realDeadlockState()
+st.convertible.Forest = 0
+check("no V:Forest carrier -> no replenish (would have to spend the reserve)", S.replenishJob(st) == nil)
+
+-- 4. no SURPLUS pure drone -> nothing to do (the drone reserve is capital too)
+st = realDeadlockState()
+st.banks.Forest.pureDrones = 8
+check("Forest drones at reserve -> no replenish", S.replenishJob(st) == nil)
+
+-- 5. once Forest has a surplus princess, the climb proceeds normally again
+st = realDeadlockState()
+st.banks.Forest.purePrincesses = 2
+local unmet = S.deepestUnmetStep(st)
+check("with a surplus Forest princess the climb seeds Common carriers again",
+  unmet and unmet.job.type == "seedPrincess" and unmet.job.princess == "Forest",
+  unmet and unmet.job.type or "nil")
+check("and replenish is not needed then", S.replenishJob(st) == nil)
+
+print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
+os.exit(failures == 0 and 0 or 1)

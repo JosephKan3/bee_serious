@@ -168,6 +168,30 @@ end
 --   3. purePrincesses < princess-surplus-owed -> "princess_surplus" (bpj)
 -- Returns a tier string, or nil if this step's bank already meets its
 -- build target (X is fully stocked -> Phase 2 should try the NEXT step).
+-- REPLENISH (new, 2026-11-28 -- a deliberate fix, NOT in legacy): the
+-- climb deadlocks when a species needed as a PRINCESS parent sits at
+-- exactly its reserve (purePrincesses == minPrincesses). seedPrincess/
+-- mutate need a SURPLUS princess, and basePhaseJob only converts when a
+-- species is strictly BELOW the reserve. Forestry gives one princess per
+-- queen, so pure princesses can't just be "grown" in number; the only
+-- way to mint one is convert: a carrier princess (V:b) x one pure drone
+-- (D:b), ~50% pure. That spends a carrier and one SURPLUS drone, never
+-- the reserve. Observed on the live robot: legacy and the rewrite both sat
+-- at `blocked: no actionable job (replan)` holding Forest P=1 (reserve),
+-- a V:Forest carrier princess and 64 pure Forest drones.
+-- Only consulted as a fallback when deepestUnmetStep finds nothing, so
+-- it never pre-empts a job the climb could already run.
+function M.replenishJob(state)
+  local princessParent = M.parentRoles(state.steps)
+  for _, b in ipairs(sortedKeys(princessParent)) do
+    if not M.princessSurplus(state, b) and M.hasCarrierPrincess(state, b)
+        and M.droneSurplus(state, b) then
+      return { type = "convert", to = b }
+    end
+  end
+  return nil
+end
+
 function M.unmetTier(state, step)
   local X = step.result
   local have = M.bankOf(state.banks or {}, X)

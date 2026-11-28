@@ -7,7 +7,12 @@
 
       mc/run            -- probe: Start -> Scan -> Init, then the VISIT
                            subgraph once per site, then fly home. NO breeding,
-                           NO discards (those world methods are still stubs).
+                           NO discards.
+      mc/run cycle N    -- BREEDS: Start -> Scan -> Init, then N rounds of the
+                           full Mode descent per site (traitmax: T11 -> T7 ->
+                           Climb -> Visit1 -> S1 -> fetch -> Enq1), with the
+                           Cycle bookkeeping (consolidate, charge) between
+                           rounds. Rainbow/species/S2 still stubbed.
 
   Writes:
       mc_run.log    -- every print + one "[step]" line per engine step
@@ -17,6 +22,16 @@
 --]]
 
 package.path = "/home/?.lua;" .. package.path
+
+-- OpenOS keeps package.loaded across programs in one boot. Without this, a
+-- second `mc/run` re-defines every node into the still-populated Registry
+-- ("node 'Start' is already registered") and reuses legacy's config table
+-- with a STALE cached census (_bankCensus). Start every run clean.
+for name in pairs(package.loaded) do
+  if name:match("^core%.") or name:match("^mc%.") or name:match("^bee_") then
+    package.loaded[name] = nil
+  end
+end
 
 -- tee print() into mc_run.log (same idea as legacy bee_keeper_manager_run)
 local logFile = io.open("/home/mc_run.log", "a")
@@ -31,8 +46,13 @@ _G.print = function(...)
   end
 end
 
+local args = { ... }
+
 local function main()
-  print(string.format("===== mc/run started %s =====", tostring(os.time())))
+  local mode = args[1] or "probe"
+  local rounds = tonumber(args[2] or "") or 1
+  print(string.format("===== mc/run %s %s started %s =====", mode,
+    mode == "cycle" and rounds or "", tostring(os.time())))
   local component = require("component")
   local serialization = require("serialization")
   local robotLib = require("robot")
@@ -41,6 +61,10 @@ local function main()
   local Context = require("core.state.context")
   require("core.nodes.init_scan")
   local Visit = require("core.nodes.visit")
+  if mode == "cycle" then
+    require("core.nodes.mode")
+    require("core.nodes.s1")
+  end
   local RobotWorld = require("mc.world.robot_world")
 
   local L = require("bee_keeper_manager")
@@ -69,9 +93,18 @@ local function main()
   -- setup scan (west, for the test pen): Nav is pure dead reckoning
   Nav.setHome(nil)
 
+  if mode == "cycle" then
+    local g, gerr = L.loadMutationGraph(config)
+    print("mutation graph: " .. (g and "loaded" or ("MISSING " .. tostring(gerr))))
+    local t, terr = L.loadTemplates(config)
+    print("templates: " .. (t and "loaded" or ("MISSING " .. tostring(terr))))
+  end
+
   local world = RobotWorld.new({
     legacy = L, nav = Nav, config = config,
     ic = component.inventory_controller, robotLib = robotLib,
+    beekeeper = component.beekeeper, sides = require("sides"),
+    traitmax = require("bee_traitmax"), traitCfg = require("bee_trait_config"),
   })
   local ctx = Context.new(world, { config = { chargeThreshold = config.chargeThreshold } })
 
@@ -86,16 +119,57 @@ local function main()
     name = Engine.step(ctx, name).next
   end
 
-  -- one VISIT per site (what Visit1/Visit2 do inside S1/S2)
-  for _, site in ipairs(config.sites) do
-    ctx.state.currentSite = site
-    print(string.format("-- VISIT %s (%d,%d) mode=%s", tostring(site.name), site.x, site.z,
-      tostring(site.mode)))
-    Visit.runToRest(ctx, "ex")
+  if mode == "cycle" then
+    -- the Mode descent for one site, to its first rest (Enq1/Chk1 or a
+    -- decision leaf). Fresh per-site decision state each time, like
+    -- legacy's per-site runGenebankSchedule call.
+    local function descend(site)
+      ctx.state.currentSite = site
+      for _, k in ipairs({ "currentJob", "currentJobSpec", "currentJobDirection",
+                           "currentClimbTarget", "climbSteps", "s1BaseJob", "parentsReady" }) do
+        ctx.state[k] = nil
+      end
+      local n, name = 0, "Mode"
+      while name and n < 40 do
+        local r = Engine.step(ctx, name)
+        n = n + 1
+        -- Enq1 is the act of this descent (load, or an honest refusal);
+        -- Chk1/Bank only matter once a donor is banked, which T7 already
+        -- accounts for on the next round
+        if r.node == "Enq1" then break end
+        name = r.next
+      end
+    end
+    local os_ = require("os")
+    for round = 1, rounds do
+      print(string.format("== round %d/%d", round, rounds))
+      for _, site in ipairs(Nav.orderByProximity(config.sites)) do
+        print(string.format("-- %s (%d,%d) mode=%s", tostring(site.name), site.x, site.z,
+          tostring(site.mode)))
+        descend(site)
+      end
+      print("[cycle] " .. world.consolidateCargo(ctx))
+      if world.needCharge(ctx) then print("[cycle] " .. world.chargeAtHome(ctx)) end
+      if round < rounds then os_.sleep(5) end
+    end
+  else
+    -- probe: one VISIT per site (what Visit1/Visit2 do inside S1/S2)
+    for _, site in ipairs(config.sites) do
+      ctx.state.currentSite = site
+      print(string.format("-- VISIT %s (%d,%d) mode=%s", tostring(site.name), site.x, site.z,
+        tostring(site.mode)))
+      Visit.runToRest(ctx, "ex")
+    end
   end
 
   local ok, reason = Nav.gotoHome()
   print("returned home: " .. tostring(ok) .. " " .. tostring(reason or ""))
+  -- Nav.gotoHome restores position but NOT facing, and the next run's
+  -- Nav.setHome assumes the startup facing (internal 1). Turn back so a
+  -- restart without re-placing the robot keeps dead reckoning valid.
+  local delta = (1 - Nav.getFacing()) % 4
+  if delta == 3 then robotLib.turnLeft() else for _ = 1, delta do robotLib.turnRight() end end
+  print("restored startup facing (" .. delta .. " turn(s))")
 
   -- end-of-run summary (kept small: no full genomes)
   local cargo = {}

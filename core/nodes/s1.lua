@@ -154,11 +154,18 @@ Registry.define({
   name = "c4",
   run = function(ctx)
     local unmet = Scheduler.deepestUnmetStep(ctx.state.s1)
-    local job = unmet and unmet.job or { type = "blocked", need = "no actionable job (replan)" }
-    ctx.state.currentJob = job
     if unmet then
-      return string.format("job = %s (step %s, tier %s)", job.type, unmet.step.result, unmet.tier)
+      ctx.state.currentJob = unmet.job
+      return string.format("job = %s (step %s, tier %s)", unmet.job.type, unmet.step.result, unmet.tier)
     end
+    -- fallback before conceding: replenish a princess parent stuck at its
+    -- reserve (see s1_scheduler_core.replenishJob)
+    local rep = Scheduler.replenishJob(ctx.state.s1)
+    if rep then
+      ctx.state.currentJob = rep
+      return string.format("job = convert (replenish %s princesses: at reserve, carrier available)", rep.to)
+    end
+    ctx.state.currentJob = { type = "blocked", need = "no actionable job (replan)" }
     return "job = blocked: no actionable job (replan)"
   end,
   children = { { to = "spec", guard = G.always } },

@@ -11,12 +11,16 @@
   legacy code already learned the hard way (product slots 3..N, honeydew
   drawer side, per-slot inventory_controller costs, ...).
 
-  Coverage (v0, 2026-11-28):
+  Coverage (v1, 2026-11-28):
     REAL   initializeInventory, scanAllStorage, visitAllApiaries,
            getNavPosition, extractInputOutputBees, depositToStorage,
            scanNewBees, refuelFromHoneyBarrel, consolidateCargo,
            restockFromStorage, needCharge, chargeAtHome
-    STUB   every planning/breeding method (Mode/S1/S2) and discardSurplus:
+    REAL   traitmax climb (T7 / Climb / S1): T7 = legacy traitmaxTarget
+           logic; c0 = legacy buildSchedulerState over the merged
+           storage+cargo census (so core's s1_scheduler_core picks the job);
+           fetchJobParents + enqueueBreedingJob talk to the hardware.
+    STUB   rainbow/species modes, S2 (spread loop), discardSurplus:
            returns "mc_todo:<name>", records the call in
            ctx.state.mcTodo, and does NOTHING to the world. A probe run
            therefore can never load an apiary or trash a bee by accident.
@@ -178,15 +182,233 @@ function M.chargeAtHome(ctx)
 end
 
 -- --------------------------------------------------------------------- --
--- STUBS: planning/breeding (not yet ported to real hardware)
+-- S1 / traitmax climb (v1): planning on legacy's REAL census + data,
+-- hardware only in fetchJobParents / enqueueBreedingJob
+-- --------------------------------------------------------------------- --
+
+-- Storage census (cached by legacy, refreshed by Scan + incremental deltas)
+-- merged with a fresh cargo census -- exactly the inputs legacy
+-- runGenebankSchedule feeds its scheduler (bee_keeper_manager.lua:1769).
+local function refreshCensus(ctx)
+  local w = ctx.world
+  local L, config = w.legacy, w.config
+  if not config._bankCensus then L.scanStorageCensus(config) end
+  local cSum, cConv, cKeys, cConvD = L.cargoCensus(config)
+  local cen = {
+    summary = L.mergeCensus(config._bankCensus, cSum),
+    convertible = L.mergeConvertible(config._bankConvertible, cConv),
+    convertibleDrones = L.mergeConvertible(config._bankConvertibleDrones, cConvD),
+    cargoKeys = cKeys,
+    storageKeys = config._bankSlotsByKey or {},
+  }
+  ctx.state.census = cen
+  ctx.state.cargoKeys = cKeys
+  -- mode_guards.perfectBeeBanked reads ctx.state.bank
+  ctx.state.bank = cen.summary
+  return cen
+end
+M.refreshCensus = refreshCensus
+
+-- T7: legacy traitmaxTarget (bee_keeper_manager.lua:1745), verbatim logic,
+-- using the legacy graph/templates/trait modules deployed on the robot.
+function M.shortestMutatePathToPerfectAlleles(ctx)
+  bump(ctx, "shortestMutatePathToPerfectAlleles")
+  local w = ctx.world
+  local graph = w.config.mutationGraph
+  if not graph then
+    ctx.state.climbSteps = {}
+    return "traitmax_no_mutation_graph"
+  end
+  local cen = refreshCensus(ctx)
+  local owned, banked = {}, {}
+  for sp, s in pairs(cen.summary) do
+    if (graph.leaves or {})[sp] then owned[sp] = true end
+    if (s.purePrincesses or 0) >= 1 then banked[sp] = true end
+  end
+  local plan = w.traitmax.plan(graph, owned, w.config.templates or {},
+    w.traitCfg.activeTraits(), w.traitCfg.isGoodValue, banked)
+  ctx.state.traitmaxPlan = plan
+  local target = w.traitmax.nextDonor(graph, owned, banked, plan.donorSet)
+  if not target then
+    ctx.state.climbSteps = {}
+    return string.format("traitmax_donors_banked:combine (%d uncoverable)", #(plan.uncoverable or {}))
+  end
+  ctx.state.climbSteps = { target }
+  return string.format("traitmax next donor: %s (%d donor(s), %d remaining)", target,
+    #(plan.donors or {}), w.traitmax.remaining(plan.donorSet, banked) or -1)
+end
+
+-- Climb: pop the deepest unmet step (same as fake_world; pure).
+function M.selectNextParentSpecies(ctx)
+  local steps = ctx.state.climbSteps
+  if not steps or #steps == 0 then
+    ctx.state.currentClimbTarget = nil
+    return "climb_no_steps_pending"
+  end
+  local step = table.remove(steps)
+  ctx.state.currentClimbTarget = step
+  return string.format("selected parent species step: %s (%d remaining)", step, #steps)
+end
+
+-- c0: legacy M.buildSchedulerState -> ctx.state.s1 (identical shape to what
+-- core/nodes/s1_scheduler_core.lua was ported 1:1 from).
+function M.buildSchedulerState(ctx)
+  bump(ctx, "buildSchedulerState")
+  local w = ctx.world
+  local target = ctx.state.currentClimbTarget
+  if not w.config.mutationGraph then return "no_mutation_graph" end
+  local cen = refreshCensus(ctx)
+  local state, plan = w.legacy.buildSchedulerState(w.config, ctx.state.currentSite,
+    cen.summary, cen.convertible, target, cen.convertibleDrones)
+  ctx.state.s1 = state
+  ctx.state.climbPlan = plan
+  return string.format("scheduler state built for target '%s' (%d step(s))",
+    tostring(target), #(state.steps or {}))
+end
+
+local function freeCargoSlot(ctx, exclude)
+  local w = ctx.world
+  for slot = 1, w.robotLib.inventorySize() do
+    if slot ~= w.config.honeySlot and not (exclude and exclude[slot])
+        and w.ic.getStackInInternalSlot(slot) == nil then
+      return slot
+    end
+  end
+  return nil
+end
+
+local function firstEntry(index, key)
+  local list = key and index[key]
+  return list and list[1] or nil
+end
+
+-- Pull ONE parent (princess: 1 bee; drone: the whole stack, like legacy, so
+-- probabilistic retries stay resident) from storage into a free cargo slot.
+local function pullParent(ctx, keys, wholeStack, allowBank)
+  local w = ctx.world
+  local cen = ctx.state.census
+  for _, key in ipairs(keys) do
+    if firstEntry(cen.cargoKeys, key) then return "resident:" .. key end
+  end
+  local down = w.sides.down
+  for _, key in ipairs(keys) do
+    for _, e in ipairs(cen.storageKeys[key] or {}) do
+      if allowBank or not e.bank then
+        local pos = w.legacy.storagePositions(w.config)[e.pos]
+        local free = freeCargoSlot(ctx)
+        if not free then return nil, "cargo_full" end
+        if pos and w.nav.gotoXZ(pos.x, pos.z) then
+          local before = w.ic.getStackInSlot(down, e.slot)
+          if before then
+            w.robotLib.select(free)
+            local want = wholeStack and (before.size or 1) or 1
+            local moved = w.ic.suckFromSlot(down, e.slot, want)
+            if moved then
+              local after = w.ic.getStackInSlot(down, e.slot)
+              local n = (before.size or 0) - (after and after.size or 0)
+              w.legacy.censusApplyStack(w.config, e.pos, e.slot, before, n, true, after == nil)
+              return "fetched:" .. key .. "x" .. n
+            end
+          end
+        end
+      end
+    end
+  end
+  return nil, "no " .. table.concat(keys, "/")
+end
+
+-- fetchTrip: real storage trip for whichever parents aren't resident.
+function M.fetchJobParents(ctx)
+  bump(ctx, "fetchJobParents")
+  local spec = ctx.state.currentJobSpec
+  local job = ctx.state.currentJob
+  if not spec then return "no_spec" end
+  refreshCensus(ctx)
+  local isGrow = job and (job.type == "grow")
+  local pKeys = { spec.pKey }
+  if spec.pAltKey then pKeys[2] = spec.pAltKey end
+  local dKeys = { spec.dKey }
+  if spec.dAltKey then dKeys[2] = spec.dAltKey end
+  local pr, pWhy = pullParent(ctx, pKeys, false, isGrow)
+  refreshCensus(ctx)
+  local dr, dWhy = pullParent(ctx, dKeys, true, isGrow)
+  refreshCensus(ctx)
+  readCargo(ctx)
+  ctx.state.parentsReady = (pr ~= nil and dr ~= nil)
+  if not ctx.state.parentsReady then
+    return "fetch_failed:" .. tostring(pWhy or pr) .. "," .. tostring(dWhy or dr)
+  end
+  return "parents " .. pr .. " + " .. dr
+end
+
+-- Enq1: load the job's princess + ONE drone into the current site's
+-- apiary (legacy executeJobAtApiary's swapQueen/swapDrone sequence).
+-- v1 SIMPLIFICATION (grain of salt): takes the FIRST matching cargo
+-- princess/drone; legacy ranks princesses by purity and drones by
+-- BB.selectBestDrone. Special-condition gating for mutate jobs is not
+-- ported yet either.
+function M.enqueueBreedingJob(ctx)
+  bump(ctx, "enqueueBreedingJob")
+  local w = ctx.world
+  local job, spec, site = ctx.state.currentJob, ctx.state.currentJobSpec, ctx.state.currentSite
+  if not job then return "no_job" end
+  if job.type == "done" then return "job_done:" .. tostring(ctx.state.currentClimbTarget) end
+  if job.type == "blocked" then return "blocked:" .. tostring(job.need) end
+  if not spec or not site then return "no_spec_or_site" end
+  local cen = refreshCensus(ctx)
+  local pKeyUsed, dKeyUsed = spec.pKey, spec.dKey
+  local pe = firstEntry(cen.cargoKeys, spec.pKey)
+  if not pe and spec.pAltKey then pe = firstEntry(cen.cargoKeys, spec.pAltKey); pKeyUsed = spec.pAltKey end
+  local de = firstEntry(cen.cargoKeys, spec.dKey)
+  if not de and spec.dAltKey then de = firstEntry(cen.cargoKeys, spec.dAltKey); dKeyUsed = spec.dAltKey end
+  if not pe or not de then return "job_parents_missing_in_cargo" end
+  if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
+  local down = w.sides.down
+  local guard = w.legacy.apiaryLoadGuard(down, site)
+  if guard then return guard end
+  w.robotLib.select(pe.slot)
+  if not w.beekeeper.swapQueen(down) then readCargo(ctx); return "swap_queen_failed" end
+  local dSlot = de.slot
+  local dStack = w.ic.getStackInInternalSlot(dSlot)
+  if dStack and (dStack.size or 1) > 1 then
+    local free = freeCargoSlot(ctx)
+    if not free then readCargo(ctx); return "cargo_full_cannot_split_drone_stack" end
+    w.robotLib.select(dSlot)
+    w.robotLib.transferTo(free, 1)
+    dSlot = free
+  end
+  w.robotLib.select(dSlot)
+  if not w.beekeeper.swapDrone(down) then readCargo(ctx); return "swap_drone_failed" end
+  readCargo(ctx)
+  return string.format("loaded %s at %s: %s(s%d) x %s(s%d)", job.type, tostring(site.name),
+    pKeyUsed, pe.slot, dKeyUsed, de.slot)
+end
+
+-- Chk1: has the climb target met the banking reserve? (BOOLEAN -- the sim's
+-- version returns the truthy string "no_target" when there is no target,
+-- which makes Chk1 -> Bank fire with nothing to bank; not repeated here.)
+function M.targetSpeciesMetBankingReq(ctx)
+  local target = ctx.state.currentClimbTarget
+  if not target then return false end
+  local rec = (ctx.state.census and ctx.state.census.summary or {})[target]
+  local s1 = ctx.state.s1 or {}
+  return rec ~= nil and (rec.purePrincesses or 0) >= (s1.minPrincesses or 1)
+    and (rec.pureDrones or 0) >= (s1.minDrones or 8)
+end
+
+function M.buildPerfectBeeBank(ctx)
+  local target = ctx.state.currentClimbTarget
+  if not target then return "bank_no_target" end
+  return "banked donor: " .. target .. " (bank lives in storage; nothing to move)"
+end
+
+-- --------------------------------------------------------------------- --
+-- STUBS: not yet ported to real hardware
 -- --------------------------------------------------------------------- --
 
 M.TODO = {
   "discardSurplus",
-  "rainbowCollect", "speciesClimb", "shortestMutatePathToPerfectAlleles",
-  "selectNextParentSpecies", "getAllReachableSpecies",
-  "buildSchedulerState", "fetchJobParents", "enqueueBreedingJob",
-  "targetSpeciesMetBankingReq", "buildPerfectBeeBank",
+  "rainbowCollect", "speciesClimb", "getAllReachableSpecies",
   "selectNextTargetSpecies", "computeWorkingTrait", "selectImprintPrincess",
   "selectIntroduceDrone", "selectHomozygizeDrone", "targetSpeciesBanked",
   "crossbreedPerfectOntoTarget",
@@ -210,6 +432,11 @@ end
   config   = legacy config table with sites/storage resolved (required)
   ic       = component.inventory_controller  (required)
   robotLib = require("robot")                (required)
+  -- needed by the S1/traitmax port (optional for the I/O-only probe):
+  beekeeper = component.beekeeper
+  sides     = require("sides")
+  traitmax  = require("bee_traitmax")         (legacy)
+  traitCfg  = require("bee_trait_config")     (legacy)
 --]]
 function M.new(opts)
   assert(opts and opts.legacy and opts.nav and opts.config and opts.ic and opts.robotLib,
@@ -220,11 +447,17 @@ function M.new(opts)
     config = opts.config,
     ic = opts.ic,
     robotLib = opts.robotLib,
+    beekeeper = opts.beekeeper,
+    sides = opts.sides or { down = 0 },
+    traitmax = opts.traitmax,
+    traitCfg = opts.traitCfg,
     stats = { slotQueries = 0 },
     backend = "mc",
   }
   for k, v in pairs(M) do
-    if type(v) == "function" and k ~= "new" and k ~= "readCargo" then world[k] = v end
+    if type(v) == "function" and k ~= "new" and k ~= "readCargo" and k ~= "refreshCensus" then
+      world[k] = v
+    end
   end
   return world
 end

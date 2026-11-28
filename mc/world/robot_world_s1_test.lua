@@ -1,0 +1,196 @@
+--[[
+  robot_world_s1_test.lua — the traitmax climb (T7 / Climb / S1) on
+  robot_world, driven by the REAL core engine and the REAL legacy planning
+  code (graph, templates, buildSchedulerState, census merging). Only the
+  hardware (inventory, nav, beekeeper) is faked.
+
+  PARITY CHECK against the live robot: after a pen reset (Forest + Meadows,
+  5 pure princesses + 64 pure drones each, all in storage) legacy's first
+  logged job was "mutating Forest x Meadows toward Common". The rewrite must
+  pick the same job from the same census.
+
+  Run from the repo root: lua mc/world/robot_world_s1_test.lua
+--]]
+
+package.path = "./?.lua;./legacy/?.lua;" .. package.path
+
+-- legacy requires these lazily; only the census/apiary-guard paths would
+-- touch them, and those are overridden below
+package.loaded["sides"] = { down = 0, bottom = 0, up = 1 }
+package.loaded["component"] = setmetatable({}, { __index = function() return {} end })
+
+local Engine = require("core.engine.engine")
+local Context = require("core.state.context")
+require("core.nodes.init_scan")
+require("core.nodes.visit")
+require("core.nodes.mode")
+require("core.nodes.s1")
+local RW = require("mc.world.robot_world")
+local L = require("bee_keeper_manager")
+
+local failures = 0
+local function check(name, cond, detail)
+  if cond then print("OK   " .. name)
+  else failures = failures + 1; print("FAIL " .. name .. (detail and (" -- " .. detail) or "")) end
+end
+
+-- ------------------------------------------------------------ world data
+local config = { honeySlot = 1, genebank = {}, workingSlots = {} }
+for s = 2, 16 do config.workingSlots[#config.workingSlots + 1] = s end
+assert(L.loadMutationGraph(config, "legacy/bee_mutations.dat"), "graph")
+assert(L.loadTemplates(config, "legacy/bee_templates.dat"), "templates")
+local site = { name = "site1", x = 2, z = 2, mode = "traitmax" }
+config.sites = { site }
+
+-- storage: store 1 = the reset chest (slots as dumpstate saw them, 0-based+1)
+local STORE = { x = 0, z = 3 }
+local store = {}
+local function bee(sp, role, n)
+  return { name = "Forestry:bee" .. role .. "GE", size = n or 1, sp = sp, role = role }
+end
+for i = 1, 5 do store[i] = bee("Meadows", "Princess") end
+for i = 6, 10 do store[i] = bee("Forest", "Princess") end
+store[11] = bee("Forest", "Drone", 64)
+store[12] = bee("Meadows", "Drone", 64)
+
+local cargo = { [1] = { name = "Forestry:honeydew", size = 64 } }
+local apiary = {}
+local selected = 1
+local swaps = {}
+
+-- census exactly like legacy newCensus would bucket these pure bees
+local function census(slots, loc)
+  local summary, keys = {}, {}
+  for slot, st in pairs(slots) do
+    if st.sp then
+      summary[st.sp] = summary[st.sp] or { purePrincesses = 0, pureDrones = 0 }
+      local k
+      if st.role == "Princess" then
+        summary[st.sp].purePrincesses = summary[st.sp].purePrincesses + st.size; k = "P:" .. st.sp
+      else
+        summary[st.sp].pureDrones = summary[st.sp].pureDrones + st.size; k = "D:" .. st.sp
+      end
+      keys[k] = keys[k] or {}
+      table.insert(keys[k], { pos = loc, slot = slot })
+    end
+  end
+  for _, list in pairs(keys) do table.sort(list, function(a, b) return a.slot < b.slot end) end
+  return summary, keys
+end
+
+local legacy = setmetatable({
+  scanStorageCensus = function(cfg)
+    local s, k = census(store, 1)
+    cfg._bankCensus, cfg._bankConvertible, cfg._bankConvertibleDrones, cfg._bankSlotsByKey = s, {}, {}, k
+    return s, {}, k, {}
+  end,
+  cargoCensus = function()
+    local c = {}
+    for slot, st in pairs(cargo) do if slot ~= 1 then c[slot] = st end end
+    local s, k = census(c, "cargo")
+    return s, {}, k, {}
+  end,
+  storagePositions = function() return { STORE } end,
+  censusApplyStack = function() end,
+  apiaryLoadGuard = function() return apiary[1] and "queen breeding" or nil end,
+  harvestSite = function() return 0 end,
+  analyzeWorkingSlots = function() return 0 end,
+  restockHoney = function() return true end,
+  offloadSurplus = function() return 0 end,
+}, { __index = L })
+
+local navAt = { x = 0, z = 0 }
+local nav = {
+  getPos = function() return { x = navAt.x, z = navAt.z } end,
+  gotoXZ = function(x, z) navAt = { x = x, z = z }; return true end,
+  needCharge = function() return false end,
+}
+local function here() return (navAt.x == STORE.x and navAt.z == STORE.z) and store
+  or ((navAt.x == site.x and navAt.z == site.z) and apiary) or {} end
+local ic = {
+  getStackInInternalSlot = function(s) return cargo[s] end,
+  getStackInSlot = function(_, s) return here()[s] end,
+  suckFromSlot = function(_, s, n)
+    local inv = here(); local st = inv[s]
+    if not st or cargo[selected] then return false end
+    local take = math.min(n, st.size)
+    cargo[selected] = { name = st.name, size = take, sp = st.sp, role = st.role }
+    st.size = st.size - take
+    if st.size == 0 then inv[s] = nil end
+    return true
+  end,
+}
+local robotLib = {
+  inventorySize = function() return 16 end,
+  select = function(s) selected = s end,
+  transferTo = function(to, n)
+    local st = cargo[selected]
+    cargo[to] = { name = st.name, size = n, sp = st.sp, role = st.role }
+    st.size = st.size - n
+    if st.size == 0 then cargo[selected] = nil end
+    return true
+  end,
+}
+local beekeeper = {
+  swapQueen = function() swaps[#swaps + 1] = "Q:" .. tostring(cargo[selected] and cargo[selected].sp)
+    apiary[1], cargo[selected] = cargo[selected], apiary[1]; return true end,
+  swapDrone = function() swaps[#swaps + 1] = "D:" .. tostring(cargo[selected] and cargo[selected].sp)
+    apiary[2], cargo[selected] = cargo[selected], apiary[2]; return true end,
+}
+
+local world = RW.new({
+  legacy = legacy, nav = nav, config = config, ic = ic, robotLib = robotLib,
+  beekeeper = beekeeper, sides = { down = 0 },
+  traitmax = require("bee_traitmax"), traitCfg = require("bee_trait_config"),
+})
+local ctx = Context.new(world, { config = {} })
+
+-- --------------------------------------------------------------- run
+local trace = {}
+Engine.onStep = function(r) trace[#trace + 1] = r.node .. ": " .. tostring(r.status) end
+
+local name = "Start"
+while name and name ~= "Cycle" do name = Engine.step(ctx, name).next end
+ctx.state.currentSite = site
+name = "Mode"
+local guard = 0
+while name and guard < 40 do
+  local r = Engine.step(ctx, name)
+  name = r.next
+  guard = guard + 1
+  if r.node == "Enq1" or r.node == "Chk1" then break end
+end
+Engine.onStep = nil
+for _, t in ipairs(trace) do print("   " .. t) end
+
+local job = ctx.state.currentJob or {}
+check("T7 picked a traitmax donor target", ctx.state.currentClimbTarget ~= nil,
+  tostring(ctx.state.currentClimbTarget))
+check("PARITY: first job is a mutate, like the live robot's log", job.type == "mutate",
+  "job=" .. tostring(job.type) .. " " .. tostring(job.princess) .. "x" .. tostring(job.drone))
+local pair = { [tostring(job.princess)] = true, [tostring(job.drone)] = true }
+check("PARITY: the pair is Forest x Meadows", pair.Forest and pair.Meadows,
+  tostring(job.princess) .. " x " .. tostring(job.drone))
+check("PARITY: toward Common (the log's 'toward Common')", job.result == "Common", tostring(job.result))
+check("fetch pulled one princess and the whole drone stack", (function()
+  local p, d = 0, 0
+  for s, st in pairs(cargo) do
+    if s ~= 1 and st.role == "Princess" then p = p + st.size end
+    if s ~= 1 and st.role == "Drone" then d = d + st.size end
+  end
+  return p == 0 and d == 63 -- one princess + one drone were loaded, 63 drones left resident
+end)(), "swaps=" .. table.concat(swaps, ","))
+check("enqueue swapped the princess in as queen, then exactly one drone",
+  #swaps == 2 and swaps[1]:sub(1, 2) == "Q:" and swaps[2]:sub(1, 2) == "D:" and apiary[2] and apiary[2].size == 1,
+  table.concat(swaps, ","))
+check("directionality: queen is job.princess, drone is job.drone",
+  apiary[1] and apiary[1].sp == job.princess and apiary[2] and apiary[2].sp == job.drone)
+check("storage reserve respected: >=1 pure princess of each species left in the chest",
+  (function()
+    local left = {}
+    for _, st in pairs(store) do if st.role == "Princess" then left[st.sp] = (left[st.sp] or 0) + 1 end end
+    return (left.Forest or 0) >= 1 and (left.Meadows or 0) >= 1
+  end)())
+
+print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
+os.exit(failures == 0 and 0 or 1)

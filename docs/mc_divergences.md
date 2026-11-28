@@ -53,6 +53,65 @@ procedure".
    Forest/Meadows 5P + 64D each = the reset chest; both apiaries empty;
    192 slot queries; robot returned home.
 
+8. **Nav does not restore facing on return home, and dead reckoning drifted
+   by one block.** `Nav.gotoHome` restores position only; the robot ends up
+   facing its last leg's direction, but the next run's `Nav.setHome`
+   assumes the startup facing (west). So any restart without re-placing
+   the robot corrupts dead reckoning, a plausible cause of past "robot
+   wandered off" episodes. `mc/run` now turns back to the startup facing
+   after `gotoHome`. Separately, after the probe run (`returned home: true`)
+   the robot was really at (-219, 79, -11), one block WEST of the Charger
+   (-218), so the tracked position drifted by 1 during the run.
+   *Status: facing fixed in mc/run; the 1-block drift is open (measure:
+   dumpstate gives the real robot position after each run).*
+9. **The rewrite bred on hardware, matching legacy's decision.** `mc/run
+   cycle 8`: T7 picked donor Cultivated; S1 chose `mutate Forest x Meadows
+   (step Common)`; fetchTrip pulled 1 princess + the 64-drone stack;
+   Enq1 loaded both apiaries; round 2 harvested 6 offspring. The same
+   first job legacy logged from the same reset state (and the offline
+   parity test `mc/world/robot_world_s1_test.lua` asserts it).
+10. **Sim gaps found while porting:** `sim/run.lua` never loads traitmax
+    templates, so the sim's T7 only ever takes the hard-coded
+    `perfectSpecies` fallback; the real template-driven donor selection
+    was never exercised in the sim. fake_world's
+    `targetSpeciesMetBankingReq` returns the truthy string `"no_target"`
+    when there's no target, so `Chk1 -> Bank` fires with nothing to bank.
+
+11. **Scheduler deadlock: princess parent stuck at its reserve. FIXED in
+    core.** Both legacy (its July 28 log ends in endless
+    `[traitmax 1 left] blocked:no actionable job (replan)`) and the rewrite
+    (rounds 5-8 of `cycle 8`) blocked from the same real state: Forest pure
+    princesses = 1 = reserve, a `V:Forest` carrier princess in cargo, 68
+    pure Forest drones. `seedPrincess`/`mutate` need a SURPLUS princess;
+    `basePhaseJob` only converts when a species is strictly BELOW its
+    reserve; Forestry mints exactly one princess per queen, so nothing could
+    raise the count. Fix: `s1_scheduler_core.replenishJob`, a fallback that
+    `c4` consults only when `deepestUnmetStep` finds nothing. It schedules
+    `convert` toward a princess parent that is at its reserve, has a carrier
+    princess and has surplus pure drones (spends a carrier + one surplus drone,
+    never the reserve). Regression test from the real snapshot:
+    `core/nodes/s1_replenish_test.lua`. **Verified in-game**: the next run
+    loaded `convert (replenish Forest princesses)` at the previously blocked
+    site. Legacy is unchanged (frozen).
+12. **OpenOS caches modules across programs in one boot.** A second `mc/run`
+    in the same boot failed (`node 'Start' is already registered`), and
+    legacy's config table (with its cached `_bankCensus`) would also carry
+    stale state into the next run. `mc/run` now unloads `core.*`/`mc.*`/
+    `bee_*` modules at startup. Legacy's own runner has the same latent
+    issue if started twice without a reboot.
+13. **Restart without re-placing works now.** After the facing fix (#8),
+    `mc/run cycle 6` started from where `cycle 8` ended, flew to both
+    apiaries and loaded them, so dead reckoning held.
+
+14. **Result after the fix (`cycle 6`, Debug Card snapshot 07:26):**
+    first pure **Common** bank (1 princess + 7 drones), first pure
+    **Cultivated** (1 drone, the traitmax donor target), Majestic seen
+    as a hybrid. The robot ended exactly on the Charger cell again, so dead
+    reckoning held across two consecutive runs. The chest kept its
+    reserves (Forest P 1, Meadows P 5) instead of being drained like
+    legacy's (#3), which suggests #3 is legacy-specific (it fetches/offloads
+    differently), not shared scheduler logic.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

@@ -74,8 +74,10 @@ mc/                      -- REAL-HARDWARE side of the rewrite (deployed to the r
                             legacy hardware fns (harvest/deposit/analyze/
                             honey/census/Nav); planning+breeding = stubs
     robot_world_test.lua -- off-hardware: real engine + fake legacy/nav/ic
-  run.lua                -- on-robot entry: Start->Scan->Init + VISIT/site,
-                            logs [step] lines to mc_run.log
+    robot_world_s1_test.lua -- traitmax climb on real legacy planning;
+                            parity with the live robot's first job
+  run.lua                -- on-robot entry: `mc/run` probe or `mc/run cycle N`
+                            (real breeding); [step] lines to mc_run.log
 tools/world/             -- host-side + Debug-Card tooling for the test pen
   penreset.lua           -- Debug Card: reset pen from fresh copies (+ drawer)
   dumpstate.lua          -- Debug Card: JSON snapshot of every pen inventory
@@ -220,11 +222,17 @@ Minecraft backend is a drop-in with the same method names, no node changes.
   `fake_world.lua` by **delegating to the legacy hardware functions**
   already deployed on the robot (they encode hard-won quirks: product
   slots 3..N, drawer side, per-slot costs). It never re-implements I/O.
-- Coverage v0: Start/Scan/Init, the whole VISIT subgraph except
-  `discardSurplus`, plus Cycle's bookkeeping methods. Every Mode/S1/S2
-  planning or breeding method is a no-op stub (`mc_todo:<name>`), so a
-  probe can't load an apiary or trash a bee. Port them one at a time, each
-  checked in-game with `tools/world/dumpstate.lua` before and after.
+- Coverage v1: Start/Scan/Init, the whole VISIT subgraph except
+  `discardSurplus`, Cycle's bookkeeping, and the **traitmax climb**
+  (T7/Climb/S1 incl. real fetch + apiary load). Planning reuses legacy's
+  census + graph + templates; job choice is core's `s1_scheduler_core`.
+  Rainbow/species/S2/discard are still no-op stubs (`mc_todo:<name>`).
+  `mc/run cycle N` breeds; `mc/run` alone is the read-only probe. Port
+  the rest one method at a time, each checked in-game with
+  `tools/world/dumpstate.lua` before and after.
+- Known v1 simplifications: Enq1 takes the FIRST matching cargo
+  princess/drone (legacy ranks by purity / `BB.selectBestDrone`); no
+  special-condition gate for mutate jobs yet.
 - Nav is dead reckoning relative to the robot's facing at startup: the
   robot must start on the Charger facing the way it faced during the setup
   scan (west in the test pen). See `docs/mc_controls.md`.
