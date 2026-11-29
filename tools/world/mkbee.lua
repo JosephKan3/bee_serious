@@ -5,6 +5,8 @@
 -- chromosome to the species' template below.
 --
 --   mkbee Rocky <princesses> <drones> [dry]
+--   mkbee analyze <chest 1|2> <slot> ...   mark those slots analyzed
+--   mkbee remove <chest 1|2> <slot> ...    remove those stacks (undo a bad spawn)
 local w = require("component").debug.getWorld()
 local args = { ... }
 local name, nP, nD = args[1], tonumber(args[2]) or 1, tonumber(args[3]) or 0
@@ -16,13 +18,38 @@ local DRY = args[4] == "dry"
 -- 13 effect). Unlisted traits use Forestry's default template.
 local TEMPLATES = {
   Rocky = {
-    [0] = "extrabees.species.rocky", [1] = "forestry.speedSlowest", [2] = "forestry.lifespanShort",
+    [0] = "extrabees.species.rock", [1] = "forestry.speedSlowest", [2] = "forestry.lifespanShort",
     [3] = "forestry.fertilityLow", [4] = "forestry.toleranceBoth1", [5] = "forestry.boolTrue",
     [7] = "forestry.toleranceBoth1", [8] = "forestry.boolTrue", [9] = "forestry.boolTrue",
     [10] = "extrabees.flower.rock", [11] = "forestry.floweringSlowest", [12] = "forestry.territoryAverage",
     [13] = "forestry.effectNone",
   },
 }
+if name == "remove" then
+  local CH = { { -221, 78, -11 }, { -221, 78, -12 } }
+  local c = CH[tonumber(args[2])]
+  for i = 3, #args do
+    local slot, n = tonumber(args[i]), 0
+    local k = w.removeItem(c[1], c[2], c[3], slot)
+    while k and k > 0 do n = n + k; k = w.removeItem(c[1], c[2], c[3], slot) end
+    print("slot " .. slot .. ": removed " .. n)
+  end
+  return
+end
+if name == "analyze" then
+  local CH = { { -221, 78, -11 }, { -221, 78, -12 } }
+  local c = CH[tonumber(args[2])]
+  local slots = {}
+  for i = 3, #args do slots[tonumber(args[i]) - 1] = true end
+  local nbt = w.getTileNBT(c[1], c[2], c[3])
+  local n = 0
+  for _, item in ipairs(nbt.value.Items.value) do
+    local tag = item.value.tag
+    if slots[item.value.Slot.value] and tag and tag.value.IsAnalyzed then tag.value.IsAnalyzed.value = 1; n = n + 1 end
+  end
+  print("marked " .. n .. " stack(s) analyzed; setTileNBT", tostring(w.setTileNBT(c[1], c[2], c[3], nbt)))
+  return
+end
 local T = assert(TEMPLATES[name], "no template for " .. tostring(name))
 local IDS = { princess = 5011, drone = 5010 }
 local CHESTS = { { -221, 78, -11 }, { -221, 78, -12 } }
@@ -60,7 +87,9 @@ for _, c in ipairs(CHESTS) do
       local s = ch.value.Slot and ch.value.Slot.value
       if s and T[s] then ch.value.UID0.value, ch.value.UID1.value = T[s], T[s] end
     end
-    if it.value.tag.value.IsAnalyzed then it.value.tag.value.IsAnalyzed.value = 0 end
+    -- analyzed (the genome is the template anyway): the planner skips
+    -- unanalyzed bees in storage, and only cargo bees get analyzed
+    if it.value.tag.value.IsAnalyzed then it.value.tag.value.IsAnalyzed.value = 1 end
     if it.value.tag.value.GEN then it.value.tag.value.GEN.value = 0 end
     return it
   end
