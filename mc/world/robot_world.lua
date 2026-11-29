@@ -351,12 +351,67 @@ function M.refuelFromHoneyBarrel(ctx)
   return (ok and "honey_restocked:" or "honey_restock_failed:") .. ctx.state.honeyCount
 end
 
+-- Merge cargo stacks that really stack. Replaces legacy consolidateCargo,
+-- which (seen in-game) "merged" ~30 times EVERY round: its genes-only match
+-- treats look-alike stacks with different hidden NBT as equal, and OC's
+-- transferTo SWAPS two different stacks and reports success, so it shuffled
+-- the same pairs back and forth each round (plus ~500 nested slot reads).
+-- Here: one cargo read, merge only stacks with the identical visible genome
+-- (storage_cache signature), check each transfer with two reads, and when a
+-- transfer swapped instead of merging, swap back and remember that genome
+-- as non-mergeable for the rest of the run.
 function M.consolidateCargo(ctx)
   bump(ctx, "consolidateCargo")
   local w = ctx.world
-  local merged = w.legacy.consolidateCargo(w.config) or 0
   readCargo(ctx)
-  return "merged:" .. merged
+  ctx.state.unmergeable = ctx.state.unmergeable or {}
+  local groups, order = {}, {}
+  for slot, st in pairs(ctx.state.cargo or {}) do
+    local sig = SC.signature(st)
+    if sig and (st.maxSize or 64) > 1 and (st.size or 1) < (st.maxSize or 64)
+        and not ctx.state.unmergeable[sig] then
+      if not groups[sig] then groups[sig] = {}; order[#order + 1] = sig end
+      table.insert(groups[sig], slot)
+    end
+  end
+  table.sort(order)
+  local merged, swappedBack = 0, 0
+  for _, sig in ipairs(order) do
+    local slots = groups[sig]
+    table.sort(slots)
+    local target = slots[1]
+    for k = 2, #slots do
+      local src = slots[k]
+      local before = w.ic.getStackInInternalSlot(target)
+      local srcBefore = w.ic.getStackInInternalSlot(src)
+      if not (before and srcBefore) then break end
+      if (before.size or 1) >= (before.maxSize or 64) then break end
+      w.robotLib.select(src)
+      w.robotLib.transferTo(target)
+      local after = w.ic.getStackInInternalSlot(target)
+      local left = w.ic.getStackInInternalSlot(src)
+      -- a real merge empties the source or fills the target to maxSize;
+      -- anything else means the two stacks SWAPPED (a swap also "grows"
+      -- the target when the source was bigger, so size alone can't tell)
+      local full = after and (after.size or 0) >= (after.maxSize or 64)
+      if after and (left == nil or full) and (after.size or 0) > (before.size or 0) then
+        merged = merged + 1
+        if full then break end
+      else
+        if left and after then
+          -- swapped, not merged: put them back and stop trying this genome
+          w.robotLib.select(src)
+          w.robotLib.transferTo(target)
+          swappedBack = swappedBack + 1
+        end
+        ctx.state.unmergeable[sig] = true
+        break
+      end
+    end
+  end
+  w.robotLib.select(1)
+  readCargo(ctx)
+  return "merged:" .. merged .. (swappedBack > 0 and ("_swappedBack:" .. swappedBack) or "")
 end
 
 function M.restockFromStorage(ctx)

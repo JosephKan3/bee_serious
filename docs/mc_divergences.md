@@ -418,6 +418,19 @@ procedure".
     so the stacks really merge. First in-game report: the line target is
     Diligent (6 identical drones so far), 0 line princesses yet.
 
+40. **End-of-round cargo shuffle (user saw the robot "rearranging" its
+    inventory over an apiary). FIXED.** That was legacy `consolidateCargo`,
+    run after the last site's load. The log said `merged:30` almost every
+    round: its genes-only `stacksMatch` treats look-alike stacks with
+    different hidden NBT as equal, and OC's `transferTo` into a slot holding a
+    different item SWAPS the two stacks and still returns true. So it
+    swapped the same pairs every round and counted each as a merge, with
+    a nested loop of up to ~500 slot reads. robot_world now does its own
+    consolidate: one cargo read, merges only identical visible genomes, and
+    checks each transfer (a real merge empties the source or fills the
+    target). On a swap it swaps back and marks that genome unmergeable for
+    the run. Same root cause as #22/#25 (look-alike NBT).
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

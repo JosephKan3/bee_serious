@@ -48,12 +48,32 @@ local ic = {
 local robotLib = {
   inventorySize = function() return 16 end,
   select = function(s) if s then selected = s end return selected end,
+  -- OC semantics: into an empty slot -> move; same item + identical hidden
+  -- NBT -> merge (up to maxSize); a DIFFERENT item -> the two stacks SWAP
+  -- (and transferTo still returns true)
   transferTo = function(to, n)
     local st = cargo[selected]
-    local part = copy(st); part.size = n
-    cargo[to] = part
-    st.size = st.size - n
-    if st.size == 0 then cargo[selected] = nil end
+    if not st then return false end
+    n = n or st.size
+    local dst = cargo[to]
+    if not dst then
+      local part = copy(st); part.size = n
+      cargo[to] = part
+      st.size = st.size - n
+      if st.size == 0 then cargo[selected] = nil end
+      return true
+    end
+    local same = dst.name == st.name and dst.hidden == st.hidden and dst.label == st.label
+    if same then
+      local k = math.min(n, (dst.maxSize or 64) - dst.size)
+      if k <= 0 then return false end
+      dst.size = dst.size + k
+      st.size = st.size - k
+      if st.size == 0 then cargo[selected] = nil end
+      return true
+    end
+    cargo[to], cargo[selected] = st, dst
+    swaps = swaps or {}
     return true
   end,
 }
@@ -425,6 +445,22 @@ check("bank report: the line genome is spelled out", text:find("line genome %(ho
 check("bank report: every stack listed, line stacks flagged",
   text:find("storage1 s8 +drone +Noble/Noble x12  LINE") ~= nil)
 check("bank summary line for the run log", summary:match("^%[bank%] line 1P/12D of 1/8 %(GIGA BANKED%)") ~= nil, summary)
+
+-- consolidateCargo: real merges merge; look-alikes that would SWAP are
+-- swapped back and not retried
+resetPen()
+cargo[5] = bee("drone", "Common", "Common", 3, BAD, BAD)
+cargo[6] = bee("drone", "Common", "Common", 4, BAD, BAD)                 -- identical -> merges
+cargo[7] = bee("drone", "Noble", "Common", 2, BAD, BAD)
+cargo[8] = bee("drone", "Noble", "Common", 5, BAD, BAD); cargo[8].hidden = "h-other" -- look-alike
+world, ctx = newRun()
+local st = world.consolidateCargo(ctx)
+print("   " .. st)
+check("consolidate: identical stacks merge (3 + 4 -> 7)", cargo[5] and cargo[5].size == 7 and cargo[6] == nil, st)
+check("consolidate: a look-alike pair that swapped is swapped BACK (slots unchanged)",
+  cargo[7] and cargo[7].size == 2 and cargo[8] and cargo[8].size == 5 and cargo[8].hidden == "h-other", st)
+check("consolidate: that genome is remembered and not retried next round",
+  world.consolidateCargo(ctx) == "merged:0" and cargo[7].size == 2 and cargo[8].size == 5)
 
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
 perfectPen()
