@@ -226,16 +226,18 @@ local function main()
     -- the Mode descent for one site, to its first rest (Enq1/Chk1 or a
     -- decision leaf). Fresh per-site decision state each time, like
     -- legacy's per-site runGenebankSchedule call.
+    local SITE_KEYS = { "currentJob", "currentJobSpec", "currentJobDirection",
+                        "currentClimbTarget", "climbSteps", "s1BaseJob", "parentsReady",
+                        "donorsBanked", "pb", "pbGrowSpecies", "pbPrincess", "pbBlocked", "s1",
+                        "currentSpreadTarget", "combinePool", "combinePoolFull", "combineOpts",
+                        "workingTrait", "workingIndex", "combineStage", "imprintPrincess",
+                        "imprintDrone", "imprintSeedX" }
+    local function clearSiteState()
+      for _, k in ipairs(SITE_KEYS) do ctx.state[k] = nil end
+    end
     local function descend(site)
       ctx.state.currentSite = site
-      for _, k in ipairs({ "currentJob", "currentJobSpec", "currentJobDirection",
-                           "currentClimbTarget", "climbSteps", "s1BaseJob", "parentsReady",
-                           "donorsBanked", "pb", "pbGrowSpecies", "pbPrincess", "pbBlocked", "s1",
-                           "currentSpreadTarget", "combinePool", "combinePoolFull", "combineOpts",
-                           "workingTrait", "workingIndex", "combineStage", "imprintPrincess",
-                           "imprintDrone", "imprintSeedX" }) do
-        ctx.state[k] = nil
-      end
+      clearSiteState()
       local an = world.analyzePending(ctx)
       if an then print("[analyze] " .. an) end
       local n, name = 0, "Mode"
@@ -269,6 +271,10 @@ local function main()
           tostring(site.name), tostring(s1.target), table.concat(steps, ", "),
           table.concat(parts, " "), table.concat(pend, ",")))
       end
+      -- free the per-visit state now (the S2 pool alone is ~190 genome
+      -- tables; kept alive until the next visit it ran the round-end purge
+      -- out of RAM)
+      clearSiteState()
     end
     local os_ = require("os")
     -- [memtrace] checkpoints (find what eats the 2 MB between rounds)
