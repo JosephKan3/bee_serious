@@ -89,8 +89,19 @@ local function readCargo(ctx)
   local w = ctx.world
   local size = w.robotLib.inventorySize()
   local cargo, honey = {}, 0
+  -- content memo: a slot whose stack is unchanged (genome signature + size)
+  -- keeps its old table, so the per-stack derived data and the record list
+  -- are reused; cargoGen only moves when the contents actually changed
+  local prev, prevSig, sigs, changed = ctx.state.cargo or {}, w._cargoSig or {}, {}, false
   for slot = 1, size do
     local stack = compactStack(w.ic.getStackInInternalSlot(slot))
+    if stack then
+      local sig = (SC.signature(stack) or "") .. "#" .. tostring(stack.size)
+      sigs[slot] = sig
+      if prevSig[slot] ~= sig then changed = true elseif prev[slot] then stack = prev[slot] end
+    elseif prevSig[slot] then
+      changed = true
+    end
     if stack and slot == w.config.honeySlot and isHoney(stack) then
       honey = honey + (stack.size or 0)
     elseif stack then
@@ -101,7 +112,8 @@ local function readCargo(ctx)
   -- generation counter for the record memo: tostring(table) is an address,
   -- which Lua REUSES after GC, so a fresh read could look unchanged
   -- (in-game the robot loaded the wrong bees from stale slot records)
-  ctx.state.cargoGen = (ctx.state.cargoGen or 0) + 1
+  w._cargoSig = sigs
+  if changed or not ctx.state.cargoGen then ctx.state.cargoGen = (ctx.state.cargoGen or 0) + 1 end
   -- the honey slot is not usable cargo space, so it doesn't count
   ctx.state.cargoSize = size - (w.config.honeySlot and 1 or 0)
   ctx.state.honeyCount = honey
@@ -840,7 +852,7 @@ end
 local function beeRecords(ctx, traitList)
   local w = ctx.world
   local st0 = storage(ctx)
-  local version = tostring(ctx.state.cargoGen or 0) .. ":" .. tostring(ctx.state.cargo) .. "|" .. (st0 and (st0.stats.drops .. ":" .. st0.stats.sucks
+  local version = tostring(ctx.state.cargoGen or 0) .. "|" .. (st0 and (st0.stats.drops .. ":" .. st0.stats.sucks
     .. ":" .. st0.stats.rescans .. ":" .. st0.stats.reads) or "-") .. "|" .. table.concat(traitList, ",")
   if w._recs and w._recsVersion == version then return w._recs end
   local classify = (st0 or {}).classify or legacyClassify(w)
@@ -876,6 +888,7 @@ local function beeRecords(ctx, traitList)
   w._recs, w._recsVersion = out, version
   return out
 end
+M._beeRecords = beeRecords
 
 local function reserve(ctx)
   local gb = ctx.world.config.genebank or {}

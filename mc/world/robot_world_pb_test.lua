@@ -571,6 +571,29 @@ g = growAt()
 check("grow: a plain pure princess is preferred (the traitmax bank stays put)",
   apiary[1] and apiary[1].individual.active.fertility == 2 and cargo[3] ~= nil, g)
 
+-- record memo: two look-alike drones swapping slots must not reuse stale
+-- records (in-game a "Diligent" drone bred as Cultivated), and an unchanged
+-- inventory must reuse the record list (memory)
+resetPen()
+cargo[16] = nil
+cargo[3] = bee("drone", "Cultivated", "Cultivated", 2, GOOD, GOOD)
+cargo[4] = bee("drone", "Cultivated", "Cultivated", 2, BAD, BAD)
+world, ctx = newRun()
+local function recAt(slot)
+  for _, r in ipairs(RW._beeRecords(ctx, { "fertility", "lifespan" })) do
+    if r.where == "cargo" and r.slot == slot then return r end
+  end
+end
+local r1 = RW._beeRecords(ctx, { "fertility", "lifespan" })
+RW.readCargo(ctx)
+check("memo: an unchanged inventory reuses the record list", RW._beeRecords(ctx, { "fertility", "lifespan" }) == r1)
+local function fert(r) local f = r.genotype.fertility; return type(f) == "table" and tostring(f[1] or f.active) or tostring(f) end
+local f3 = fert(recAt(3))
+cargo[3], cargo[4] = cargo[4], cargo[3]
+RW.readCargo(ctx)
+check("memo: swapped look-alike drones get fresh records",
+  fert(recAt(3)) ~= f3 and RW._beeRecords(ctx, { "fertility", "lifespan" }) ~= r1)
+
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
 perfectPen()
 world, ctx = newRun()
