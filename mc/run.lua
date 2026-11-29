@@ -291,6 +291,10 @@ local function main()
       end
       print("[cycle] " .. world.consolidateCargo(ctx))
       if config.trashCombs then print("[cycle] " .. world.trashCombs(ctx)) end
+      if config.discardJunkDrones then
+        print("[cycle] " .. world.discardSurplus(ctx))
+        print("[cycle] " .. world.purgeStorage(ctx))
+      end
       do
         local computer = require("computer")
         os_.sleep(0)

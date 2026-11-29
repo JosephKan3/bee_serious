@@ -328,6 +328,18 @@ needs one). It's saved in `/home/mc_accepted.txt` (delete it to be asked again).
 Accepted conditions count as met; every other special condition is still
 deferred and logged.
 
+## Discarding (config)
+
+- `trashCombs = true`: comb stacks go into the Trash Can (Apiarist's Chests
+  only take bees).
+- `discardJunkDrones = true`: drones that aren't part of a bank go into the
+  trash: from cargo each round, and up to `purgeStacksPerRound` (24) stacks
+  per round out of the chests.
+- `keepWorkingDrones = true`: also keep hybrids carrying a species the climb
+  or spread is working on, plus perfect drones (the loops breed from
+  them). `false`: only pure drones and the perfect line survive.
+- Never discarded: princesses, pure drones, the perfect line.
+
 ## Bank report
 
 `/home/bank_report.txt` on Billy (host: the robot's home folder) is

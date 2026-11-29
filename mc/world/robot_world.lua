@@ -22,7 +22,7 @@
            fetchJobParents + enqueueBreedingJob talk to the hardware.
     REAL   perfect-bee loop (core/nodes/pb.lua) and spread loop S2
            (core/nodes/s2.lua), both from cargo + storage-cache pools
-    STUB   rainbow/species modes, discardSurplus:
+    STUB   rainbow/species modes:
            returns "mc_todo:<name>", records the call in
            ctx.state.mcTodo, and does NOTHING to the world. A probe run
            therefore can never load an apiary or trash a bee by accident.
@@ -365,24 +365,19 @@ local function isComb(stack)
 end
 M._isComb = isComb
 
-function M.trashCombs(ctx)
+-- drop these cargo slots into the trash block (config.trashPos); refuses
+-- if that block isn't an inventory, so nothing is ever dropped into the world
+local function toTrash(ctx, slots, what)
   local w = ctx.world
-  if not w.config.trashCombs then return "combs: kept (config.trashCombs off)" end
-  readCargo(ctx)
-  local slots = {}
-  for slot, st in pairs(ctx.state.cargo or {}) do
-    if slot ~= w.config.honeySlot and isComb(st) then slots[#slots + 1] = slot end
-  end
-  if #slots == 0 then return "combs: none" end
+  if #slots == 0 then return 0, 0 end
   local pos = w.config.trashPos
-  if not pos then return "combs: no trashPos configured" end
-  if not w.nav.gotoXZ(pos.x, pos.z) then return "combs: nav_failed_to_trash" end
+  if not pos then return nil, "no trashPos configured" end
+  if not w.nav.gotoXZ(pos.x, pos.z) then return nil, "nav_failed_to_trash" end
   local down = w.sides.down
   local size = w.ic.getInventorySize(down)
   if not size or size < 1 then
-    -- never drop into the world: the trash block must be an inventory
-    print("[combs] the block at trashPos is not an inventory: keeping the combs")
-    return "combs: trash_not_an_inventory"
+    print("[" .. what .. "] the block at trashPos is not an inventory: keeping them")
+    return nil, "trash_not_an_inventory"
   end
   table.sort(slots)
   local stacks, items = 0, 0
@@ -397,8 +392,23 @@ function M.trashCombs(ctx)
     end
   end
   readCargo(ctx)
+  return stacks, items
+end
+
+function M.trashCombs(ctx)
+  local w = ctx.world
+  if not w.config.trashCombs then return "combs: kept (config.trashCombs off)" end
+  readCargo(ctx)
+  local slots = {}
+  for slot, st in pairs(ctx.state.cargo or {}) do
+    if slot ~= w.config.honeySlot and isComb(st) then slots[#slots + 1] = slot end
+  end
+  if #slots == 0 then return "combs: none" end
+  local stacks, items = toTrash(ctx, slots, "combs")
+  if not stacks then return "combs: " .. tostring(items) end
   return string.format("combs: trashed %d stack(s), %d item(s)", stacks, items)
 end
+M._toTrash = toTrash
 
 function M.depositToStorage(ctx)
   bump(ctx, "depositToStorage")
@@ -1453,6 +1463,81 @@ function M.bankReport(ctx, emit)
   return true, summary
 end
 
+-- --------------------------------------------------------------------- --
+-- DISCARD (config.discardJunkDrones; config.keepWorkingDrones, default on):
+-- every drone that isn't part of a bank goes to the trash (user, 11-29).
+-- Kept: pure drones (species banks), the perfect line, and (keepWorking)
+-- hybrids carrying a species the climb / spread works on or perfect on the
+-- coverable traits. Princesses are never discarded.
+-- --------------------------------------------------------------------- --
+local function triageInfo(ctx, traits, recs)
+  local w = ctx.world
+  if not ctx.state.traitmaxPlan and w.config.mutationGraph and w.traitmax then
+    M.shortestMutatePathToPerfectAlleles(ctx)
+  end
+  local working = {}
+  local plan = ctx.state.traitmaxPlan
+  for sp in pairs((plan or {}).donorSet or {}) do working[sp] = true end
+  local cen = refreshCensus(ctx)
+  for sp in pairs(climbSpecies(ctx, cen) or {}) do working[sp] = true end
+  if ctx.state.currentSpreadTarget then working[ctx.state.currentSpreadTarget] = true end
+  local _, _, isLine = lineOf(ctx, recs, traits)
+  return {
+    isLine = isLine, working = working, keepWorking = w.config.keepWorkingDrones ~= false,
+    isPerfect = function(g) return w_isPerfect(ctx, traits, g) end,
+  }
+end
+
+function M.discardSurplus(ctx)
+  bump(ctx, "discardSurplus")
+  local w = ctx.world
+  if not w.config.discardJunkDrones then return "discard: off (config.discardJunkDrones)" end
+  readCargo(ctx)
+  local traits = pbTraits(ctx)
+  local recs = beeRecords(ctx, traits)
+  local info = triageInfo(ctx, traits, recs)
+  local slots = {}
+  for _, r in ipairs(recs) do
+    if r.where == "cargo" and PBC.droneTriage(r, info) == "junk" then slots[#slots + 1] = r.slot end
+  end
+  if #slots == 0 then return "discard: no junk drones in cargo" end
+  local stacks, items = toTrash(ctx, slots, "discard")
+  if not stacks then return "discard: " .. tostring(items) end
+  return string.format("discard: trashed %d junk drone stack(s) (%d drones) from cargo", stacks, items)
+end
+
+-- Purge junk drones from the CHESTS, at most `budget` stacks per call:
+-- pull them into free cargo slots (storage cache), then trash them.
+function M.purgeStorage(ctx, budget)
+  local w = ctx.world
+  local st = storage(ctx)
+  if not (w.config.discardJunkDrones and st) then return "purge: off" end
+  budget = budget or w.config.purgeStacksPerRound or 24
+  local traits = pbTraits(ctx)
+  local done, items = 0, 0
+  while done < budget do
+    readCargo(ctx)
+    local recs = beeRecords(ctx, traits)
+    local info = triageInfo(ctx, traits, recs)
+    local pulled = {}
+    for _, r in ipairs(recs) do
+      if done + #pulled >= budget then break end
+      if r.where == "storage" and PBC.droneTriage(r, info) == "junk" then
+        local free = freeCargoSlot(ctx)
+        if not free then break end
+        local moved = st:withdraw(r.store, r.slot, nil, free)
+        if moved and moved > 0 then pulled[#pulled + 1] = free end
+      end
+    end
+    syncFromCache(ctx, st)
+    if #pulled == 0 then break end
+    local stacks, n = toTrash(ctx, pulled, "purge")
+    if not stacks then return "purge: " .. tostring(n) end
+    done, items = done + stacks, items + n
+  end
+  return string.format("purge: trashed %d junk drone stack(s) (%d drones) from the chests", done, items)
+end
+
 function M.enqueueBreedingJob(ctx)
   bump(ctx, "enqueueBreedingJob")
   local w = ctx.world
@@ -1523,7 +1608,6 @@ end
 -- --------------------------------------------------------------------- --
 
 M.TODO = {
-  "discardSurplus",
   "rainbowCollect", "speciesClimb",
 }
 

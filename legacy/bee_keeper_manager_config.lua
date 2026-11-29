@@ -199,6 +199,18 @@ return {
   -- and at the end of each round. false = keep them (cargo fills up).
   trashCombs = true,
 
+  -- DISCARD drones that aren't part of a bank (into the trash at trashPos):
+  --   discardJunkDrones   true = trash them from cargo each round and purge
+  --                       up to purgeStacksPerRound stacks from the chests
+  --   keepWorkingDrones   true = keep hybrids carrying a species the climb /
+  --                       spread is working on, and perfect drones (they are
+  --                       what those loops breed from); false = only pure
+  --                       drones and the perfect line survive
+  -- Never discarded: princesses, pure drones (banks), the perfect line.
+  discardJunkDrones = true,
+  keepWorkingDrones = true,
+  purgeStacksPerRound = 24,
+
   -- TRAITMAX settings (read by mc/run via mc/traitmax_settings.lua):
   --   prioritizeProduction  make production SPEED a traitmax target
   --   speedTier             "fastest" (>= 1.7) or "blinding" (>= 2.0, GregTech:

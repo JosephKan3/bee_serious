@@ -118,7 +118,8 @@ check("unported rainbow stub is a no-op with an mc_todo status",
   world.rainbowCollect(ctx) == "mc_todo:rainbowCollect" and ctx.state.mcTodo.rainbowCollect == 1
   and calls.offload == before)
 check("enqueue with no job is a safe no-op", world.enqueueBreedingJob(ctx) == "no_job")
-check("discardSurplus is a stub (never trashes)", world.discardSurplus(ctx) == "mc_todo:discardSurplus")
+check("discardSurplus is OFF unless config.discardJunkDrones (never trashes by default)",
+  world.discardSurplus(ctx):find("off", 1, true) ~= nil)
 
 Engine.onStep = nil
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))

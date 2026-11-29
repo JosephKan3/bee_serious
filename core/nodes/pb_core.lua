@@ -211,6 +211,28 @@ function M.lineBanked(bees, T, keys, minP, bankD, extraPrincesses)
   return p >= (minP or 1) and d >= (bankD or 64), p, d
 end
 
+-- ------------------------------------------------------- DRONE TRIAGE
+-- (user, 2026-11-29: "drones that aren't part of a bank should be
+-- discarded"). For a DRONE record: "bank" (pure: a species bank), "line"
+-- (the perfect bee's one-genome bank), "working" (a hybrid the running
+-- climb / spread still breeds from: carries a working species, or is
+-- perfect on the coverable traits), or "junk" (discard). Princesses are
+-- never triaged (nil): they are the scarce resource.
+--   info = { isLine = fn(bee), isPerfect = fn(genotype), working = { [sp] = true },
+--            keepWorking = bool }
+function M.droneTriage(b, info)
+  if b.role ~= "drone" then return nil end
+  if b.pure then return "bank" end
+  if info.isLine and info.isLine(b) then return "line" end
+  if info.keepWorking ~= false then
+    if info.isPerfect and info.isPerfect(b.genotype) then return "working" end
+    for a in pairs(b.alleles or { [b.species] = true }) do
+      if (info.working or {})[a] then return "working" end
+    end
+  end
+  return "junk"
+end
+
 -- one line per princess saying why she is or isn't spendable, for the log
 -- when a loop finds none ("no spendable princess" alone hid the cause)
 function M.explainPrincesses(bees, minP, minD, isPerfectFn)

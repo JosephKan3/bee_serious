@@ -556,6 +556,19 @@ procedure".
     an Extra Utilities Trash Can (Debug Card: TileEntityTrashCan). Bee
     discarding is still not ported; storage itself is still full.
 
+50. **Discarding ported: drones that aren't part of a bank (user policy).**
+    pb_core.droneTriage: pure drones = species bank, the perfect line =
+    line bank, and (config `keepWorkingDrones`, default on) hybrids carrying
+    a species the climb / spread works on (climb species, donors, the
+    spread target) or perfect on the coverable traits = working; every
+    other drone = junk. Princesses are never triaged. robot_world
+    `discardSurplus` (the VISIT `disc` node, no longer a stub) trashes junk
+    drones from cargo; `purgeStorage` pulls up to `purgeStacksPerRound` (24)
+    junk stacks per round out of the chests (storage cache) and trashes
+    them. Toggle: `discardJunkDrones`. Tests: robot_world_pb_test (cargo,
+    chest purge, banks / line / working / princesses kept,
+    keepWorkingDrones=false).
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:
