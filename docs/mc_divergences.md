@@ -625,6 +625,31 @@ procedure".
     princess; Industrious and Enderium (bank princess, no drones) need a
     policy decision.
 
+56. **1/16 bank policy (user decision, 11-29).** A bank is 1 pure princess
+    + 16 pure drones (`minDrones = 16`, was 8), kept at all times so a
+    species can be rebuilt. Spreading only touches species with a full pure
+    bank; "done" is a 1/16 TRAITMAX bank, not a traitmax princess (Forest,
+    Noble, Unweary and most of the earlier "TRAITMAX PURE" species had only
+    a few traitmax drones and went back to work). Sel2 now classes every
+    target (`pb_core.spreadClass`) and works build > rebank > upgrade >
+    imprint > seed; a blocked one goes last. REBANK (a pure princess, no
+    pure drone: Industrious, spawned in) never breeds the lone bank
+    princess out: a spare princess x pure Diligent drone -> purify -> pure
+    Diligent x pure Unweary drone until the 8% mutation, then fix the
+    carriers. In-game the first rebank step took a drone from the 64-drone
+    giga line: line drones are now spendable only above `perfectBankDrones`,
+    and a parent with no spendable drone is REFILLED with its own bank cross
+    (Diligent: line princess x line drone, so the stack stays identical).
+    Enderium has no mutation recipe in the data and isn't a climb species,
+    so it is not a spread target. `tools/world/spawnbee.lua` copies pure
+    princesses into the pen chests for testing (user allowed spawning
+    Meadows princesses).
+    Verified in-game (8 cycles from `spread` + 3 spawned Meadows
+    princesses): seed -> purify Diligent (line refilled 64 -> 66 between
+    spends) -> Industrious mutation -> carrier fix -> first pure
+    Industrious drone -> BUILD (bank princess x it). Memory ~490-500 KiB
+    free per round.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:
