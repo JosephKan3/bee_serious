@@ -275,6 +275,22 @@ procedure".
     whole run: 281 chest reads (250 of them the initial scan), 25 deposits,
     6 withdrawals, 4 refused look-alike merges, 0 mismatches.
 
+30. **Three starting states saved and verified** (`penstate`): `fresh`,
+    `dbank` (imperfect bank, ready for the perfect-bee loop), `perfect`
+    (perfect bee banked: the run's p1 counted 2 perfect princesses + 12
+    perfect drones). After loading each, one round went to the expected
+    phase: climb (Forest x Meadows), PB (grow Majestic + quality cross,
+    identical to the earlier run from `dbank`), and the spread loop.
+31. **`mc/run` crashed on reaching the spread loop and stranded Billy.** It
+    never required `core.nodes.s2`, so T11 -> Reach -> `Sel2` hit "node
+    'Sel2' is not registered", and the failure path printed the error without
+    flying home. Rescued with the new `tools/world/gohome.lua` (cached Nav
+    still knew the position: (4,1) facing 2). Fixed: mc/run loads S2, and on
+    any failure flies home and restores facing. Also fixed: on a run's first
+    descent T11 had no traitmax plan yet (T7 computes it), so a run started
+    at `perfect` would have done one extra PB round. robot_world's
+    perfectBeeBanked now plans the donor set itself when needed.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

@@ -4,6 +4,8 @@
 
     cache_probe            -- scan + forced offload through the cache
     cache_probe nooffload  -- scan only
+    cache_probe all        -- offload EVERY cargo bee (princesses too), e.g.
+                              before `penstate save` (states don't hold cargo)
 
   1. robot_world.scanAllStorage with the cache on (one full read per chest)
   2. a FORCED offload (extractReserve=99) through the cache: the same policy
@@ -66,7 +68,8 @@ print("   chest reads for the scan: " .. afterScan)
 
 if args[1] ~= "nooffload" then
   config.extractReserve = 99
-  config.workingDroneStacks = 0 -- deposit every cargo drone stack (keeps princesses)
+  config.workingDroneStacks = 0 -- deposit every cargo drone stack
+  if args[1] == "all" then config.residentPrincesses = 0 end -- ...and every princess
   print("2. forced offload: " .. world.depositToStorage(ctx))
   local s = st.stats
   print(string.format("   reads=%d (scan %d + %d for the offload) drops=%d refusedMerges=%d mismatches=%d rescans=%d",

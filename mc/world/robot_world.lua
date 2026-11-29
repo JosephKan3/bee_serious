@@ -205,7 +205,9 @@ local function offloadWithCache(ctx, st)
   end
   table.sort(princesses, keepRank)
   table.sort(drones, keepRank)
-  local keepP, keepD = L.residentPrincessTarget(cfg), cfg.workingDroneStacks or 4
+  -- cfg.residentPrincesses overrides legacy's target (tools: 0 = offload all)
+  local keepP = cfg.residentPrincesses or L.residentPrincessTarget(cfg)
+  local keepD = cfg.workingDroneStacks or 4
   local toDeposit = {}
   for i, p in ipairs(princesses) do if i > keepP then toDeposit[#toDeposit + 1] = p end end
   for i, d in ipairs(drones) do if i > keepD then toDeposit[#toDeposit + 1] = d end end
@@ -662,7 +664,13 @@ end
 -- T11 / Chk3: enough perfect princesses + drones exist (any species)
 function M.perfectBeeBanked(ctx)
   local w = ctx.world
-  if not (w.breeding and ctx.state.traitmaxPlan) then return false end
+  if not w.breeding then return false end
+  -- T11 runs BEFORE T7 on a run's first descent: plan the donor set now so a
+  -- run started from a perfect-banked state goes straight to the spread loop
+  if not ctx.state.traitmaxPlan and w.config.mutationGraph and w.traitmax then
+    M.shortestMutatePathToPerfectAlleles(ctx)
+  end
+  if not ctx.state.traitmaxPlan then return false end
   local traits = pbTraits(ctx)
   if #traits == 0 then return false end
   local minP, minD = reserve(ctx)

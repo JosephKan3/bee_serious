@@ -5,6 +5,8 @@
 --
 --   penstate list
 --   penstate save <name>    copy both chests + both apiaries into a vault
+--   penstate savefresh <name>  save the FRESH reset copies (outside the pen,
+--                           the blocks penreset copies from) as a state
 --   penstate load <name>    copy a vault back over the pen, clear Billy's
 --                           cargo (honey slot kept), top up the honey drawer
 --   penstate ... dry        (as 2nd/3rd arg) print what would happen only
@@ -29,6 +31,10 @@ local BLOCKS = {
   { key = "chest13", x = -221, y = 78, z = -12 },
   { key = "site1",   x = -220, y = 78, z = -13 },
   { key = "site2",   x = -219, y = 78, z = -15 },
+}
+-- the fresh reset copies (penreset's sources), in BLOCKS order
+local FRESH = {
+  { -216, 78, -8 }, { -216, 78, -9 }, { -215, 78, -10 }, { -214, 78, -12 },
 }
 local ROBOT = { x = -218, y = 79, z = -11, id = 2745 }
 local DRAWER = { -220, 78, -11 }
@@ -83,12 +89,12 @@ if cmd == "list" or not cmd then
   for k, v in pairs(idx) do names[#names + 1] = string.format("%2d  %s", v, k) end
   table.sort(names)
   print(#names == 0 and "no saved states" or table.concat(names, "\n"))
-  print("usage: penstate list | save <name> | load <name>   [dry]")
+  print("usage: penstate list | save <name> | savefresh <name> | load <name>   [dry]")
   return
 end
 assert(name, "penstate " .. cmd .. " <name>")
 
-if cmd == "save" then
+if cmd == "save" or cmd == "savefresh" then
   local i = idx[name]
   if not i then
     i = 0
@@ -96,9 +102,10 @@ if cmd == "save" then
     i = i + 1
   end
   local vy = VAULT_Y0 - i
-  print(string.format("== save '%s' -> vault layer y=%d %s", name, vy, DRY and "(dry)" or ""))
-  for _, b in ipairs(BLOCKS) do
-    local ok, msg = copyBlock(b.x, b.y, b.z, b.x, vy, b.z)
+  print(string.format("== %s '%s' -> vault layer y=%d %s", cmd, name, vy, DRY and "(dry)" or ""))
+  for k, b in ipairs(BLOCKS) do
+    local src = (cmd == "savefresh") and FRESH[k] or { b.x, b.y, b.z }
+    local ok, msg = copyBlock(src[1], src[2], src[3], b.x, vy, b.z)
     print(string.format("  %-8s %s %s", b.key, tostring(ok), msg))
   end
   if not DRY then idx[name] = i; saveIndex(idx) end

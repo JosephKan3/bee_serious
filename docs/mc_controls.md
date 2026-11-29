@@ -263,13 +263,23 @@ because the region file on disk is stale.
 - `penstate list` shows the saved states (name -> vault layer).
 - `penstate save <name>` copies both chests and both apiaries into a hidden
   vault layer under the pen (y = 60 - index, same x/z as each block).
+- `penstate savefresh <name>` saves the fresh reset copies (penreset's
+  sources) instead of the pen.
 - `penstate load <name>` copies them back, empties Billy's cargo (main slots
   2-32; the honey slot and his tool/upgrades are kept) and tops up the
   drawer. Billy must be idle on the Charger facing west (where every
   `mc/run` ends); he is not deleted or re-placed.
 - Add `dry` to print what would happen.
-- Saved: `dbank` = every traitmax donor banked (pure Majestic + Cultivated,
-  climb finished, 2026-11-28). Start the perfect-bee loop from here.
+- Saved starters (each verified with `mc/run cycle 1` right after a load):
+
+  | name | vault y | what | first descent goes to |
+  |---|---|---|---|
+  | `fresh` | 58 | the reset: 5+5 Forest/Meadows princesses, 64+64 drones | the climb: mutate Forest x Meadows toward Common |
+  | `dbank` | 59 | imperfect bank: every traitmax donor banked (Majestic, Cultivated) | the perfect-bee loop: grow Majestic, quality crosses |
+  | `perfect` | 57 | perfect bee banked (>= 1 perfect princess + 8 perfect drones; site2 has a perfect queen breeding) | the spread loop: T11 -> Reach -> Sel2 (S2 stubs for now) |
+
+- Before `save`, run `cache_probe all` on the robot: it offloads EVERY cargo
+  bee (princesses too) into the chests, since a state doesn't hold cargo.
 
 The Debug Card computer case now has 2x Memory (Tier 3.5) = 2 MB (was
 2x Tier 2 = 768 KB, which ran out of memory reading a full Apiarist's
@@ -279,6 +289,13 @@ Typing into OC terminals: text over ~15 characters goes through the
 clipboard, which OC ignores (and clipboard writes need a separate grant).
 Type long commands in chunks of <= 14 characters, and wait ~1 s before
 checking, because the terminal display lags behind the keystrokes.
+
+## A run crashed and Billy isn't home
+
+`mc/run` now flies home on failure by itself. If some other program left
+Billy stranded, run `gohome` on him BEFORE anything else (no reboot, no
+`mc/run`): it reuses the still-loaded navigation module (dead reckoning
+survives between programs in one boot) to fly home and restore facing.
 
 ## Test procedure (real hardware, autonomous)
 

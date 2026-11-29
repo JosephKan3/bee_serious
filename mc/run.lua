@@ -76,6 +76,7 @@ local function main()
     require("core.nodes.mode")
     require("core.nodes.s1")
     require("core.nodes.pb")
+    require("core.nodes.s2") -- spread loop (T11 -> Reach -> Sel2); world methods still stubs
   end
   local RobotWorld = require("mc.world.robot_world")
 
@@ -263,5 +264,22 @@ local function main()
 end
 
 local ok, err = xpcall(main, debug.traceback)
-if not ok then print("mc/run FAILED: " .. tostring(err)) end
+if not ok then
+  print("mc/run FAILED: " .. tostring(err))
+  -- never strand the robot: Nav (dead reckoning) is still loaded, so fly
+  -- home and restore the startup facing, or the next run's Nav.setHome
+  -- would start from the wrong place (tools/world/gohome.lua does the same
+  -- by hand)
+  local Nav = package.loaded["bee_keeper_nav"]
+  if Nav then
+    local hok, hres = pcall(Nav.gotoHome)
+    print("failsafe: returned home: " .. tostring(hok and hres))
+    if hok and hres then
+      local robotLib = require("robot")
+      local delta = (1 - Nav.getFacing()) % 4
+      if delta == 3 then robotLib.turnLeft() else for _ = 1, delta do robotLib.turnRight() end end
+      print("failsafe: restored startup facing (" .. delta .. " turn(s))")
+    end
+  end
+end
 if logFile then logFile:close() end
