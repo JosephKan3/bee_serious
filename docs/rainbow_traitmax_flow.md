@@ -117,7 +117,17 @@ flowchart TB
   R9 --> Climb
 
   %% ---------------- MODE: RAINBOW TRAITMAXXING ----------------
-  Mode -->|Rainbow TraitMaxxing| T11{"perfectBeeBanked()? (>= minP princesses + minD drones homozygous-good on every COVERABLE trait, any species)"}
+  %% BANKING POLICY (user, 2026-11-28):
+  %%  1. climb: one pure princess of every species is banked (the reserve)
+  %%  2. traitmax: the perfect bee is "giga banked": its princess + ~1 stack
+  %%     (genebank.perfectBankDrones, default 64) of perfect drones
+  %%  3. spread: perfect the species the CLIMB banked (base + the mutation
+  %%     paths to the donors); while perfecting X, X's own reserve princess may
+  %%     be bred (the perfected X replaces her), X's reserve drones stay
+  %%  4. a perfected species' bank is its perfect bee: its other pure
+  %%     princesses are free; once every climbed species is perfected, those
+  %%     free princesses climb further (rainbow; not ported yet)
+  Mode -->|Rainbow TraitMaxxing| T11{"perfectBeeBanked()? (>= minP perfect princesses incl. queened ones + perfectBankDrones perfect drones, any species)"}
   T11 -->|No banked perfect bee| T7["shortestMutatePathToPerfectAlleles() — plan donor set + breeding steps"]
   T7 -->|donor still unbanked| Climb["selectNextParentSpecies() — pop the deepest unmet step"]
   T7 -->|every donor banked| Visit3

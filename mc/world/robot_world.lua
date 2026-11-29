@@ -291,9 +291,9 @@ function M.visitAllApiaries(ctx)
   for _, site in ipairs(w.config.sites) do
     local n = w.legacy.harvestSite(w.config, site) or 0
     total = total + n
-    if n > 0 and ctx.state.pendingGrowQueens then
-      ctx.state.pendingGrowQueens[site.name or (site.x .. ":" .. site.z)] = nil
-    end
+    local key = site.name or (site.x .. ":" .. site.z)
+    if n > 0 and ctx.state.pendingGrowQueens then ctx.state.pendingGrowQueens[key] = nil end
+    if n > 0 and ctx.state.pendingPerfectQueens then ctx.state.pendingPerfectQueens[key] = nil end
     ctx.state.apiaries[site.name or (site.x .. ":" .. site.z)] = { harvested = n }
   end
   readCargo(ctx)
@@ -310,10 +310,10 @@ function M.extractInputOutputBees(ctx)
   local site = ctx.state.currentSite
   if not site then return "no_current_site" end
   local n = w.legacy.harvestSite(w.config, site) or 0
-  -- offspring came out: a pending grow queen at this site has returned
-  if n > 0 and ctx.state.pendingGrowQueens then
-    ctx.state.pendingGrowQueens[site.name or (site.x .. ":" .. site.z)] = nil
-  end
+  -- offspring came out: a pending grow / perfect queen at this site has returned
+  local key = site.name or (site.x .. ":" .. site.z)
+  if n > 0 and ctx.state.pendingGrowQueens then ctx.state.pendingGrowQueens[key] = nil end
+  if n > 0 and ctx.state.pendingPerfectQueens then ctx.state.pendingPerfectQueens[key] = nil end
   readCargo(ctx)
   return "harvested:" .. n
 end
@@ -660,7 +660,17 @@ end
 
 local function reserve(ctx)
   local gb = ctx.world.config.genebank or {}
-  return gb.minPrincesses or 1, gb.minDrones or 8
+  -- 3rd value: the perfect bee's "giga bank" = its princess + about one
+  -- stack of perfect drones (user policy, 2026-11-28)
+  return gb.minPrincesses or 1, gb.minDrones or 8, gb.perfectBankDrones or 64
+end
+
+-- perfect princesses sitting in apiaries as queens (T11 runs BEFORE the
+-- harvest, so without this a queened perfect princess hides the bank)
+local function pendingPerfect(ctx)
+  local n = 0
+  for _ in pairs(ctx.state.pendingPerfectQueens or {}) do n = n + 1 end
+  return n
 end
 
 -- T11 / Chk3: enough perfect princesses + drones exist (any species)
@@ -675,10 +685,10 @@ function M.perfectBeeBanked(ctx)
   if not ctx.state.traitmaxPlan then return false end
   local traits = pbTraits(ctx)
   if #traits == 0 then return false end
-  local minP, minD = reserve(ctx)
-  local ok = PBC.perfectBanked(beeRecords(ctx, traits),
-    function(g) return w.breeding.isPurebred(traits, g) end, minP, minD)
-  return ok
+  local minP, _, bankD = reserve(ctx)
+  local _, p, d = PBC.perfectBanked(beeRecords(ctx, traits),
+    function(g) return w.breeding.isPurebred(traits, g) end, minP, bankD)
+  return (p + pendingPerfect(ctx)) >= minP and d >= bankD
 end
 
 -- p1: traits, census, and whether a donor needs growing first
@@ -688,9 +698,10 @@ function M.computePerfectTraits(ctx)
   readCargo(ctx)
   local traits = pbTraits(ctx)
   local bees = beeRecords(ctx, traits)
-  local minP, minD = reserve(ctx)
+  local minP, minD, bankD = reserve(ctx)
   local stock = PBC.pureStock(bees)
   local p, d = PBC.perfectCount(bees, function(g) return w.breeding.isPurebred(traits, g) end)
+  p = p + pendingPerfect(ctx)
   ctx.state.pb = { traits = traits, bees = bees }
   -- a donor is only worth spending once it has a DRONE surplus; grow it
   -- (pure x pure of its own species: the princess returns pure) until then
@@ -706,7 +717,7 @@ function M.computePerfectTraits(ctx)
     end
   end
   return string.format("pb: %d coverable trait(s), perfect stock %dP/%dD (need %d/%d)%s", #traits, p, d,
-    minP, minD, ctx.state.pbGrowSpecies and (", grow donor " .. ctx.state.pbGrowSpecies) or "")
+    minP, bankD, ctx.state.pbGrowSpecies and (", grow donor " .. ctx.state.pbGrowSpecies) or "")
 end
 
 -- p2: the apiary's own unmated princess, else the best spendable princess
@@ -727,14 +738,14 @@ function M.selectQualityPrincess(ctx)
     ctx.state.pbPrincess = { role = "princess", where = "apiary", genotype = g, size = 1 }
     return string.format("princess: the apiary's own (purity %.2f)", purity(g))
   end
-  local minP, minD = reserve(ctx)
+  local minP, minD, bankD = reserve(ctx)
   -- once the perfect bank is met, its last perfect princess is reserve too:
   -- re-queening her every round hid her from T11 (which runs before the
   -- harvest), so the robot never left this loop (in-game, rounds 3-7)
   local isPerfect = function(g) return w.breeding.isPurebred(pb.traits, g) end
-  local banked = PBC.perfectBanked(pb.bees or {}, isPerfect, minP, minD)
+  local banked = PBC.perfectBanked(pb.bees or {}, isPerfect, minP, bankD)
   local guardFn = banked and isPerfect or nil
-  local princesses = PBC.spendable(pb.bees or {}, minP, minD, guardFn)
+  local princesses = PBC.spendable(pb.bees or {}, minP, minD, guardFn, { perfectMinD = bankD })
   local best, score = PBC.pickPrincess(princesses, purity)
   if not best then
     ctx.state.pbBlocked = "no spendable princess"
@@ -818,6 +829,11 @@ local function enqueueQuality(ctx)
   end
   w.robotLib.select(dSlot)
   if not w.beekeeper.swapDrone(down) then readCargo(ctx); return "swap_drone_failed" end
+  local traits = pbTraits(ctx)
+  if w.breeding and job.princess.genotype and #traits > 0 and w.breeding.isPurebred(traits, job.princess.genotype) then
+    ctx.state.pendingPerfectQueens = ctx.state.pendingPerfectQueens or {}
+    ctx.state.pendingPerfectQueens[site.name or (site.x .. ":" .. site.z)] = true
+  end
   readCargo(ctx)
   return string.format("loaded %s at %s: princess %s x drone %s (score %.1f)", job.type, tostring(site.name),
     pSlot and ("s" .. pSlot) or "(apiary's own)", job.drone.species, job.score or 0)
@@ -840,13 +856,17 @@ end
 
 -- every analyzed bee as a combine genome { species=, [trait]= raw values,
 -- _princess=, _rec=<pb_core record> }; plus the spendable subset
-local function combinePools(ctx)
+local function combinePools(ctx, target)
   local w = ctx.world
   local traits = pbTraits(ctx)
   local recs = beeRecords(ctx, traits)
-  local minP, minD = reserve(ctx)
+  local minP, minD, bankD = reserve(ctx)
+  -- the perfect bank (princess + bankD drones) is reserve; the target's own
+  -- reserve princess may be bred while it is being perfected; perfected
+  -- species free their non-perfect pure princesses
   local sp, sd = PBC.spendable(recs, minP, minD,
-    function(g) return w.breeding.isPurebred(traits, g) end) -- the perfect bank is reserve too
+    function(g) return w.breeding.isPurebred(traits, g) end,
+    { perfectMinD = bankD, allowPrincessOf = target, perfected = ctx.state.spreadBanked })
   local spendable = {}
   for _, r in ipairs(sp) do spendable[r] = true end
   for _, r in ipairs(sd) do spendable[r] = true end
@@ -869,16 +889,43 @@ end
 -- Reach: the spread targets = every species already banked (>= 1 pure
 -- princess, apiary grow queens included). Unowned species need the climb
 -- (rainbow) first; that is not this loop's job.
+-- The species the CLIMB banked: base species + every species on the
+-- mutation paths to the traitmax donors (legacy planBreedingTree via
+-- buildSchedulerState). A species that turns up by chance (in-game:
+-- Diligent) is not a spread target; it waits for the next climb.
+local function climbSpecies(ctx, cen)
+  local w = ctx.world
+  local set = {}
+  local plan = ctx.state.traitmaxPlan
+  if not (plan and w.config.mutationGraph) then return nil end
+  for donor in pairs(plan.donorSet or {}) do
+    local st = w.legacy.buildSchedulerState(w.config, ctx.state.currentSite, cen.summary, cen.convertible,
+      donor, cen.convertibleDrones)
+    set[donor] = true
+    for sp in pairs(st.baseSpecies or {}) do set[sp] = true end
+    for _, step in ipairs(st.steps or {}) do
+      set[step.result], set[step.princess], set[step.drone] = true, true, true
+    end
+  end
+  return set
+end
+
 function M.getAllReachableSpecies(ctx)
   bump(ctx, "getAllReachableSpecies")
   readCargo(ctx)
   local cen = refreshCensus(ctx)
-  local set, n = {}, 0
+  local climbed = climbSpecies(ctx, cen)
+  local set, n, skipped = {}, 0, {}
   for sp, rec in pairs(cen.summary or {}) do
-    if (rec.purePrincesses or 0) >= 1 then set[sp] = true; n = n + 1 end
+    if (rec.purePrincesses or 0) >= 1 then
+      if not climbed or climbed[sp] then set[sp] = true; n = n + 1
+      else skipped[#skipped + 1] = sp end
+    end
   end
+  table.sort(skipped)
   ctx.state.reachable = set
-  return string.format("spread targets: %d banked species", n)
+  return string.format("spread targets: %d species banked by the climb%s", n,
+    #skipped > 0 and (" (not yet: " .. table.concat(skipped, ",") .. ")") or "")
 end
 
 -- Sel2: first target (by name) with no perfect species-pure bee yet
@@ -903,6 +950,7 @@ function M.selectNextTargetSpecies(ctx)
   ctx.state.currentSpreadTarget = pick
   if not pick then return "spread_complete (" .. #targets .. " species perfected)" end
   ctx.state.combineOpts = combineOpts(ctx, pick)
+  full, usable = combinePools(ctx, pick)
   ctx.state.combinePoolFull = full
   ctx.state.combinePool = usable -- q2-q5 select ONLY from spendable bees
   return string.format("spread target: %s (%d remaining, pool %d spendable / %d)", pick, left,
@@ -917,7 +965,7 @@ function M.computeWorkingTrait(ctx)
   -- the offspring princess just collected here was missing and q2 reported
   -- "no spendable princess" with one sitting in cargo (in-game, 4 of 16)
   readCargo(ctx)
-  local full, usable = combinePools(ctx)
+  local full, usable = combinePools(ctx, ctx.state.currentSpreadTarget)
   ctx.state.combinePoolFull, ctx.state.combinePool = full, usable
   local trait, working, stage = Combine.workingTrait(ctx.state.combinePoolFull or {}, ctx.state.combineOpts)
   ctx.state.workingTrait, ctx.state.workingIndex, ctx.state.combineStage = trait, working, stage

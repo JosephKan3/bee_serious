@@ -372,6 +372,23 @@ procedure".
     can't be worked because its only princess is its reserve. Needs a
     policy decision on the reserve rule (asked the user).
 
+37. **Banking policy from the user, implemented** (answers #36):
+    1. climb: one pure princess per species banked (unchanged);
+    2. the traitmax bee is GIGA banked: its princess + ~1 stack of perfect
+       drones (`genebank.perfectBankDrones`, default 64; was 8);
+    3. the spread loop perfects the species the CLIMB banked, i.e. base
+       species + every species on the mutation paths to the donors (a
+       stray Diligent waits); while perfecting X, X's own reserve
+       princess may be bred (the perfected X replaces her as the bank),
+       and X's reserve drones stay;
+    4. a perfected species frees its non-perfect pure princesses; after
+       the spread, free princesses climb further (rainbow, still a stub).
+    Plus: perfect princesses queened in an apiary are counted for T11
+    (`pendingPerfectQueens`, cleared on that site's harvest), so a queened
+    perfect princess no longer hides the bank. Tests:
+    `robot_world_pb_test.lua` (policy, climb-species filter with the real
+    mutation graph, pending perfect queens).
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

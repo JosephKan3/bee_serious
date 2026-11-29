@@ -56,8 +56,19 @@ end
 -- beyond minD. Seen in-game: S2 seeded with both perfect princesses in its
 -- first round, the perfect stock fell below "banked", and T11 flipped the
 -- robot back into the perfect-bee loop.
-function M.spendable(bees, minP, minD, isPerfectFn)
-  minP, minD = minP or 1, minD or 8
+--
+-- opts (optional, the user's banking policy 2026-11-28):
+--   perfectMinD      perfect drones kept as the perfect bank ("giga bank",
+--                    default minD); only perfect drones beyond it are spent
+--   allowPrincessOf  species X being PERFECTED by S2: X's own reserve pure
+--                    princess may be bred (the perfected X replaces her as
+--                    X's bank; X's reserve drones stay protected)
+--   perfected        { [species] = true } already perfected: their bank is
+--                    the perfect bee, so their NON-perfect pure princesses
+--                    are free again
+function M.spendable(bees, minP, minD, isPerfectFn, opts)
+  minP, minD, opts = minP or 1, minD or 8, opts or {}
+  local perfectMinD = opts.perfectMinD or minD
   local stock = M.pureStock(bees)
   local perfP, perfD = 0, 0
   if isPerfectFn then perfP, perfD = M.perfectCount(bees, isPerfectFn) end
@@ -67,11 +78,13 @@ function M.spendable(bees, minP, minD, isPerfectFn)
     local perfect = isPerfectFn and isPerfectFn(b.genotype)
     if b.role == "princess" then
       local ok = not b.pure or (r and r.princesses > minP)
+        or (b.species == opts.allowPrincessOf)
+        or ((opts.perfected or {})[b.species] and not perfect)
       if ok and perfect then ok = perfP > minP end
       if ok then princesses[#princesses + 1] = b end
     elseif b.role == "drone" then
       local ok = not b.pure or (r and r.drones > minD)
-      if ok and perfect then ok = perfD > minD end
+      if ok and perfect then ok = perfD > perfectMinD end
       if ok then drones[#drones + 1] = b end
     end
   end

@@ -137,7 +137,10 @@ local nav = {
   needCharge = function() return false end,
 }
 
-local config = { honeySlot = 1, genebank = { minPrincesses = 1, minDrones = 8 }, workingSlots = {}, sites = { SITE } }
+-- perfectBankDrones = 8 keeps the older scenarios' small stacks meaningful;
+-- the user's real policy (64, the default) has its own checks at the end
+local config = { honeySlot = 1, genebank = { minPrincesses = 1, minDrones = 8, perfectBankDrones = 8 },
+                 workingSlots = {}, sites = { SITE } }
 for s = 1, 16 do config.workingSlots[#config.workingSlots + 1] = s end
 
 local PLAN = {
@@ -249,15 +252,11 @@ check("Sel2: first unperfected species by name (Cultivated)", ctx.state.currentS
   tostring(ctx.state.currentSpreadTarget))
 job = ctx.state.currentJob or {}
 check("an imprint job was built and loaded", job.type == "imprint" and #swaps == 2, tostring(job.type))
-check("RESERVE: no species' only pure princess was used as the queen",
-  job.princess and not (job.princess.pure and (job.princess.species == "Majestic"
-    or job.princess.species == "Cultivated" or job.princess.species == "Common")),
-  job.princess and (job.princess.species .. tostring(job.princess.pure)) or "nil")
-check("no spendable Cultivated-carrier princess -> SEED (the only perfect princess is reserve, so another)",
-  ctx.state.imprintSeedX == true and job.princess and job.princess.slot ~= 7,
-  job.princess and tostring(job.princess.slot) or "nil")
-check("...crossed with a PURE Cultivated drone from its surplus (9 > reserve 8)",
-  job.drone and job.drone.slot == 4 and job.drone.pure, job.drone and tostring(job.drone.slot) or "nil")
+check("POLICY: the TARGET's own reserve princess may be bred while perfecting it",
+  job.princess and job.princess.species == "Cultivated" and job.princess.slot == 3 and not ctx.state.imprintSeedX,
+  job.princess and (job.princess.species .. tostring(job.princess.pure) .. " s" .. job.princess.slot) or "nil")
+check("RESERVE: other species' only pure princesses are never used",
+  not (job.princess and job.princess.pure and job.princess.species ~= "Cultivated"))
 
 -- once a spendable Cultivated-carrier princess exists, she is preferred
 -- over the (higher-fitness) non-carrier and no seeding happens
@@ -268,8 +267,8 @@ world.getAllReachableSpecies(ctx)
 trace = descendFrom(ctx, "Sel2")
 for _, t in ipairs(trace) do print("   " .. t) end
 job = ctx.state.currentJob or {}
-check("an X-carrier princess is preferred (no seed)",
-  ctx.state.imprintSeedX == false and job.princess and job.princess.slot == 10,
+check("a Cultivated princess (pure or carrier) is chosen, no seed",
+  ctx.state.imprintSeedX == false and job.princess and (job.princess.slot == 10 or job.princess.slot == 3),
   string.format("seed=%s princess=%s", tostring(ctx.state.imprintSeedX),
     job.princess and tostring(job.princess.slot) or "nil"))
 check("...and the drone carries the working trait's good allele",
@@ -313,9 +312,22 @@ cargo[12] = bee("princess", "Cultivated", "Common", 1, GOOD, BAD) -- "harvested"
 world.computeWorkingTrait(ctx)
 check("q1 rebuilds the pool after the harvest (the fresh princess is a candidate)",
   #ctx.state.combinePool == before + 1, before .. " -> " .. #ctx.state.combinePool)
-world.selectImprintPrincess(ctx)
-check("...and q2 can pick her", ctx.state.imprintPrincess and ctx.state.imprintPrincess._rec.slot == 12,
-  ctx.state.imprintPrincess and tostring(ctx.state.imprintPrincess._rec.slot) or "nil")
+local seen = false
+for _, g in ipairs(ctx.state.combinePool) do if g._princess and g._rec.slot == 12 then seen = true end end
+check("...and she is a q2 candidate", seen)
+
+-- SEED still happens when the target has no breedable princess of its own
+-- (its pure princess queened elsewhere) and no carrier princess
+perfectPen()
+chest[3] = nil                                                           -- Cultivated princess "in an apiary"
+world, ctx = newRun()
+world.getAllReachableSpecies(ctx)
+ctx.state.reachable = { Cultivated = true }
+trace = descendFrom(ctx, "Sel2")
+job = ctx.state.currentJob or {}
+check("no Cultivated princess anywhere -> SEED: best princess x the most-Cultivated drone",
+  ctx.state.imprintSeedX == true and job.drone and job.drone.slot == 4,
+  string.format("seed=%s drone=%s", tostring(ctx.state.imprintSeedX), job.drone and tostring(job.drone.slot) or "nil"))
 
 -- a species with a perfect species-pure bee is skipped
 perfectPen()
@@ -329,6 +341,63 @@ check("Cultivated already perfected -> Sel2 moves on to Majestic",
 ctx.state.reachable = { Cultivated = true }
 world.selectNextTargetSpecies(ctx)
 check("every target perfected -> spread complete", ctx.state.currentSpreadTarget == nil)
+
+-- =========================================== the user's banking policy
+config.genebank.perfectBankDrones = nil -- default: the 64-drone "giga bank"
+perfectPen()                                                             -- 1 perfect princess + 12 perfect drones
+world, ctx = newRun()
+check("POLICY: 12 perfect drones is NOT the giga bank (needs ~1 stack = 64)", world.perfectBeeBanked(ctx) == false)
+chest[8].size = 64
+world, ctx = newRun()
+check("POLICY: 1 perfect princess + 64 perfect drones = banked", world.perfectBeeBanked(ctx) == true)
+local recs = {}
+do
+  local PBC = require("core.nodes.pb_core")
+  local perf = function(g) return g.p end
+  local list = {
+    { role = "drone", size = 64, species = "Noble", pure = false, genotype = { p = true } },
+    { role = "drone", size = 3, species = "Noble", pure = false, genotype = { p = true } },
+  }
+  local _, ds = PBC.spendable(list, 1, 8, perf, { perfectMinD = 64 })
+  check("POLICY: perfect drones beyond the 64-drone bank are spendable (67 > 64)", #ds == 2)
+  list[2].size = 0
+  _, ds = PBC.spendable(list, 1, 8, perf, { perfectMinD = 64 })
+  check("POLICY: exactly the bank (64) -> none spendable", #ds == 0)
+  local ps = PBC.spendable({
+    { role = "princess", size = 1, species = "Common", pure = true, genotype = { p = false } },
+  }, 1, 8, perf, { perfected = { Common = true } })
+  check("POLICY: a perfected species frees its NON-perfect pure princess", #ps == 1)
+end
+config.genebank.perfectBankDrones = 8
+
+-- spread targets = the species the CLIMB banked (real mutation graph): a
+-- stray pure Diligent princess is not a target yet
+perfectPen()
+chest[12] = bee("princess", "Forest", "Forest", 1, BAD, BAD)
+chest[13] = bee("princess", "Meadows", "Meadows", 1, BAD, BAD)
+chest[14] = bee("princess", "Diligent", "Diligent", 1, BAD, BAD)
+chest[15] = bee("princess", "Noble", "Noble", 1, BAD, BAD)
+assert(L.loadMutationGraph(config, "legacy/bee_mutations.dat"), "graph")
+world, ctx = newRun()
+local msg = world.getAllReachableSpecies(ctx)
+print("   " .. msg)
+local r = ctx.state.reachable or {}
+check("climb species are targets (Forest, Meadows, Noble, Majestic, Cultivated)",
+  r.Forest and r.Meadows and r.Noble and r.Majestic and r.Cultivated, msg)
+check("a species the climb never needed (Diligent) waits for the next climb", not r.Diligent, msg)
+config.mutationGraph = nil
+
+-- a queened perfect princess still counts for T11 (it runs before the harvest)
+perfectPen()
+world, ctx = newRun()
+chest[7] = nil                                                           -- she is in an apiary now
+ctx.state.pendingPerfectQueens = { site1 = true }
+check("a perfect princess queened in an apiary still counts as banked", world.perfectBeeBanked(ctx) == true)
+ctx.state.currentSite = SITE
+legacy.harvestSite = function() return 3 end
+world.extractInputOutputBees(ctx)
+legacy.harvestSite = function() return 0 end
+check("...until that site's offspring are harvested", ctx.state.pendingPerfectQueens.site1 == nil)
 
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)
