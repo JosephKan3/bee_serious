@@ -459,6 +459,16 @@ procedure".
     Forest perfected via S2, then out of memory around round 7 (free RAM fell to
     184 KB); S2's pools still need slimming.
 
+43. **S2 memory fixed; Majestic perfected; bank rule holds** (remote
+    `cycle 12`, all 12 rounds, Billy home normally). S2 now builds combine
+    genomes only for the current target (Sel2 reads "perfected" from the
+    cached records). Free RAM per round 134-431 KB, no crash. 19 imprint
+    loads, 4 descents blocked on princess supply ([s2-diag] lists only
+    bank princesses, so the bank rule of #42 holds). Majestic went stage
+    1/2 -> perfected and S2 moved on to Meadows. The bank report failed
+    once at the memory low, so it now skips itself (logged) below 250 KB
+    free.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

@@ -222,6 +222,12 @@ local function main()
     -- summary line in mc_run.log, every round and at the end
     writeBankReport = function()
       os.sleep(0) -- yield first so OC can collect this round's garbage
+      local free = require("computer").freeMemory()
+      if free < 250 * 1024 then
+        -- a nice-to-have: never risk the run for it (Billy has 2 MB)
+        print(string.format("[bank] report skipped this round (low memory: %d KiB free)", free // 1024))
+        return
+      end
       local f = io.open("/home/bank_report.txt", "w")
       if not f then return end
       local ok, _, summary = pcall(RobotWorld.bankReport, ctx, function(l) f:write(l, "\n") end)
