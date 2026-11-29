@@ -232,6 +232,8 @@ local function main()
                            "imprintDrone", "imprintSeedX" }) do
         ctx.state[k] = nil
       end
+      local an = world.analyzePending(ctx)
+      if an then print("[analyze] " .. an) end
       local n, name = 0, "Mode"
       while name and n < 40 do
         local r = Engine.step(ctx, name)
@@ -295,6 +297,7 @@ local function main()
         descend(site)
         memMark("after " .. tostring(site.name))
       end
+      do local an = world.analyzePending(ctx); if an then print("[analyze] " .. an) end end
       print("[cycle] " .. world.consolidateCargo(ctx))
       memMark("after consolidate")
       if config.trashCombs then print("[cycle] " .. world.trashCombs(ctx)) end

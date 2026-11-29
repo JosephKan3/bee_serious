@@ -373,7 +373,7 @@ function M.extractInputOutputBees(ctx)
   local new = {}
   for slot, st in pairs(ctx.state.cargo or {}) do
     local b = before[slot]
-    if not b or b.name ~= st.name or b.label ~= st.label then new[slot] = st.size or 1
+    if not b or b.name ~= st.name or b.label ~= st.label or SC.signature(b) ~= SC.signature(st) then new[slot] = st.size or 1
     elseif (st.size or 0) > (b.size or 0) then new[slot] = (st.size or 0) - (b.size or 0) end
   end
   ctx.state.harvestNew = { site = key, slots = new }
@@ -479,6 +479,22 @@ function M.scanNewBees(ctx)
       #ps > 0 and table.concat(ps, ", ") or "none", #ds > 0 and table.concat(ds, ", ") or "none"))
   end) end
   return "analyzed:" .. n
+end
+
+-- Analyze any UNANALYZED bee in cargo. Records skip unanalyzed bees, so a
+-- princess that reached cargo outside a harvest scan was invisible to the
+-- planner (in-game: two hybrid princesses sat unanalyzed in cargo while S2
+-- reported "no spendable princess"). Cheap: uses the cargo already read.
+function M.analyzePending(ctx)
+  local w = ctx.world
+  local pending = 0
+  for _, st in pairs(ctx.state.cargo or {}) do
+    if st.individual and not st.individual.isAnalyzed then pending = pending + 1 end
+  end
+  if pending == 0 then return nil end
+  local n = w.legacy.analyzeWorkingSlots(w.config) or 0
+  readCargo(ctx)
+  return string.format("analyzed %d of %d unanalyzed cargo bee(s)", n, pending)
 end
 
 function M.refuelFromHoneyBarrel(ctx)

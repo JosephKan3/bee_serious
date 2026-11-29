@@ -597,6 +597,24 @@ RW.readCargo(ctx)
 check("memo: swapped look-alike drones get fresh records",
   fert(recAt(3)) ~= f3 and RW._beeRecords(ctx, { "fertility", "lifespan" }) ~= r1)
 
+-- analyzePending: an unanalyzed cargo bee is analyzed before planning
+resetPen()
+cargo[16] = nil
+cargo[7] = bee("princess", "Imperial", "Forest", 1, BAD, BAD)
+cargo[7].individual.isAnalyzed = false
+local analyzeCalls = 0
+legacy.analyzeWorkingSlots = function()
+  analyzeCalls = analyzeCalls + 1
+  for _, st in pairs(cargo) do if st.individual then st.individual.isAnalyzed = true end end
+  return 1
+end
+world, ctx = newRun()
+local amsg = world.analyzePending(ctx)
+check("analyzePending: an unanalyzed cargo princess gets analyzed", analyzeCalls == 1 and amsg ~= nil
+  and cargo[7].individual.isAnalyzed == true, tostring(amsg))
+check("analyzePending: nothing pending -> no analyzer call", world.analyzePending(ctx) == nil and analyzeCalls == 1)
+legacy.analyzeWorkingSlots = function() return 0 end
+
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
 perfectPen()
 world, ctx = newRun()
