@@ -60,6 +60,7 @@ for i = #args, 1, -1 do
 end
 
 local function main()
+  local writeBankReport -- set in cycle mode (bank_report.txt)
   local mode = args[1] or "probe"
   local rounds = tonumber(args[2] or "") or 1
   print(string.format("===== mc/run %s %s started %s =====", mode,
@@ -211,6 +212,15 @@ local function main()
       end
     end
     local os_ = require("os")
+    -- bank report: /home/bank_report.txt (full, overwritten) + a [bank]
+    -- summary line in mc_run.log, every round and at the end
+    writeBankReport = function()
+      local ok, text, summary = pcall(RobotWorld.bankReport, ctx)
+      if not ok then print("[bank] report failed: " .. tostring(text)); return end
+      local f = io.open("/home/bank_report.txt", "w")
+      if f then f:write(text, "\n"); f:close() end
+      print(summary)
+    end
     for round = 1, rounds do
       print(string.format("== round %d/%d", round, rounds))
       for _, site in ipairs(Nav.orderByProximity(config.sites)) do
@@ -219,6 +229,7 @@ local function main()
         descend(site)
       end
       print("[cycle] " .. world.consolidateCargo(ctx))
+      writeBankReport()
       if world.needCharge(ctx) then print("[cycle] " .. world.chargeAtHome(ctx)) end
       if round < rounds then os_.sleep(5) end
     end
@@ -232,6 +243,7 @@ local function main()
     end
   end
 
+  if writeBankReport then writeBankReport() end
   local ok, reason = Nav.gotoHome()
   print("returned home: " .. tostring(ok) .. " " .. tostring(reason or ""))
   -- Nav.gotoHome restores position but NOT facing, and the next run's

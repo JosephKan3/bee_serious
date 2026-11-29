@@ -643,7 +643,7 @@ local function beeRecords(ctx, traitList)
     out[#out + 1] = {
       role = bee.role, size = bee.size, species = bee.species, pure = bee.pure,
       genotype = w.traitCfg.normalizeGenotype(traitList, ind.active, ind.inactive, nil),
-      where = where, slot = slot, store = store,
+      where = where, slot = slot, store = store, alleles = bee.alleles, stack = stack,
     }
   end
   for slot, stack in pairs(ctx.state.cargo or {}) do add(stack, "cargo", slot) end
@@ -1062,6 +1062,105 @@ function M.crossbreedPerfectOntoTarget(ctx)
   return "perfected " .. target .. " (perfect species-pure bee banked)"
 end
 
+-- --------------------------------------------------------------------- --
+-- BANK REPORT: the stored bank as a human-readable file (+ a one-line
+-- summary for the run log). From cargo + the storage cache: no chest reads.
+-- Per species: pure princesses/drones, traitmax-pure ones (species-pure AND
+-- homozygous good on every coverable trait), carriers, and a status:
+--   TRAITMAX PURE  a species-pure perfect princess AND drone exist
+--   perfected      some species-pure perfect bee exists (princess or drone)
+--   pure           >= 1 pure princess (the climb's bank)
+--   carriers only  only hybrids carry it
+-- Plus the perfect-bee bank (princess + perfectBankDrones) and its largest
+-- STACKABLE run (perfect drones with one identical visible genome).
+-- --------------------------------------------------------------------- --
+
+function M.bankReport(ctx)
+  local w = ctx.world
+  readCargo(ctx)
+  local traits = pbTraits(ctx)
+  local haveGenetics = w.breeding ~= nil and #traits > 0
+  local isPerfect = function(g) return haveGenetics and w.breeding.isPurebred(traits, g) end
+  local recs = beeRecords(ctx, traits)
+  local minP, minD, bankD = reserve(ctx)
+
+  local sp = {}
+  local function row(name)
+    sp[name] = sp[name] or { pP = 0, pD = 0, tP = 0, tD = 0, cP = 0, cD = 0 }
+    return sp[name]
+  end
+  local perfP, perfD, stacks = 0, 0, {}
+  for _, r in ipairs(recs) do
+    local perfect = isPerfect(r.genotype)
+    local princess = r.role == "princess"
+    if r.pure then
+      local x = row(r.species)
+      if princess then x.pP = x.pP + r.size else x.pD = x.pD + r.size end
+      if perfect then
+        if princess then x.tP = x.tP + r.size else x.tD = x.tD + r.size end
+      end
+    else
+      for a in pairs(r.alleles or { [r.species] = true }) do
+        local x = row(a)
+        if princess then x.cP = x.cP + r.size else x.cD = x.cD + r.size end
+      end
+    end
+    if perfect then
+      if princess then perfP = perfP + r.size
+      else
+        perfD = perfD + r.size
+        local sig = r.stack and SC.signature(r.stack) or "?"
+        stacks[sig] = (stacks[sig] or 0) + r.size
+      end
+    end
+  end
+  perfP = perfP + pendingPerfect(ctx)
+  local bestStack = 0
+  for _, n in pairs(stacks) do if n > bestStack then bestStack = n end end
+
+  local names = {}
+  for name in pairs(sp) do names[#names + 1] = name end
+  table.sort(names)
+  local lines = {
+    "BANK REPORT  " .. tostring(os.time()) .. "   (cargo + storage; apiary queens not listed)",
+    string.format("coverable traits: %s", haveGenetics and table.concat(traits, ", ") or "(no traitmax plan yet)"),
+    string.format("perfect bee bank: %dP / %dD perfect (need %d / %d)  largest stackable run: %d  -> %s",
+      perfP, perfD, minP, bankD, bestStack, (perfP >= minP and perfD >= bankD) and "GIGA BANKED" or "building"),
+    "",
+    string.format("%-16s %-14s %8s %8s %9s %9s %9s", "species", "status", "pureP", "pureD", "traitmaxP",
+      "traitmaxD", "carriers"),
+  }
+  local counts = {}
+  for _, name in ipairs(names) do
+    local x = sp[name]
+    local status
+    if x.tP >= 1 and x.tD >= 1 then status = "TRAITMAX PURE"
+    elseif x.tP + x.tD >= 1 then status = "perfected"
+    elseif x.pP >= 1 then status = "pure"
+    else status = "carriers only" end
+    counts[status] = (counts[status] or 0) + 1
+    lines[#lines + 1] = string.format("%-16s %-14s %8d %8d %9d %9d %5dP/%dD", name, status, x.pP, x.pD,
+      x.tP, x.tD, x.cP, x.cD)
+  end
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = "stacks (where slot: role species/inactive x size [PERFECT]):"
+  table.sort(recs, function(a, b)
+    if a.where ~= b.where then return a.where < b.where end
+    if (a.store or 0) ~= (b.store or 0) then return (a.store or 0) < (b.store or 0) end
+    return a.slot < b.slot
+  end)
+  for _, r in ipairs(recs) do
+    local other = r.species
+    for a in pairs(r.alleles or {}) do if a ~= r.species then other = a end end
+    lines[#lines + 1] = string.format("  %s%s s%-3d %-8s %s/%s x%d%s", r.where, r.store and tostring(r.store) or "",
+      r.slot, r.role, tostring(r.species), tostring(other), r.size, isPerfect(r.genotype) and "  PERFECT" or "")
+  end
+  local summary = string.format("[bank] perfect %dP/%dD (need %d/%d, stackable %d); species: %d traitmax-pure, %d perfected, %d pure, %d carriers-only",
+    perfP, perfD, minP, bankD, bestStack, counts["TRAITMAX PURE"] or 0, counts.perfected or 0, counts.pure or 0,
+    counts["carriers only"] or 0)
+  return table.concat(lines, "\n"), summary
+end
+
 function M.enqueueBreedingJob(ctx)
   bump(ctx, "enqueueBreedingJob")
   local w = ctx.world
@@ -1181,7 +1280,7 @@ function M.new(opts)
   }
   for k, v in pairs(M) do
     if type(v) == "function" and k ~= "new" and k ~= "readCargo" and k ~= "refreshCensus"
-        and k ~= "_conditionGate" and k ~= "_storage" then
+        and k ~= "_conditionGate" and k ~= "_storage" and k ~= "bankReport" then
       world[k] = v
     end
   end

@@ -306,6 +306,24 @@ output; `--no-wait` just queues. agentd logs every command and its output to
 `agent_out.log`; `agentd stop` (as a command) or Ctrl+C ends it. While agentd
 runs, the terminal is busy: stop it to type commands by hand.
 
+## Bank report
+
+`/home/bank_report.txt` on Billy (host: the robot's home folder) is
+rewritten every `mc/run cycle` round and at the end of a run; each round
+also logs a one-line `[bank] ...` summary in `mc_run.log`. For a report
+without breeding, run `bankreport` on Billy (or `python -I
+tools/world/agent.py robot bankreport`). Contents:
+
+- the perfect-bee bank: perfect princesses / drones vs the giga-bank target
+  (princess + 64 drones), plus the largest STACKABLE run (perfect drones
+  with one identical visible genome), then GIGA BANKED or building;
+- per species: status (`TRAITMAX PURE` = a species-pure perfect princess
+  AND drone; `perfected` = some species-pure perfect bee; `pure` = the
+  climb's bank; `carriers only`), pure P/D, traitmax-pure P/D, carriers;
+- every stack in cargo and storage, perfect ones flagged.
+
+Apiary queens aren't listed (they're inside apiaries).
+
 ## A run crashed and Billy isn't home
 
 `mc/run` now flies home on failure by itself. If some other program left

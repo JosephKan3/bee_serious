@@ -387,6 +387,22 @@ check("climb species are targets (Forest, Meadows, Noble, Majestic, Cultivated)"
 check("a species the climb never needed (Diligent) waits for the next climb", not r.Diligent, msg)
 config.mutationGraph = nil
 
+-- bank report: per-species pure / traitmax-pure status + the perfect bank
+perfectPen()
+chest[16] = bee("princess", "Cultivated", "Cultivated", 1, GOOD, GOOD)   -- traitmax-pure Cultivated
+chest[17] = bee("drone", "Cultivated", "Cultivated", 2, GOOD, GOOD)
+world, ctx = newRun()
+local text, summary = RW.bankReport(ctx)
+print("   " .. summary)
+check("bank report: a species-pure perfect princess + drone -> TRAITMAX PURE",
+  text:find("Cultivated%s+TRAITMAX PURE") ~= nil)
+check("bank report: Majestic with only its pure line -> pure", text:find("Majestic%s+pure ") ~= nil)
+check("bank report: the perfect bee bank line with need 1/8 and the stackable run",
+  text:find("perfect bee bank: %d+P / %d+D perfect %(need 1 / 8%)") ~= nil and text:find("largest stackable run") ~= nil)
+check("bank report: every stack listed, perfect ones flagged",
+  text:find("storage1 s8 +drone +Noble/Common x12  PERFECT") ~= nil, text:match("stacks.-\n(.-)\n"))
+check("bank summary line for the run log", summary:match("^%[bank%] perfect") ~= nil)
+
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
 perfectPen()
 world, ctx = newRun()
