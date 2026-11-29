@@ -61,11 +61,19 @@ Registry.define({
   children = { { to = "Climb", guard = G.always } },
 })
 
+-- perfect bee banked: the species-keyed rule (config.perfectSpecies, the
+-- sim) OR the backend's genome rule (world.perfectBeeBanked: enough bees
+-- homozygous-good on every coverable trait, any species -- hardware)
+local function perfectBanked(ctx)
+  if MG.perfectBeeBanked(ctx) then return true end
+  return ctx.world.perfectBeeBanked ~= nil and ctx.world.perfectBeeBanked(ctx) == true
+end
+
 Registry.define({
   name = "T11",
   children = {
-    { to = "T7", guard = G.negate(MG.perfectBeeBanked) },
-    { to = "Reach", guard = MG.perfectBeeBanked },
+    { to = "T7", guard = G.negate(perfectBanked) },
+    { to = "Reach", guard = perfectBanked },
   },
 })
 
@@ -80,7 +88,12 @@ Registry.define({
     if ctx.state.currentSite then ctx.state.currentSite.modeLabel = "traitmax/acquire" end
     return ctx.world.shortestMutatePathToPerfectAlleles(ctx)
   end,
-  children = { { to = "Climb", guard = G.always } },
+  children = {
+    -- every donor banked (set by the world's T7): combine them into the
+    -- perfect bee (core/nodes/pb.lua). Backends that never set it climb.
+    { to = "Visit3", guard = function(ctx) return ctx.state.donorsBanked == true end },
+    { to = "Climb", guard = function(ctx) return ctx.state.donorsBanked ~= true end },
+  },
 })
 
 Registry.define({

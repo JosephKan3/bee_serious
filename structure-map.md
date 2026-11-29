@@ -228,9 +228,12 @@ Minecraft backend is a drop-in with the same method names, no node changes.
   fetch index derive from it. `mc/run ... nocache` falls back to legacy's
   storage calls.
 - Coverage v1: Start/Scan/Init, the whole VISIT subgraph except
-  `discardSurplus`, Cycle's bookkeeping, and the **traitmax climb**
-  (T7/Climb/S1 incl. real fetch + apiary load). Planning reuses legacy's
-  census + graph + templates; job choice is core's `s1_scheduler_core`.
+  `discardSurplus`, Cycle's bookkeeping, the **traitmax climb**
+  (T7/Climb/S1 incl. real fetch + apiary load) and the **perfect-bee loop**
+  (`core/nodes/pb.lua` + `pb_core.lua`: Visit3/p1/p0/pbGrow/p2/p3/Enq3/Chk3,
+  entered from T7 once every donor is banked; legacy runQualitySite's
+  selection with the genebank reserve rule). Planning reuses legacy's
+  census + graph + templates + bee_breeding; job choice is core's.
   Rainbow/species/S2/discard are still no-op stubs (`mc_todo:<name>`).
   `mc/run cycle N` breeds; `mc/run` alone is the read-only probe. Port
   the rest one method at a time, each checked in-game with

@@ -130,10 +130,17 @@ flowchart TB
   Visit3["current site in this cycle's sweep → visitApiary()"] --> PB
   subgraph PB["buildPerfectBee() = runQualitySite selection (species ignored, coverable traits → GG)"]
     direction TB
-    p1["traitList = coverable traits; census of perfect princesses/drones in cargo+storage"]
-    p1 --> p2["princess = apiary's own if still unmated, else best cargo princess by #traits fixed GG (findPrincessCandidate)"]
-    p2 --> p3["drone = BB.planGeneration(princess, cargo drones) — endgame scoring once phenotypically perfect"]
+    p1["traitList = coverable traits; census of every bee in cargo + storage (storage cache, no I/O)"]
+    p1 --> p0{"a donor with a pure pair but NO drone surplus (pure drones <= minD)?"}
+    p0 -->|yes| pbGrow["job = grow donor (pure × pure of its own species: the princess comes back pure)"]
+    pbGrow --> pbFetch["fetch the grow pair (bank pair allowed for grow)"]
+    p0 -->|no| p2["princess = apiary's own if still unmated, else best SPENDABLE princess by #traits fixed GG"]
+    p2 --> p3["drone = BB.selectBestDrone(princess, SPENDABLE drones in cargo + storage) — endgame scoring once phenotypically perfect"]
   end
+  %% SPENDABLE = the genebank reserve rule: a pure princess only while her species
+  %% keeps > minP pure princesses, a pure drone only while > minD. Hybrids always.
+  %% The climb leaves each donor at exactly 1 pure princess, so the queens here are
+  %% hybrids; the donors' alleles come in through their (surplus or hybrid) drones.
   PB --> Enq3["enqueueBreedingJob() — load princess + ONE drone"]
   Enq3 --> Chk3{"perfectBeeBanked()?"}
   %% Chk3 "not yet" is a leaf (same pop logic): next tick redescends T11 -> T7 -> Visit3.

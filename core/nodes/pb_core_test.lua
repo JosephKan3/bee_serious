@@ -1,0 +1,80 @@
+--[[
+  pb_core_test.lua -- unit checks for core/nodes/pb_core.lua.
+  Genotypes here are plain { [trait] = "GG"|"Gb"|"bb" } tables with a toy
+  purity function; the real ones come from legacy bee_breeding on hardware.
+
+  Run: lua core/nodes/pb_core_test.lua
+--]]
+package.path = "./?.lua;" .. package.path
+local PB = require("core.nodes.pb_core")
+
+local failures = 0
+local function check(name, cond, detail)
+  if cond then print("OK   " .. name)
+  else failures = failures + 1; print("FAIL " .. name .. (detail and (" -- " .. detail) or "")) end
+end
+
+local TRAITS = { "speed", "lifespan", "fertility" }
+local function purity(g)
+  local n = 0
+  for _, t in ipairs(TRAITS) do if g[t] == "GG" then n = n + 1 end end
+  return n / #TRAITS
+end
+local function perfect(g) return purity(g) == 1 end
+local function bee(role, sp, pure, n, g, where, slot)
+  return { role = role, species = sp, pure = pure, size = n or 1, genotype = g or {},
+           where = where or "storage", slot = slot or 1 }
+end
+local GGG = { speed = "GG", lifespan = "GG", fertility = "GG" }
+
+-- coverable traits
+local cov = PB.coverableTraits({ "speed", "lifespan", "effect", "fertility" }, { "effect" })
+check("coverableTraits drops the uncoverable ones", #cov == 3 and cov[3] == "fertility")
+
+-- the real `dbank` shape: each donor has exactly ONE pure princess (reserve)
+local bees = {
+  bee("princess", "Majestic", true, 1, { speed = "GG" }, "storage", 109),
+  bee("princess", "Cultivated", true, 1, {}, "storage", 3),
+  bee("drone", "Majestic", true, 6, { speed = "GG", lifespan = "Gb" }, "storage", 110),
+  bee("drone", "Common", true, 65, {}, "storage", 5),
+  bee("princess", "Common", false, 1, { lifespan = "Gb" }, "cargo", 6),    -- hybrid (V)
+  bee("drone", "Noble", false, 2, { fertility = "GG" }, "storage", 20),   -- hybrid (W)
+}
+local ps, ds = PB.spendable(bees, 1, 8)
+local pNames, dNames = {}, {}
+for _, b in ipairs(ps) do pNames[#pNames + 1] = b.species .. (b.pure and "P" or "V") end
+for _, b in ipairs(ds) do dNames[#dNames + 1] = b.species .. (b.pure and "D" or "W") end
+check("reserve: the donors' only pure princesses are NOT spendable",
+  #ps == 1 and ps[1].species == "Common" and not ps[1].pure, table.concat(pNames, ","))
+check("reserve: Majestic's 6 pure drones (< minD 8) are NOT spendable",
+  (function() for _, b in ipairs(ds) do if b.species == "Majestic" then return false end end return true end)(),
+  table.concat(dNames, ","))
+check("surplus pure drones (Common 65) and hybrids ARE spendable",
+  #ds == 2, table.concat(dNames, ","))
+
+-- once a species has a surplus princess, it becomes spendable
+bees[#bees + 1] = bee("princess", "Majestic", true, 1, { speed = "GG" }, "cargo", 9)
+ps = PB.spendable(bees, 1, 8)
+check("a 2nd pure Majestic princess makes one spendable", #ps == 3)
+
+-- princess pick: purity first, then cargo before storage
+local best = PB.pickPrincess({
+  bee("princess", "A", false, 1, { speed = "GG" }, "storage", 1),
+  bee("princess", "B", false, 1, { speed = "GG" }, "cargo", 7),
+  bee("princess", "C", false, 1, { speed = "Gb" }, "cargo", 2),
+}, purity)
+check("pickPrincess: best purity, tie -> the one already in cargo", best and best.species == "B")
+
+-- perfect count / banked
+local stock = {
+  bee("princess", "X", false, 1, GGG), bee("drone", "Y", false, 5, GGG), bee("drone", "Z", false, 3, GGG),
+  bee("drone", "Z", false, 9, { speed = "GG" }),
+}
+local banked, p, d = PB.perfectBanked(stock, perfect, 1, 8)
+check("perfect bee banked: 1 perfect princess + 8 perfect drones (any species)", banked and p == 1 and d == 8)
+stock[3].size = 2
+banked = PB.perfectBanked(stock, perfect, 1, 8)
+check("7 perfect drones -> not banked yet", not banked)
+
+print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
+os.exit(failures == 0 and 0 or 1)

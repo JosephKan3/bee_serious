@@ -33,6 +33,7 @@
 
 local M = {}
 local SC = require("mc.world.storage_cache")
+local PBC = require("core.nodes.pb_core")
 
 -- --------------------------------------------------------------------- --
 -- cargo snapshot helpers
@@ -451,6 +452,7 @@ function M.shortestMutatePathToPerfectAlleles(ctx)
     w.traitCfg.activeTraits(), w.traitCfg.isGoodValue, banked)
   ctx.state.traitmaxPlan = plan
   local target = w.traitmax.nextDonor(graph, owned, banked, plan.donorSet)
+  ctx.state.donorsBanked = (target == nil)
   if not target then
     ctx.state.climbSteps = {}
     return string.format("traitmax_donors_banked:combine (%d uncoverable)", #(plan.uncoverable or {}))
@@ -610,6 +612,199 @@ end
 -- v1 SIMPLIFICATION (grain of salt): takes the FIRST matching cargo
 -- princess/drone; legacy ranks princesses by purity and drones by
 -- BB.selectBestDrone. Mutate jobs pass the special-condition gate first.
+
+-- --------------------------------------------------------------------- --
+-- PERFECT-BEE loop (core/nodes/pb.lua): combine the banked donors' good
+-- alleles into one bee. Genetics from legacy (bee_trait_config
+-- normalizeGenotype, bee_breeding isPurebred/selectBestDrone, manager
+-- purityOf); the reserve rule + counting from core pb_core. Storage bees
+-- are visible only through the storage cache (free, no I/O).
+-- --------------------------------------------------------------------- --
+
+local function pbTraits(ctx)
+  local w = ctx.world
+  local plan = ctx.state.traitmaxPlan
+  return PBC.coverableTraits(w.traitCfg.activeTraits(), plan and plan.uncoverable)
+end
+
+-- one record per analyzed bee stack in cargo + storage
+local function beeRecords(ctx, traitList)
+  local w = ctx.world
+  local classify = (storage(ctx) or {}).classify or legacyClassify(w)
+  local out = {}
+  local function add(stack, where, slot, store)
+    local bee = stack and classify(stack)
+    if not bee then return end
+    local ind = w.legacy.readIndividual(stack)
+    out[#out + 1] = {
+      role = bee.role, size = bee.size, species = bee.species, pure = bee.pure,
+      genotype = w.traitCfg.normalizeGenotype(traitList, ind.active, ind.inactive, nil),
+      where = where, slot = slot, store = store,
+    }
+  end
+  for slot, stack in pairs(ctx.state.cargo or {}) do add(stack, "cargo", slot) end
+  local st = storage(ctx)
+  if st then
+    for i, store in ipairs(st.stores) do
+      for s = 1, store.size do
+        if store.slots[s] then add(store.slots[s], "storage", s, i) end
+      end
+    end
+  end
+  return out
+end
+
+local function reserve(ctx)
+  local gb = ctx.world.config.genebank or {}
+  return gb.minPrincesses or 1, gb.minDrones or 8
+end
+
+-- T11 / Chk3: enough perfect princesses + drones exist (any species)
+function M.perfectBeeBanked(ctx)
+  local w = ctx.world
+  if not (w.breeding and ctx.state.traitmaxPlan) then return false end
+  local traits = pbTraits(ctx)
+  if #traits == 0 then return false end
+  local minP, minD = reserve(ctx)
+  local ok = PBC.perfectBanked(beeRecords(ctx, traits),
+    function(g) return w.breeding.isPurebred(traits, g) end, minP, minD)
+  return ok
+end
+
+-- p1: traits, census, and whether a donor needs growing first
+function M.computePerfectTraits(ctx)
+  bump(ctx, "computePerfectTraits")
+  local w = ctx.world
+  readCargo(ctx)
+  local traits = pbTraits(ctx)
+  local bees = beeRecords(ctx, traits)
+  local minP, minD = reserve(ctx)
+  local stock = PBC.pureStock(bees)
+  local p, d = PBC.perfectCount(bees, function(g) return w.breeding.isPurebred(traits, g) end)
+  ctx.state.pb = { traits = traits, bees = bees }
+  -- a donor is only worth spending once it has a DRONE surplus; grow it
+  -- (pure x pure of its own species: the princess returns pure) until then
+  ctx.state.pbGrowSpecies = nil
+  local donors = {}
+  for sp in pairs((ctx.state.traitmaxPlan or {}).donorSet or {}) do donors[#donors + 1] = sp end
+  table.sort(donors)
+  for _, sp in ipairs(donors) do
+    local r = stock[sp]
+    if r and r.princesses >= 1 and r.drones >= 1 and r.drones <= minD then
+      ctx.state.pbGrowSpecies = sp
+      break
+    end
+  end
+  return string.format("pb: %d coverable trait(s), perfect stock %dP/%dD (need %d/%d)%s", #traits, p, d,
+    minP, minD, ctx.state.pbGrowSpecies and (", grow donor " .. ctx.state.pbGrowSpecies) or "")
+end
+
+-- p2: the apiary's own unmated princess, else the best spendable princess
+function M.selectQualityPrincess(ctx)
+  bump(ctx, "selectQualityPrincess")
+  local w, site = ctx.world, ctx.state.currentSite
+  local pb = ctx.state.pb or {}
+  ctx.state.pbPrincess, ctx.state.pbBlocked = nil, nil
+  if not site then return "no_site" end
+  if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
+  local down = w.sides.down
+  local guard = w.legacy.apiaryLoadGuard(down, site)
+  if guard then ctx.state.pbBlocked = guard; return "apiary busy: " .. tostring(guard) end
+  local purity = function(g) return w.legacy.purityOf(pb.traits, g) end
+  local ind = w.legacy.readSideSlot(down, 1)
+  if ind then
+    local g = w.traitCfg.normalizeGenotype(pb.traits, ind.active, ind.inactive, nil)
+    ctx.state.pbPrincess = { role = "princess", where = "apiary", genotype = g, size = 1 }
+    return string.format("princess: the apiary's own (purity %.2f)", purity(g))
+  end
+  local minP, minD = reserve(ctx)
+  local princesses = PBC.spendable(pb.bees or {}, minP, minD)
+  local best, score = PBC.pickPrincess(princesses, purity)
+  if not best then
+    ctx.state.pbBlocked = "no spendable princess (only reserve pures)"
+    return "no spendable princess (reserve pures are never used)"
+  end
+  ctx.state.pbPrincess = best
+  return string.format("princess: %s %s s%d (purity %.2f, %d candidate(s))", best.species,
+    best.where, best.slot, score, #princesses)
+end
+
+-- p3: BB.selectBestDrone over every spendable drone -> the quality job
+function M.selectQualityDrone(ctx)
+  bump(ctx, "selectQualityDrone")
+  local w = ctx.world
+  local pb, princess = ctx.state.pb or {}, ctx.state.pbPrincess
+  if not princess then
+    ctx.state.currentJob = { type = "blocked", need = ctx.state.pbBlocked or "no princess" }
+    return "job = blocked: " .. ctx.state.currentJob.need
+  end
+  local minP, minD = reserve(ctx)
+  local _, drones = PBC.spendable(pb.bees or {}, minP, minD)
+  local pool = {}
+  for i, b in ipairs(drones) do pool[#pool + 1] = { id = "d" .. i, genotype = b.genotype, _rec = b } end
+  if #pool == 0 then
+    ctx.state.currentJob = { type = "blocked", need = "no spendable drone" }
+    return "job = blocked: no spendable drone"
+  end
+  local endgame = w.breeding.isPhenotypicallyPerfect(pb.traits, princess.genotype)
+  local best, score = w.breeding.selectBestDrone(pb.traits, princess.genotype, pool, endgame,
+    w.traitCfg.weights)
+  if not best then
+    ctx.state.currentJob = { type = "blocked", need = "no viable drone" }
+    return "job = blocked: no viable drone"
+  end
+  local d = best._rec
+  ctx.state.currentJob = { type = "quality", princess = princess, drone = d, score = score }
+  return string.format("job = quality: princess %s(%s) x drone %s %s s%d (score %.1f%s)",
+    tostring(princess.species or "apiary"), princess.where, d.species, d.where, d.slot, score or 0,
+    endgame and ", endgame" or "")
+end
+
+-- bring a chosen storage bee into cargo (princess: 1; drone: whole stack)
+local function intoCargo(ctx, rec, wholeStack)
+  if rec.where == "cargo" then return rec.slot end
+  local st = storage(ctx)
+  if rec.where ~= "storage" or not st then return nil, "not_in_cargo" end
+  local free = freeCargoSlot(ctx)
+  if not free then return nil, "cargo_full" end
+  local moved = st:withdraw(rec.store, rec.slot, (not wholeStack) and 1 or nil, free)
+  syncFromCache(ctx, st)
+  if not moved or moved <= 0 then return nil, "withdraw_failed" end
+  return free
+end
+
+local function enqueueQuality(ctx)
+  local w, job, site = ctx.world, ctx.state.currentJob, ctx.state.currentSite
+  local pSlot, dSlot, why
+  if job.princess.where ~= "apiary" then
+    pSlot, why = intoCargo(ctx, job.princess, false)
+    if not pSlot then readCargo(ctx); return "quality_fetch_princess_failed:" .. tostring(why) end
+  end
+  dSlot, why = intoCargo(ctx, job.drone, true)
+  if not dSlot then readCargo(ctx); return "quality_fetch_drone_failed:" .. tostring(why) end
+  if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
+  local down = w.sides.down
+  local guard = w.legacy.apiaryLoadGuard(down, site)
+  if guard then readCargo(ctx); return guard end
+  if pSlot then
+    w.robotLib.select(pSlot)
+    if not w.beekeeper.swapQueen(down) then readCargo(ctx); return "swap_queen_failed" end
+  end
+  local dStack = w.ic.getStackInInternalSlot(dSlot)
+  if dStack and (dStack.size or 1) > 1 then
+    local free = freeCargoSlot(ctx)
+    if not free then readCargo(ctx); return "cargo_full_cannot_split_drone_stack" end
+    w.robotLib.select(dSlot)
+    w.robotLib.transferTo(free, 1)
+    dSlot = free
+  end
+  w.robotLib.select(dSlot)
+  if not w.beekeeper.swapDrone(down) then readCargo(ctx); return "swap_drone_failed" end
+  readCargo(ctx)
+  return string.format("loaded quality at %s: princess %s%s x drone %s (score %.1f)", tostring(site.name),
+    pSlot and ("s" .. pSlot) or "(apiary's own)", "", job.drone.species, job.score or 0)
+end
+
 function M.enqueueBreedingJob(ctx)
   bump(ctx, "enqueueBreedingJob")
   local w = ctx.world
@@ -617,6 +812,10 @@ function M.enqueueBreedingJob(ctx)
   if not job then return "no_job" end
   if job.type == "done" then return "job_done:" .. tostring(ctx.state.currentClimbTarget) end
   if job.type == "blocked" then return "blocked:" .. tostring(job.need) end
+  if job.type == "quality" then
+    if not site then return "no_site" end
+    return enqueueQuality(ctx)
+  end
   if not spec or not site then return "no_spec_or_site" end
   local waiting = conditionGate(ctx)
   if waiting then return waiting end
@@ -722,6 +921,7 @@ function M.new(opts)
     traitCfg = opts.traitCfg,
     stats = { slotQueries = 0 },
     storageCache = opts.storageCache, -- route storage through mc/world/storage_cache
+    breeding = opts.breeding,         -- legacy bee_breeding (perfect-bee loop)
     classify = opts.classify,         -- optional override of legacy classifyBee
     backend = "mc",
   }

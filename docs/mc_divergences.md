@@ -242,6 +242,39 @@ procedure".
     hand-edited chests) + `robot_world_s1_cache_test.lua` (the parity
     test with the cache on).
 
+27. **Traitmax has THREE stages, not two (design gap, now its own
+    subgraph).** Legacy traitmax = acquire donors (climb) -> "combine"
+    (runQualitySite: breed the donors' good alleles into ONE bee, species
+    ignored) -> the spread loop (S2, which needs that perfect bee as its
+    donor drone). The node diagram had no home for the middle stage (the
+    `Bank` node was drawn as a one-shot step and jumped straight to
+    Reach). New PB subgraph (`core/nodes/pb.lua`, `pb_core.lua`, robot side in
+    `robot_world`): T7 -> Visit3 once every donor is banked; "perfect" =
+    homozygous good on every COVERABLE trait (active traits minus
+    `plan.uncoverable`: 2 of 9 in this pen); T11 flips to the spread loop at
+    1 perfect princess + 8 perfect drones (any species).
+28. **The reserve rule blocks a naive combine, so grow donors first.** The
+    climb leaves each donor at exactly 1 pure princess (reserve) and
+    Majestic at 6 pure drones (< reserve 8), so legacy-style quality
+    breeding would have bred the donors' only pure princesses away (T7
+    would then flip back to climbing). PB spends only SPENDABLE bees
+    (hybrids, or pures above minP/minD), and first GROWS any donor without
+    a drone surplus (pure x pure of its own species: the queen comes back
+    pure). Off-hardware: `pb_core_test.lua`, `robot_world_pb_test.lua` (real
+    legacy genetics, the `dbank` shape).
+29. **PB verified in-game from the saved `dbank` state** (`penstate load
+    dbank`, then `mc/run cycle 10`): every round loaded both apiaries,
+    alternating "grow Majestic" (pure pair) with quality crosses of hybrid
+    princesses x the best-scoring spendable drone; princesses reached purity
+    0.5 (one coverable trait fixed) and "endgame" (both expressed good)
+    within 6 rounds; the donors' pure princesses stayed banked. **First
+    perfect princess in round 8**; by round 10 the perfect stock was 1P/7D
+    (T11 flips at 1P/8D), with perfect x perfect crosses breeding true.
+    18/20 loads; the 2 misses were honest waits ("no spendable princess":
+    every hybrid princess was already breeding). Storage cache for the
+    whole run: 281 chest reads (250 of them the initial scan), 25 deposits,
+    6 withdrawals, 4 refused look-alike merges, 0 mismatches.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

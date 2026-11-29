@@ -75,6 +75,7 @@ local function main()
   if mode == "cycle" then
     require("core.nodes.mode")
     require("core.nodes.s1")
+    require("core.nodes.pb")
   end
   local RobotWorld = require("mc.world.robot_world")
 
@@ -146,6 +147,7 @@ local function main()
     beekeeper = component.beekeeper, sides = require("sides"),
     traitmax = require("bee_traitmax"), traitCfg = require("bee_trait_config"),
     storageCache = useCache,
+    breeding = require("bee_breeding"),
   })
   print("storage: " .. (useCache and "slot cache (mc/world/storage_cache)" or "legacy calls (nocache)"))
   local ctx = Context.new(world, { config = { chargeThreshold = config.chargeThreshold } })
@@ -168,7 +170,8 @@ local function main()
     local function descend(site)
       ctx.state.currentSite = site
       for _, k in ipairs({ "currentJob", "currentJobSpec", "currentJobDirection",
-                           "currentClimbTarget", "climbSteps", "s1BaseJob", "parentsReady" }) do
+                           "currentClimbTarget", "climbSteps", "s1BaseJob", "parentsReady",
+                           "donorsBanked", "pb", "pbGrowSpecies", "pbPrincess", "pbBlocked", "s1" }) do
         ctx.state[k] = nil
       end
       local n, name = 0, "Mode"
@@ -178,7 +181,7 @@ local function main()
         -- Enq1 is the act of this descent (load, or an honest refusal);
         -- Chk1/Bank only matter once a donor is banked, which T7 already
         -- accounts for on the next round
-        if r.node == "Enq1" then break end
+        if r.node == "Enq1" or r.node == "Enq3" then break end
         name = r.next
       end
       -- [s1-diag]: when the scheduler concedes, dump exactly what it saw
