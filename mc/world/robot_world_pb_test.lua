@@ -542,6 +542,35 @@ check("keepWorkingDrones = false: the working hybrid goes too (only banks + line
   cargo[3] == nil and cargo[4] ~= nil and cargo[5] ~= nil)
 config.keepWorkingDrones, config.discardJunkDrones = nil, nil
 
+-- grow pairing (user, 11-29): a pure TRAITMAX princess only takes a
+-- pure traitmax drone; a plain pure princess is preferred for grow
+local function growAt()
+  for k in pairs(apiary) do apiary[k] = nil end
+  ctx.state.currentJob = { type = "grow", species = "Cultivated" }
+  ctx.state.currentJobSpec = { pKey = "P:Cultivated", dKey = "D:Cultivated" }
+  ctx.state.currentSite = SITE
+  return world.enqueueBreedingJob(ctx)
+end
+resetPen()
+cargo[16] = nil
+cargo[3] = bee("princess", "Cultivated", "Cultivated", 1, GOOD, GOOD)   -- traitmax pure princess
+cargo[4] = bee("drone", "Cultivated", "Cultivated", 5, BAD, BAD)        -- plain pure drones
+world, ctx = newRun()
+local g = growAt()
+check("grow: a traitmax princess with only plain pure drones is refused", g:find("grow_blocked") ~= nil and apiary[1] == nil, g)
+cargo[5] = bee("drone", "Cultivated", "Cultivated", 3, GOOD, GOOD)      -- traitmax pure drones
+world, ctx = newRun()
+g = growAt()
+check("grow: ...and paired with a traitmax drone once there is one",
+  apiary[1] and apiary[2] and apiary[2].individual.active.fertility == 4, g)
+cargo[3], cargo[4], cargo[5] = bee("princess", "Cultivated", "Cultivated", 1, GOOD, GOOD),
+  bee("drone", "Cultivated", "Cultivated", 5, BAD, BAD), bee("drone", "Cultivated", "Cultivated", 3, GOOD, GOOD)
+cargo[6] = bee("princess", "Cultivated", "Cultivated", 1, BAD, BAD)     -- a plain pure princess
+world, ctx = newRun()
+g = growAt()
+check("grow: a plain pure princess is preferred (the traitmax bank stays put)",
+  apiary[1] and apiary[1].individual.active.fertility == 2 and cargo[3] ~= nil, g)
+
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
 perfectPen()
 world, ctx = newRun()

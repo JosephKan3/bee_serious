@@ -1602,6 +1602,33 @@ function M.enqueueBreedingJob(ctx)
   if not pe and spec.pAltKey then pe = firstEntry(cen.cargoKeys, spec.pAltKey); pKeyUsed = spec.pAltKey end
   local de = firstEntry(cen.cargoKeys, spec.dKey)
   if not de and spec.dAltKey then de = firstEntry(cen.cargoKeys, spec.dAltKey); dKeyUsed = spec.dAltKey end
+  -- GROW pairing (user, 11-29): a pure princess may take a pure or a pure
+  -- traitmax drone; a banked pure TRAITMAX princess only a pure traitmax
+  -- drone (else her offspring loses the traits). Prefer a plain pure
+  -- princess so the traitmax bank is only bred when it has to be.
+  if job.type == "grow" and pe and de then
+    local traits = pbTraits(ctx)
+    if traits and #traits > 0 then
+      local recs, bySlot = beeRecords(ctx, traits), {}
+      for _, r in ipairs(recs) do if r.where == "cargo" then bySlot[r.slot] = r end end
+      local function tm(e)
+        local r = e and bySlot[e.slot]
+        return r ~= nil and w_isPerfect(ctx, traits, r.genotype)
+      end
+      local plist, dlist = cen.cargoKeys[pKeyUsed] or {}, cen.cargoKeys[dKeyUsed] or {}
+      local bp, bd
+      for _, e in ipairs(plist) do if not tm(e) then bp = e; break end end
+      if bp then
+        for _, e in ipairs(dlist) do if not tm(e) then bd = e; break end end
+        bd = bd or dlist[1]
+      else
+        bp = plist[1]
+        for _, e in ipairs(dlist) do if tm(e) then bd = e; break end end
+        if not bd then return "grow_blocked: a traitmax princess needs a traitmax drone" end
+      end
+      pe, de = bp or pe, bd or de
+    end
+  end
   if not pe or not de then return "job_parents_missing_in_cargo" end
   if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
   local down = w.sides.down
