@@ -1,0 +1,82 @@
+-- mkbee.lua: TESTING ONLY. Put template bees of a species into the pen
+-- chests via the Debug Card, for a species that isn't in the pen at all
+-- (user, 2026-11-29: Rocky, the nocturnal + tolerant-flyer donor). Clones a
+-- real bee item from the chests (for the item/tag shape) and rewrites every
+-- chromosome to the species' template below.
+--
+--   mkbee Rocky <princesses> <drones> [dry]
+local w = require("component").debug.getWorld()
+local args = { ... }
+local name, nP, nD = args[1], tonumber(args[2]) or 1, tonumber(args[3]) or 0
+local DRY = args[4] == "dry"
+
+-- chromosome slot -> allele UID (Forestry order: 0 species, 1 speed,
+-- 2 lifespan, 3 fertility, 4 temperature, 5 nocturnal, 7 humidity,
+-- 8 tolerantFlyer, 9 caveDwelling, 10 flower, 11 flowering, 12 territory,
+-- 13 effect). Unlisted traits use Forestry's default template.
+local TEMPLATES = {
+  Rocky = {
+    [0] = "extrabees.species.rocky", [1] = "forestry.speedSlowest", [2] = "forestry.lifespanShort",
+    [3] = "forestry.fertilityLow", [4] = "forestry.toleranceBoth1", [5] = "forestry.boolTrue",
+    [7] = "forestry.toleranceBoth1", [8] = "forestry.boolTrue", [9] = "forestry.boolTrue",
+    [10] = "extrabees.flower.rock", [11] = "forestry.floweringSlowest", [12] = "forestry.territoryAverage",
+    [13] = "forestry.effectNone",
+  },
+}
+local T = assert(TEMPLATES[name], "no template for " .. tostring(name))
+local IDS = { princess = 5011, drone = 5010 }
+local CHESTS = { { -221, 78, -11 }, { -221, 78, -12 } }
+
+local function copy(node)
+  if type(node) ~= "table" then return node end
+  local o = {}
+  for k, v in pairs(node) do o[k] = copy(v) end
+  return o
+end
+
+-- ONE chest NBT in memory at a time (two full Apiarist's Chest NBTs ran the
+-- 2 MB Debug Card computer out of memory): clone a bee from the chest we
+-- are writing into, and place everything there.
+local want = {}
+for _ = 1, nP do want[#want + 1] = { "princess", 1 } end
+if nD > 0 then want[#want + 1] = { "drone", nD } end
+local placed = 0
+for _, c in ipairs(CHESTS) do
+  if placed >= #want then break end
+  local nbt = w.getTileNBT(c[1], c[2], c[3])
+  local items = nbt.value.Items.value
+  local proto, used = nil, {}
+  for _, item in ipairs(items) do
+    used[item.value.Slot.value] = true
+    local tag = item.value.tag
+    if not proto and tag and tag.value.Genome then proto = item end
+  end
+  assert(proto, "no bee in this chest to clone")
+  local function make(role, count)
+    local it = copy(proto)
+    it.value.id.value = IDS[role]
+    it.value.Count.value = count
+    for _, ch in ipairs(it.value.tag.value.Genome.value.Chromosomes.value) do
+      local s = ch.value.Slot and ch.value.Slot.value
+      if s and T[s] then ch.value.UID0.value, ch.value.UID1.value = T[s], T[s] end
+    end
+    if it.value.tag.value.IsAnalyzed then it.value.tag.value.IsAnalyzed.value = 0 end
+    if it.value.tag.value.GEN then it.value.tag.value.GEN.value = 0 end
+    return it
+  end
+  for s = 0, 124 do
+    if placed >= #want then break end
+    if not used[s] then
+      placed = placed + 1
+      local it = make(want[placed][1], want[placed][2])
+      it.value.Slot.value = s
+      items[#items + 1] = it
+      print(string.format("  + %s %s x%d -> chest (%d,%d,%d) slot %d", name, want[placed][1], want[placed][2],
+        c[1], c[2], c[3], s + 1))
+    end
+  end
+  if not DRY then print("  setTileNBT", tostring(w.setTileNBT(c[1], c[2], c[3], nbt))) end
+  nbt, items, proto = nil, nil, nil
+  for _ = 1, 5 do os.sleep(0.05) end
+end
+print((DRY and "would place " or "placed ") .. placed .. " stack(s)")
