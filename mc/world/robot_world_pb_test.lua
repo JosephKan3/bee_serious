@@ -615,6 +615,17 @@ check("analyzePending: an unanalyzed cargo princess gets analyzed", analyzeCalls
 check("analyzePending: nothing pending -> no analyzer call", world.analyzePending(ctx) == nil and analyzeCalls == 1)
 legacy.analyzeWorkingSlots = function() return 0 end
 
+-- harvestFully: keeps harvesting while passes return bees (apiary buffer)
+do
+  local passes, yields = 0, { 7, 1, 0 }
+  local fake = { config = {}, legacy = { harvestSite = function() passes = passes + 1; return yields[passes] or 0 end } }
+  local total = RW._harvestFully(fake, SITE)
+  check("harvestFully: a second pass picks up the buffered princess, stops on an empty pass",
+    total == 8 and passes == 3, "total " .. total .. " passes " .. passes)
+  passes, yields = 0, { 0 }
+  check("harvestFully: an empty apiary takes one pass", RW._harvestFully(fake, SITE) == 0 and passes == 1)
+end
+
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
 perfectPen()
 world, ctx = newRun()

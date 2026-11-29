@@ -333,13 +333,31 @@ function M.scanAllStorage(ctx)
   return "storage_scanned:" .. keys .. "_species"
 end
 
+-- Harvest until a pass comes back empty (at most 4 passes). An apiary has
+-- 7 output slots; offspring + combs beyond that wait in an internal
+-- buffer and only drop into the output on a LATER tick, after the first
+-- pass freed room. One pass left the PRINCESS behind more than once
+-- in-game ("princess none" in the offspring log, then a princess sitting
+-- in the output after Billy had flown off).
+local function harvestFully(w, site)
+  local total = w.legacy.harvestSite(w.config, site) or 0
+  local n, pass = total, 1
+  while n > 0 and pass < 4 do
+    if os and os.sleep then os.sleep(0.25) end -- let the apiary flush its buffer
+    n = w.legacy.harvestSite(w.config, site) or 0
+    total, pass = total + n, pass + 1
+  end
+  return total
+end
+M._harvestFully = harvestFully
+
 function M.visitAllApiaries(ctx)
   bump(ctx, "visitAllApiaries")
   local w = ctx.world
   local total = 0
   ctx.state.apiaries = ctx.state.apiaries or {}
   for _, site in ipairs(w.config.sites) do
-    local n = w.legacy.harvestSite(w.config, site) or 0
+    local n = harvestFully(w, site)
     total = total + n
     local key = site.name or (site.x .. ":" .. site.z)
     if n > 0 and ctx.state.pendingGrowQueens then ctx.state.pendingGrowQueens[key] = nil end
@@ -363,7 +381,7 @@ function M.extractInputOutputBees(ctx)
   readCargo(ctx)
   local before = {}
   for slot, st in pairs(ctx.state.cargo or {}) do before[slot] = st end
-  local n = w.legacy.harvestSite(w.config, site) or 0
+  local n = harvestFully(w, site)
   -- offspring came out: a pending grow / perfect queen at this site has returned
   local key = site.name or (site.x .. ":" .. site.z)
   if n > 0 and ctx.state.pendingGrowQueens then ctx.state.pendingGrowQueens[key] = nil end

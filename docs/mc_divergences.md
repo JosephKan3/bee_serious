@@ -600,6 +600,16 @@ procedure".
     traitmax princess only takes pure traitmax drones; a plain pure princess
     is preferred.
 
+54. **Princesses "lost" to the apiary's overflow buffer; unanalyzed bees
+    invisible.** An apiary has 7 output slots; offspring + combs beyond that
+    wait in an internal buffer and drop into the output on a later tick. One
+    harvest pass left the princess behind ("princess none"), and she was
+    picked up unanalyzed on some later pass, where the planner (records skip
+    unanalyzed bees) never saw her: S2 blocked on "no spendable princess"
+    with two hybrid princesses in cargo. Now: harvest until a pass is empty
+    (`harvestFully`), and analyze any unanalyzed cargo bee before each visit
+    and before the round-end discard (`analyzePending`).
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

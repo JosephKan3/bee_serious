@@ -93,7 +93,7 @@ check("Start->Scan->Init chain stops at Cycle", name == "Cycle", tostring(name))
 check("initializeInventory read honey from honeySlot", trace[1] == "Start=cargo_read:0/8_honey:3", trace[1])
 check("honey slot is excluded from cargoSize", ctx.state.cargoSize == SIZE - 1)
 check("scanAllStorage stored the legacy census", ctx.state.storage.census.Forest.D == 64)
-check("Init harvested every site once", calls["harvest:site1"] == 1 and calls["harvest:site2"] == 1)
+check("Init harvested every site (site1 had offspring: one more pass until empty)", calls["harvest:site1"] == 2 and calls["harvest:site2"] == 1)
 check("Init refreshed cargo after harvesting (2 bees)", (function()
   local n = 0; for _ in pairs(ctx.state.cargo) do n = n + 1 end; return n == 2 end)())
 
