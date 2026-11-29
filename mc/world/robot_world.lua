@@ -1475,11 +1475,22 @@ local function triageInfo(ctx, traits, recs)
   if not ctx.state.traitmaxPlan and w.config.mutationGraph and w.traitmax then
     M.shortestMutatePathToPerfectAlleles(ctx)
   end
+  -- WORKING = species the loops still need carriers of: a climb species /
+  -- donor that is NOT banked yet (no pure princess, or < minD pure drones),
+  -- plus the spread target. In-game the first version kept carriers of
+  -- EVERY climb species (nearly every species in the pen), purged nothing,
+  -- and full storage left the offspring stuck in the apiaries.
   local working = {}
   local plan = ctx.state.traitmaxPlan
-  for sp in pairs((plan or {}).donorSet or {}) do working[sp] = true end
   local cen = refreshCensus(ctx)
-  for sp in pairs(climbSpecies(ctx, cen) or {}) do working[sp] = true end
+  local minP, minD = reserve(ctx)
+  local needs = {}
+  for sp in pairs((plan or {}).donorSet or {}) do needs[sp] = true end
+  for sp in pairs(climbSpecies(ctx, cen) or {}) do needs[sp] = true end
+  for sp in pairs(needs) do
+    local rec = (cen.summary or {})[sp] or {}
+    if (rec.purePrincesses or 0) < minP or (rec.pureDrones or 0) < minD then working[sp] = true end
+  end
   if ctx.state.currentSpreadTarget then working[ctx.state.currentSpreadTarget] = true end
   local _, _, isLine = lineOf(ctx, recs, traits)
   return {

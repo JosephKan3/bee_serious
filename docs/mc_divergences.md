@@ -569,6 +569,18 @@ procedure".
     chest purge, banks / line / working / princesses kept,
     keepWorkingDrones=false).
 
+51. **First discard run purged NOTHING; the jam was full storage -> full
+    cargo -> offspring stuck in the apiaries. Working set tightened.**
+    The working set kept carriers of every climb species (to the 3 donors
+    that is nearly every species in the pen), so 0 stacks were purged, the
+    offload kept 13 stacks every round, and harvests returned 0. Debug Card
+    dump: site1's output held the offspring the climb needs (a V:Cultivated
+    princess Cultivated/Common plus a Common/Cultivated drone), with a lone
+    drone in each apiary's drone slot. Now a hybrid is "working" only while
+    it carries a climb species / donor that is NOT banked yet (no pure
+    princess or < minD pure drones; today just Cultivated) or the spread
+    target. Hybrids of banked species are junk.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

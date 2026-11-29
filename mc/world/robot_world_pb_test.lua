@@ -510,7 +510,10 @@ config.trashPos = TRASH
 trash.voided = 0
 cargo[16] = nil
 cargo[2] = bee("drone", "Diligent", "Red", 5, BAD, BAD)                  -- junk hybrid
-cargo[3] = bee("drone", "Cultivated", "Common", 4, BAD, BAD)             -- working: carries a donor (Cultivated)
+cargo[3] = bee("drone", "Cultivated", "Common", 4, BAD, BAD)             -- working: carries Cultivated (not banked yet)
+cargo[7] = bee("drone", "Majestic", "Common", 2, BAD, BAD)               -- junk: Majestic + Common are both banked
+chest[2].size = 12                                                       -- Majestic bank: P1 + 12 pure drones
+chest[3] = nil                                                           -- Cultivated NOT banked (as in-game): no pure princess
 cargo[4] = bee("drone", "Forest", "Forest", 7, BAD, BAD)                 -- pure: a species bank
 cargo[5] = bee("drone", "Noble", "Noble", 3, GOOD, GOOD)                 -- the line / perfect
 cargo[6] = bee("princess", "Diligent", "Red", 1, BAD, BAD)               -- a princess: never discarded
@@ -522,14 +525,15 @@ check("discardJunkDrones off: nothing trashed", world.discardSurplus(ctx):find("
 config.discardJunkDrones = true
 local dmsg = world.discardSurplus(ctx)
 print("   " .. dmsg)
-check("discard: the junk hybrid drone (Diligent/Red) is trashed", cargo[2] == nil and trash.voided == 5, dmsg)
+check("discard: the junk hybrid drone (Diligent/Red) is trashed", cargo[2] == nil, dmsg)
+check("discard: a hybrid of BANKED species only (Majestic/Common) is junk too", cargo[7] == nil, dmsg)
 check("discard: a working hybrid (carries the donor Cultivated) is kept", cargo[3] ~= nil)
 check("discard: pure drones (bank) and perfect/line drones are kept", cargo[4] ~= nil and cargo[5] ~= nil)
 check("discard: princesses are never discarded", cargo[6] ~= nil)
 local pmsg = world.purgeStorage(ctx)
 print("   " .. pmsg)
 check("purge: junk drone stacks in the CHESTS are pulled and trashed",
-  chest[20] == nil and chest[21] == nil and trash.voided == 5 + 9 + 2, pmsg)
+  chest[20] == nil and chest[21] == nil and trash.voided == 5 + 2 + 9 + 2, pmsg .. " voided=" .. trash.voided)
 check("purge: banked chest stacks are untouched", chest[2] ~= nil and chest[4] ~= nil and chest[5] ~= nil)
 config.keepWorkingDrones = false
 world, ctx = newRun()
