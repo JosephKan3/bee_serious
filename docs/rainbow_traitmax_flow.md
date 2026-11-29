@@ -119,8 +119,12 @@ flowchart TB
   %% ---------------- MODE: RAINBOW TRAITMAXXING ----------------
   %% BANKING POLICY (user, 2026-11-28):
   %%  1. climb: one pure princess of every species is banked (the reserve)
-  %%  2. traitmax: the perfect bee is "giga banked": its princess + ~1 stack
-  %%     (genebank.perfectBankDrones, default 64) of perfect drones
+  %%  2. traitmax: the perfect bee is "giga banked": ONE STACK of identical
+  %%     drones (genebank.perfectBankDrones, default 64) + its princess. Drones
+  %%     stack only with identical NBT, so the perfect line is driven HOMOZYGOUS
+  %%     on every chromosome around one target genome (the largest homozygous
+  %%     perfect group, else the most common allele per chromosome): once a
+  %%     princess is perfect, PB crosses her with the drone closest to it.
   %%  3. spread: perfect the species the CLIMB banked (base + the mutation
   %%     paths to the donors); while perfecting X, X's own reserve princess may
   %%     be bred (the perfected X replaces her), X's reserve drones stay

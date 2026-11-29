@@ -66,20 +66,30 @@ end
 --   perfected        { [species] = true } already perfected: their bank is
 --                    the perfect bee, so their NON-perfect pure princesses
 --                    are free again
+--   bankFn(bee)      record-level "is this bee part of the perfect bank"
+--                    (the one-genome LINE, see lineTarget); overrides
+--                    isPerfectFn for the bank reserve when given
 function M.spendable(bees, minP, minD, isPerfectFn, opts)
   minP, minD, opts = minP or 1, minD or 8, opts or {}
   local perfectMinD = opts.perfectMinD or minD
   local stock = M.pureStock(bees)
+  local inBank = opts.bankFn or (isPerfectFn and function(b) return isPerfectFn(b.genotype) end)
   local perfP, perfD = 0, 0
-  if isPerfectFn then perfP, perfD = M.perfectCount(bees, isPerfectFn) end
+  if inBank then
+    for _, b in ipairs(bees) do
+      if inBank(b) then
+        if b.role == "princess" then perfP = perfP + b.size else perfD = perfD + b.size end
+      end
+    end
+  end
   local princesses, drones = {}, {}
   for _, b in ipairs(bees) do
     local r = b.pure and stock[b.species]
-    local perfect = isPerfectFn and isPerfectFn(b.genotype)
+    local perfect = inBank and inBank(b)
     if b.role == "princess" then
       local ok = not b.pure or (r and r.princesses > minP)
         or (b.species == opts.allowPrincessOf)
-        or ((opts.perfected or {})[b.species] and not perfect)
+        or ((opts.perfected or {})[b.species] and not (isPerfectFn and isPerfectFn(b.genotype)))
       if ok and perfect then ok = perfP > minP end
       if ok then princesses[#princesses + 1] = b end
     elseif b.role == "drone" then
@@ -89,6 +99,97 @@ function M.spendable(bees, minP, minD, isPerfectFn, opts)
     end
   end
   return princesses, drones
+end
+
+-- --------------------------------------------------------------- LINE
+-- The giga bank is ONE stack of identical drones (user, 2026-11-28).
+-- Drones only stack with byte-identical NBT, so the perfect line must be
+-- HOMOZYGOUS on every chromosome around one target genome T: then line x
+-- line breeds identical offspring (and allele order can't differ when both
+-- copies are the same). bee.gene = { [key] = { a = <active>, i = <inactive> } }
+-- with plain comparable values; keys = every chromosome incl. species.
+
+local function homKey(b, keys)
+  local parts = {}
+  for _, k in ipairs(keys) do
+    local g = b.gene and b.gene[k]
+    if not g or g.a ~= g.i then return nil end
+    parts[#parts + 1] = tostring(g.a)
+  end
+  return table.concat(parts, "|")
+end
+
+-- T = the genome of the LARGEST homozygous group of perfect drones; if
+-- none is homozygous yet, the most common allele per chromosome among
+-- perfect drones (weighted by stack size). nil if there's no perfect drone.
+function M.lineTarget(bees, isPerfectFn, keys)
+  local groups, best, bestN = {}, nil, 0
+  local tally, any = {}, false
+  for _, b in ipairs(bees) do
+    if b.role == "drone" and b.gene and isPerfectFn(b.genotype) then
+      any = true
+      local hk = homKey(b, keys)
+      if hk then
+        groups[hk] = groups[hk] or { n = 0, bee = b }
+        groups[hk].n = groups[hk].n + b.size
+        if groups[hk].n > bestN then best, bestN = groups[hk].bee, groups[hk].n end
+      end
+      for _, k in ipairs(keys) do
+        local g = b.gene[k]
+        if g then
+          tally[k] = tally[k] or {}
+          tally[k][g.a] = (tally[k][g.a] or 0) + b.size
+          tally[k][g.i] = (tally[k][g.i] or 0) + b.size
+        end
+      end
+    end
+  end
+  if not any then return nil end
+  local T = {}
+  if best then
+    for _, k in ipairs(keys) do T[k] = best.gene[k].a end
+    return T
+  end
+  for _, k in ipairs(keys) do
+    local top, topN = nil, -1
+    local vals = {}
+    for v in pairs(tally[k] or {}) do vals[#vals + 1] = v end
+    table.sort(vals, function(x, y) return tostring(x) < tostring(y) end)
+    for _, v in ipairs(vals) do
+      if tally[k][v] > topN then top, topN = v, tally[k][v] end
+    end
+    T[k] = top
+  end
+  return T
+end
+
+-- alleles matching T (0..2 per chromosome)
+function M.lineScore(b, T, keys)
+  if not (T and b.gene) then return 0 end
+  local s = 0
+  for _, k in ipairs(keys) do
+    local g = b.gene[k]
+    if g then
+      if g.a == T[k] then s = s + 1 end
+      if g.i == T[k] then s = s + 1 end
+    end
+  end
+  return s
+end
+
+function M.isLine(b, T, keys)
+  return T ~= nil and b.gene ~= nil and M.lineScore(b, T, keys) == 2 * #keys
+end
+
+-- giga banked: >= minP line princesses and >= bankD line drones
+function M.lineBanked(bees, T, keys, minP, bankD, extraPrincesses)
+  local p, d = extraPrincesses or 0, 0
+  for _, b in ipairs(bees) do
+    if M.isLine(b, T, keys) then
+      if b.role == "princess" then p = p + b.size else d = d + b.size end
+    end
+  end
+  return p >= (minP or 1) and d >= (bankD or 64), p, d
 end
 
 -- one line per princess saying why she is or isn't spendable, for the log

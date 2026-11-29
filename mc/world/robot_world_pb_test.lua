@@ -207,10 +207,10 @@ check("both donors' pure princesses still in the chest", chest[1] ~= nil and che
 
 -- -------------------------------------------- 3. perfect bee banked
 resetPen()
-chest[7] = bee("princess", "Common", "Noble", 1, GOOD, GOOD)
-chest[8] = bee("drone", "Noble", "Common", 8, GOOD, GOOD)
+chest[7] = bee("princess", "Noble", "Noble", 1, GOOD, GOOD)             -- a homozygous LINE pair
+chest[8] = bee("drone", "Noble", "Noble", 8, GOOD, GOOD)
 world, ctx = newRun()
-check("1 perfect princess + 8 perfect drones (any species) -> perfectBeeBanked", world.perfectBeeBanked(ctx) == true)
+check("1 line princess + 8 identical line drones -> perfectBeeBanked", world.perfectBeeBanked(ctx) == true)
 chest[8].size = 7
 world, ctx = newRun()
 check("only 7 perfect drones -> not yet", world.perfectBeeBanked(ctx) == false)
@@ -235,8 +235,8 @@ end
 local function perfectPen()
   resetPen()
   chest[2].size = 12                                                     -- Majestic drones, surplus
-  chest[7] = bee("princess", "Common", "Noble", 1, GOOD, GOOD)           -- perfect hybrid princess
-  chest[8] = bee("drone", "Noble", "Common", 12, GOOD, GOOD)             -- perfect drones (donor)
+  chest[7] = bee("princess", "Noble", "Noble", 1, GOOD, GOOD)            -- the LINE princess (perfect, homozygous)
+  chest[8] = bee("drone", "Noble", "Noble", 12, GOOD, GOOD)              -- line drones (identical: one stack)
   chest[9] = bee("drone", "Cultivated", "Common", 3, GOOD, BAD)          -- Cultivated carrier drone
 end
 
@@ -292,8 +292,8 @@ check("...and the perfect bee is still banked afterwards", world.perfectBeeBanke
 resetPen()
 chest[2].size = 12
 chest[3] = bee("princess", "Cultivated", "Cultivated", 1, GOOD, { 4, 40 })
-chest[7] = bee("princess", "Common", "Noble", 1, GOOD, GOOD)             -- the only perfect princess
-chest[8] = bee("drone", "Noble", "Common", 12, GOOD, GOOD)
+chest[7] = bee("princess", "Noble", "Noble", 1, GOOD, GOOD)             -- the only LINE princess
+chest[8] = bee("drone", "Noble", "Noble", 12, GOOD, GOOD)
 world, ctx = newRun()
 check("(setup) perfect bank met", world.perfectBeeBanked(ctx) == true)
 local trace3 = descendFromVisit3(ctx)
@@ -349,7 +349,29 @@ world, ctx = newRun()
 check("POLICY: 12 perfect drones is NOT the giga bank (needs ~1 stack = 64)", world.perfectBeeBanked(ctx) == false)
 chest[8].size = 64
 world, ctx = newRun()
-check("POLICY: 1 perfect princess + 64 perfect drones = banked", world.perfectBeeBanked(ctx) == true)
+check("POLICY: 1 line princess + 64 identical line drones = banked", world.perfectBeeBanked(ctx) == true)
+
+-- ONE identical stack: 64 perfect drones of MIXED genomes is not the bank
+chest[8].size = 30
+chest[18] = bee("drone", "Common", "Common", 34, GOOD, GOOD)              -- perfect, other genome
+world, ctx = newRun()
+check("POLICY: 64 perfect drones in two genomes (30 + 34) is NOT one stack", world.perfectBeeBanked(ctx) == false)
+chest[18] = nil
+chest[8].size = 64
+
+-- converge: a perfect princess gets the drone closest to the line genome
+config.genebank.perfectBankDrones = 100
+chest[8].size = 20                                                       -- line Noble/Noble x20 (target)
+chest[19] = bee("drone", "Noble", "Common", 30, GOOD, GOOD)              -- perfect but not homozygous
+chest[20] = bee("princess", "Noble", "Common", 1, GOOD, GOOD)            -- perfect hybrid princess, spendable
+world, ctx = newRun()
+local tr = descendFromVisit3(ctx)
+for _, t in ipairs(tr) do print("   " .. t) end
+job = ctx.state.currentJob or {}
+check("CONVERGE: perfect princess x the line drone (homozygous target genome)",
+  job.drone and job.drone.slot == 8, job.drone and tostring(job.drone.slot) or "nil")
+chest[19], chest[20] = nil, nil
+config.genebank.perfectBankDrones = nil
 local recs = {}
 do
   local PBC = require("core.nodes.pb_core")
@@ -397,18 +419,19 @@ print("   " .. summary)
 check("bank report: a species-pure perfect princess + drone -> TRAITMAX PURE",
   text:find("Cultivated%s+TRAITMAX PURE") ~= nil)
 check("bank report: Majestic with only its pure line -> pure", text:find("Majestic%s+pure ") ~= nil)
-check("bank report: the perfect bee bank line with need 1/8 and the stackable run",
-  text:find("perfect bee bank: %d+P / %d+D perfect %(need 1 / 8%)") ~= nil and text:find("largest stackable run") ~= nil)
-check("bank report: every stack listed, perfect ones flagged",
-  text:find("storage1 s8 +drone +Noble/Common x12  PERFECT") ~= nil, text:match("stacks.-\n(.-)\n"))
-check("bank summary line for the run log", summary:match("^%[bank%] perfect") ~= nil)
+check("bank report: the giga bank (one identical stack) line vs 1/8",
+  text:find("giga bank %(ONE identical stack%): line 1P / 12D of 1 / 8  %-> GIGA BANKED") ~= nil)
+check("bank report: the line genome is spelled out", text:find("line genome %(homozygous target%): species=Noble") ~= nil)
+check("bank report: every stack listed, line stacks flagged",
+  text:find("storage1 s8 +drone +Noble/Noble x12  LINE") ~= nil)
+check("bank summary line for the run log", summary:match("^%[bank%] line 1P/12D of 1/8 %(GIGA BANKED%)") ~= nil, summary)
 
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
 perfectPen()
 world, ctx = newRun()
 chest[7] = nil                                                           -- she is in an apiary now
 ctx.state.pendingPerfectQueens = { site1 = true }
-check("a perfect princess queened in an apiary still counts as banked", world.perfectBeeBanked(ctx) == true)
+check("a line princess queened in an apiary still counts as banked", world.perfectBeeBanked(ctx) == true)
 ctx.state.currentSite = SITE
 legacy.harvestSite = function() return 3 end
 world.extractInputOutputBees(ctx)

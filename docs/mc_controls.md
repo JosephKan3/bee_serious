@@ -314,9 +314,10 @@ also logs a one-line `[bank] ...` summary in `mc_run.log`. For a report
 without breeding, run `bankreport` on Billy (or `python -I
 tools/world/agent.py robot bankreport`). Contents:
 
-- the perfect-bee bank: perfect princesses / drones vs the giga-bank target
-  (princess + 64 drones), plus the largest STACKABLE run (perfect drones
-  with one identical visible genome), then GIGA BANKED or building;
+- the giga bank: princesses / drones of the one homozygous LINE genome
+  (identical, so they stack) vs the target (1 + 64), then GIGA BANKED or
+  building; the line genome itself, chromosome by chromosome; and the
+  plain perfect counts (good on the coverable traits, any genome);
 - per species: status (`TRAITMAX PURE` = a species-pure perfect princess
   AND drone; `perfected` = some species-pure perfect bee; `pure` = the
   climb's bank; `carriers only`), pure P/D, traitmax-pure P/D, carriers;

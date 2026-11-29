@@ -405,6 +405,19 @@ procedure".
     uncoverable alleles still vary. A one-stack giga bank needs the perfect
     line to converge on ONE genome, which PB doesn't select for yet.
 
+39. **The giga bank is ONE identical stack (user decision on #38).** New
+    LINE logic (pb_core lineTarget/lineScore/isLine/lineBanked): the
+    target genome is the largest group of perfect drones homozygous on
+    EVERY chromosome (species included), or else the most common allele
+    per chromosome. Banked = 1 line princess + 64 line drones (a queened
+    line princess counts). PB converges: a perfect princess is crossed with
+    the perfect drone closest to the line, and among equally pure
+    princesses it picks the one closest to the line. The bank reserve
+    (PB once banked, and S2) protects the LINE only; other perfect drones
+    may be spent. Homozygous everywhere means allele order can't differ,
+    so the stacks really merge. First in-game report: the line target is
+    Diligent (6 identical drones so far), 0 line princesses yet.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

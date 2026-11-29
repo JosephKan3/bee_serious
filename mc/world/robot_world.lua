@@ -631,6 +631,25 @@ local function pbTraits(ctx)
   return PBC.coverableTraits(w.traitCfg.activeTraits(), plan and plan.uncoverable)
 end
 
+-- every chromosome as plain comparable values (for the one-genome LINE)
+local function lineKeys(w)
+  local keys = { "species" }
+  for _, t in ipairs(w.traitCfg.allTraits or {}) do keys[#keys + 1] = t end
+  return keys
+end
+local function plainValue(w, k, v)
+  if k == "species" then return tostring(w.traitCfg.speciesKey(v)) end
+  if type(v) == "table" then return tostring(v.uid or v.name or v.displayName or "?") end
+  return tostring(v)
+end
+local function geneOf(w, ind)
+  local g = {}
+  for _, k in ipairs(lineKeys(w)) do
+    g[k] = { a = plainValue(w, k, ind.active[k]), i = plainValue(w, k, ind.inactive[k]) }
+  end
+  return g
+end
+
 -- one record per analyzed bee stack in cargo + storage
 local function beeRecords(ctx, traitList)
   local w = ctx.world
@@ -644,6 +663,7 @@ local function beeRecords(ctx, traitList)
       role = bee.role, size = bee.size, species = bee.species, pure = bee.pure,
       genotype = w.traitCfg.normalizeGenotype(traitList, ind.active, ind.inactive, nil),
       where = where, slot = slot, store = store, alleles = bee.alleles, stack = stack,
+      gene = geneOf(w, ind),
     }
   end
   for slot, stack in pairs(ctx.state.cargo or {}) do add(stack, "cargo", slot) end
@@ -673,6 +693,14 @@ local function pendingPerfect(ctx)
   return n
 end
 
+-- the one-genome LINE over these bees: target genome T + an isLine(bee)
+local function lineOf(ctx, bees, traits)
+  local w = ctx.world
+  local keys = lineKeys(w)
+  local T = PBC.lineTarget(bees, function(g) return w.breeding.isPurebred(traits, g) end, keys)
+  return T, keys, function(b) return PBC.isLine(b, T, keys) end
+end
+
 -- T11 / Chk3: enough perfect princesses + drones exist (any species)
 function M.perfectBeeBanked(ctx)
   local w = ctx.world
@@ -686,9 +714,12 @@ function M.perfectBeeBanked(ctx)
   local traits = pbTraits(ctx)
   if #traits == 0 then return false end
   local minP, _, bankD = reserve(ctx)
-  local _, p, d = PBC.perfectBanked(beeRecords(ctx, traits),
-    function(g) return w.breeding.isPurebred(traits, g) end, minP, bankD)
-  return (p + pendingPerfect(ctx)) >= minP and d >= bankD
+  -- giga banked = ONE stack: >= bankD drones of the one homozygous line
+  -- genome + a princess of it (a queened line princess counts)
+  local bees = beeRecords(ctx, traits)
+  local T, keys = lineOf(ctx, bees, traits)
+  local ok = PBC.lineBanked(bees, T, keys, minP, bankD, pendingPerfect(ctx))
+  return ok
 end
 
 -- p1: traits, census, and whether a donor needs growing first
@@ -702,7 +733,9 @@ function M.computePerfectTraits(ctx)
   local stock = PBC.pureStock(bees)
   local p, d = PBC.perfectCount(bees, function(g) return w.breeding.isPurebred(traits, g) end)
   p = p + pendingPerfect(ctx)
-  ctx.state.pb = { traits = traits, bees = bees }
+  local T, keys, isLine = lineOf(ctx, bees, traits)
+  local _, lp, ld = PBC.lineBanked(bees, T, keys, minP, bankD, pendingPerfect(ctx))
+  ctx.state.pb = { traits = traits, bees = bees, T = T, keys = keys, isLine = isLine }
   -- a donor is only worth spending once it has a DRONE surplus; grow it
   -- (pure x pure of its own species: the princess returns pure) until then
   ctx.state.pbGrowSpecies = nil
@@ -716,8 +749,9 @@ function M.computePerfectTraits(ctx)
       break
     end
   end
-  return string.format("pb: %d coverable trait(s), perfect stock %dP/%dD (need %d/%d)%s", #traits, p, d,
-    minP, bankD, ctx.state.pbGrowSpecies and (", grow donor " .. ctx.state.pbGrowSpecies) or "")
+  return string.format("pb: %d coverable trait(s), perfect %dP/%dD, line (one identical stack) %dP/%dD of %d/%d%s",
+    #traits, p, d, lp, ld, minP, bankD,
+    ctx.state.pbGrowSpecies and (", grow donor " .. ctx.state.pbGrowSpecies) or "")
 end
 
 -- p2: the apiary's own unmated princess, else the best spendable princess
@@ -743,10 +777,23 @@ function M.selectQualityPrincess(ctx)
   -- re-queening her every round hid her from T11 (which runs before the
   -- harvest), so the robot never left this loop (in-game, rounds 3-7)
   local isPerfect = function(g) return w.breeding.isPurebred(pb.traits, g) end
-  local banked = PBC.perfectBanked(pb.bees or {}, isPerfect, minP, bankD)
+  local banked = pb.T and PBC.lineBanked(pb.bees or {}, pb.T, pb.keys, minP, bankD, pendingPerfect(ctx))
   local guardFn = banked and isPerfect or nil
-  local princesses = PBC.spendable(pb.bees or {}, minP, minD, guardFn, { perfectMinD = bankD })
-  local best, score = PBC.pickPrincess(princesses, purity)
+  local princesses = PBC.spendable(pb.bees or {}, minP, minD, guardFn,
+    { perfectMinD = bankD, bankFn = banked and pb.isLine or nil })
+  -- purity first; among equally pure princesses, the one closest to the line
+  -- genome (converges the perfect line on ONE stackable genome)
+  local best, score = PBC.pickPrincess(princesses, function(g)
+    return purity(g)
+  end)
+  if best and pb.T then
+    local top = purity(best.genotype)
+    for _, b in ipairs(princesses) do
+      if purity(b.genotype) == top and PBC.lineScore(b, pb.T, pb.keys) > PBC.lineScore(best, pb.T, pb.keys) then
+        best = b
+      end
+    end
+  end
   if not best then
     ctx.state.pbBlocked = "no spendable princess"
     print("[pb-diag] no spendable princess: " ..
@@ -754,8 +801,8 @@ function M.selectQualityPrincess(ctx)
     return "no spendable princess (reserves are never used)"
   end
   ctx.state.pbPrincess = best
-  return string.format("princess: %s %s s%d (purity %.2f, %d candidate(s))", best.species,
-    best.where, best.slot, score, #princesses)
+  return string.format("princess: %s %s s%d (purity %.2f, line %d/%d, %d candidate(s))", best.species,
+    best.where, best.slot, score, PBC.lineScore(best, pb.T, pb.keys or {}), 2 * #(pb.keys or {}), #princesses)
 end
 
 -- p3: BB.selectBestDrone over every spendable drone -> the quality job
@@ -767,8 +814,27 @@ function M.selectQualityDrone(ctx)
     ctx.state.currentJob = { type = "blocked", need = ctx.state.pbBlocked or "no princess" }
     return "job = blocked: " .. ctx.state.currentJob.need
   end
-  local minP, minD = reserve(ctx)
-  local _, drones = PBC.spendable(pb.bees or {}, minP, minD)
+  local minP, minD, bankD = reserve(ctx)
+  local banked = pb.T and PBC.lineBanked(pb.bees or {}, pb.T, pb.keys, minP, bankD, pendingPerfect(ctx))
+  local _, drones = PBC.spendable(pb.bees or {}, minP, minD, nil,
+    { perfectMinD = bankD, bankFn = banked and pb.isLine or nil })
+  -- CONVERGE: a perfect princess gets the perfect drone closest to the line
+  -- genome (homozygous T on every chromosome = identical, stackable young)
+  if pb.T and princess.gene and w.breeding.isPurebred(pb.traits, princess.genotype) then
+    local best, bs
+    for _, b in ipairs(drones) do
+      if w.breeding.isPurebred(pb.traits, b.genotype) then
+        local s = PBC.lineScore(b, pb.T, pb.keys) * 1000 + b.size
+        if not best or s > bs then best, bs = b, s end
+      end
+    end
+    if best then
+      ctx.state.currentJob = { type = "quality", princess = princess, drone = best, score = 0 }
+      return string.format("job = converge line: princess %s(%s) line %d/%d x drone %s %s s%d line %d/%d",
+        tostring(princess.species), princess.where, PBC.lineScore(princess, pb.T, pb.keys), 2 * #pb.keys,
+        best.species, best.where, best.slot, PBC.lineScore(best, pb.T, pb.keys), 2 * #pb.keys)
+    end
+  end
   local pool = {}
   for i, b in ipairs(drones) do pool[#pool + 1] = { id = "d" .. i, genotype = b.genotype, _rec = b } end
   if #pool == 0 then
@@ -830,7 +896,9 @@ local function enqueueQuality(ctx)
   w.robotLib.select(dSlot)
   if not w.beekeeper.swapDrone(down) then readCargo(ctx); return "swap_drone_failed" end
   local traits = pbTraits(ctx)
-  if w.breeding and job.princess.genotype and #traits > 0 and w.breeding.isPurebred(traits, job.princess.genotype) then
+  local T, keys = nil, nil
+  if w.breeding and #traits > 0 then T, keys = lineOf(ctx, beeRecords(ctx, traits), traits) end
+  if T and job.princess.gene and PBC.isLine(job.princess, T, keys) then
     ctx.state.pendingPerfectQueens = ctx.state.pendingPerfectQueens or {}
     ctx.state.pendingPerfectQueens[site.name or (site.x .. ":" .. site.z)] = true
   end
@@ -864,9 +932,10 @@ local function combinePools(ctx, target)
   -- the perfect bank (princess + bankD drones) is reserve; the target's own
   -- reserve princess may be bred while it is being perfected; perfected
   -- species free their non-perfect pure princesses
+  local _, _, isLine = lineOf(ctx, recs, traits)
   local sp, sd = PBC.spendable(recs, minP, minD,
     function(g) return w.breeding.isPurebred(traits, g) end,
-    { perfectMinD = bankD, allowPrincessOf = target, perfected = ctx.state.spreadBanked })
+    { perfectMinD = bankD, bankFn = isLine, allowPrincessOf = target, perfected = ctx.state.spreadBanked })
   local spendable = {}
   for _, r in ipairs(sp) do spendable[r] = true end
   for _, r in ipairs(sd) do spendable[r] = true end
@@ -1117,6 +1186,11 @@ function M.bankReport(ctx)
   perfP = perfP + pendingPerfect(ctx)
   local bestStack = 0
   for _, n in pairs(stacks) do if n > bestStack then bestStack = n end end
+  local T, keys, isLine = nil, {}, function() return false end
+  if haveGenetics then T, keys, isLine = lineOf(ctx, recs, traits) end
+  local giga, lineP, lineD = PBC.lineBanked(recs, T, keys, minP, bankD, pendingPerfect(ctx))
+  local tDesc = {}
+  for _, k in ipairs(keys) do if T and T[k] then tDesc[#tDesc + 1] = k .. "=" .. T[k] end end
 
   local names = {}
   for name in pairs(sp) do names[#names + 1] = name end
@@ -1124,8 +1198,10 @@ function M.bankReport(ctx)
   local lines = {
     "BANK REPORT  " .. tostring(os.time()) .. "   (cargo + storage; apiary queens not listed)",
     string.format("coverable traits: %s", haveGenetics and table.concat(traits, ", ") or "(no traitmax plan yet)"),
-    string.format("perfect bee bank: %dP / %dD perfect (need %d / %d)  largest stackable run: %d  -> %s",
-      perfP, perfD, minP, bankD, bestStack, (perfP >= minP and perfD >= bankD) and "GIGA BANKED" or "building"),
+    string.format("perfect bees: %dP / %dD (homozygous good on the coverable traits)", perfP, perfD),
+    string.format("giga bank (ONE identical stack): line %dP / %dD of %d / %d  -> %s", lineP, lineD, minP, bankD,
+      giga and "GIGA BANKED" or "building"),
+    "line genome (homozygous target): " .. (#tDesc > 0 and table.concat(tDesc, ", ") or "(none yet)"),
     "",
     string.format("%-16s %-14s %8s %8s %9s %9s %9s", "species", "status", "pureP", "pureD", "traitmaxP",
       "traitmaxD", "carriers"),
@@ -1153,10 +1229,12 @@ function M.bankReport(ctx)
     local other = r.species
     for a in pairs(r.alleles or {}) do if a ~= r.species then other = a end end
     lines[#lines + 1] = string.format("  %s%s s%-3d %-8s %s/%s x%d%s", r.where, r.store and tostring(r.store) or "",
-      r.slot, r.role, tostring(r.species), tostring(other), r.size, isPerfect(r.genotype) and "  PERFECT" or "")
+      r.slot, r.role, tostring(r.species), tostring(other), r.size,
+      isLine(r) and "  LINE" or (isPerfect(r.genotype) and "  PERFECT" or ""))
   end
-  local summary = string.format("[bank] perfect %dP/%dD (need %d/%d, stackable %d); species: %d traitmax-pure, %d perfected, %d pure, %d carriers-only",
-    perfP, perfD, minP, bankD, bestStack, counts["TRAITMAX PURE"] or 0, counts.perfected or 0, counts.pure or 0,
+  local summary = string.format("[bank] line %dP/%dD of %d/%d (%s); perfect %dP/%dD; species: %d traitmax-pure, %d perfected, %d pure, %d carriers-only",
+    lineP, lineD, minP, bankD, giga and "GIGA BANKED" or "building", perfP, perfD,
+    counts["TRAITMAX PURE"] or 0, counts.perfected or 0, counts.pure or 0,
     counts["carriers only"] or 0)
   return table.concat(lines, "\n"), summary
 end
