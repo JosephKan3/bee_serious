@@ -68,6 +68,10 @@ local function main()
   local component = require("component")
   local serialization = require("serialization")
   local robotLib = require("robot")
+  -- let the GC reclaim the previous program's garbage before the big file
+  -- loads (a back-to-back run died in loadfile: "not enough memory for
+  -- buffer allocation" with 1.2 MB free a minute later)
+  for _ = 1, 10 do os.sleep(0.05) end
 
   local Engine = require("core.engine.engine")
   local Context = require("core.state.context")
