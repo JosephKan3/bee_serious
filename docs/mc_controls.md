@@ -256,6 +256,30 @@ Source copy of the script: `tools/world/penreset.lua` (keep it in sync).
 `tools/world/gen_reset.py` (disk-based `/setblock` generator) is superseded
 because the region file on disk is stale.
 
+## Starting states (skip the slow climb)
+
+`tools/world/penstate.lua` on the Debug Card computer (`/home/manhat`):
+
+- `penstate list` shows the saved states (name -> vault layer).
+- `penstate save <name>` copies both chests and both apiaries into a hidden
+  vault layer under the pen (y = 60 - index, same x/z as each block).
+- `penstate load <name>` copies them back, empties Billy's cargo (main slots
+  2-32; the honey slot and his tool/upgrades are kept) and tops up the
+  drawer. Billy must be idle on the Charger facing west (where every
+  `mc/run` ends); he is not deleted or re-placed.
+- Add `dry` to print what would happen.
+- Saved: `dbank` = every traitmax donor banked (pure Majestic + Cultivated,
+  climb finished, 2026-11-28). Start the perfect-bee loop from here.
+
+The Debug Card computer case now has 2x Memory (Tier 3.5) = 2 MB (was
+2x Tier 2 = 768 KB, which ran out of memory reading a full Apiarist's
+Chest; the old sticks are in the player's inventory).
+
+Typing into OC terminals: text over ~15 characters goes through the
+clipboard, which OC ignores (and clipboard writes need a separate grant).
+Type long commands in chunks of <= 14 characters, and wait ~1 s before
+checking, because the terminal display lags behind the keystrokes.
+
 ## Test procedure (real hardware, autonomous)
 
 1. **Reset** (above): `penreset go` on the Debug Card computer, then place

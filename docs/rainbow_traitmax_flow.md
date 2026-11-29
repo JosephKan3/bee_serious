@@ -117,9 +117,27 @@ flowchart TB
   R9 --> Climb
 
   %% ---------------- MODE: RAINBOW TRAITMAXXING ----------------
-  Mode -->|Rainbow TraitMaxxing| T11{"perfectBeeBanked()? (sufficient pure princess+drone of the all-max-allele bee)"}
+  Mode -->|Rainbow TraitMaxxing| T11{"perfectBeeBanked()? (>= minP princesses + minD drones homozygous-good on every COVERABLE trait, any species)"}
   T11 -->|No banked perfect bee| T7["shortestMutatePathToPerfectAlleles() — plan donor set + breeding steps"]
-  T7 --> Climb["selectNextParentSpecies() — pop the deepest unmet step"]
+  T7 -->|donor still unbanked| Climb["selectNextParentSpecies() — pop the deepest unmet step"]
+  T7 -->|every donor banked| Visit3
+
+  %% ----- PERFECT-BEE LOOP (combine the donors' good alleles into ONE bee) -----
+  %% Legacy runQualitySite (traitmax "combine" phase). Species is ignored: only
+  %% the coverable quality traits (activeTraits minus plan.uncoverable) count.
+  %% A perfect x perfect cross breeds true, so once one perfect princess + drone
+  %% exist, the same pair selection keeps growing perfect drones until T11 flips.
+  Visit3["current site in this cycle's sweep → visitApiary()"] --> PB
+  subgraph PB["buildPerfectBee() = runQualitySite selection (species ignored, coverable traits → GG)"]
+    direction TB
+    p1["traitList = coverable traits; census of perfect princesses/drones in cargo+storage"]
+    p1 --> p2["princess = apiary's own if still unmated, else best cargo princess by #traits fixed GG (findPrincessCandidate)"]
+    p2 --> p3["drone = BB.planGeneration(princess, cargo drones) — endgame scoring once phenotypically perfect"]
+  end
+  PB --> Enq3["enqueueBreedingJob() — load princess + ONE drone"]
+  Enq3 --> Chk3{"perfectBeeBanked()?"}
+  %% Chk3 "not yet" is a leaf (same pop logic): next tick redescends T11 -> T7 -> Visit3.
+  %% "yes" also needs no edge: next tick's T11 routes to Reach (spread loop).
 
   %% ----- CLIMB LOOP (mutation / genebank) -----
   %% NB: "visitNextApiary" does NOT mean teleport-to-a-new-apiary-per-decision.
@@ -155,8 +173,10 @@ flowchart TB
   %% naturally redescends into Climb while state still calls for it.
   S1 --> Enq1["enqueueBreedingJob() — swapQueen+swapDrone at apiary"]
   Enq1 --> Chk1{"targetSpeciesMetBankingReq()?"}
-  Chk1 -->|target allele reached| Bank["buildPerfectBeeBank() — crossbreed into the perfect-bee candidate, stock its reserve"]
-  Bank --> Reach
+  Chk1 -->|target allele reached| Bank["buildPerfectBeeBank() — donor reached: its pure stock IS the bank (no move); leaf"]
+  %% (was Bank --> Reach: combining the donors is now the PB loop above, entered
+  %% from T7 once every donor is banked; Reach comes only after T11 says the
+  %% perfect bee itself is banked)
 
   T11 -->|Yes, perfect bee banked| Reach["getAllReachableSpecies()"]
 
