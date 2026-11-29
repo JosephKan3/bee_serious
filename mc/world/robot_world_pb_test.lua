@@ -372,9 +372,23 @@ check("no Cultivated princess anywhere -> SEED: best princess x the most-Cultiva
   ctx.state.imprintSeedX == true and job.drone and job.drone.slot == 4,
   string.format("seed=%s drone=%s", tostring(ctx.state.imprintSeedX), job.drone and tostring(job.drone.slot) or "nil"))
 
--- a species with a perfect species-pure bee is skipped
+-- UPGRADE: a perfect pure drone alone is not "done" -- q1 breeds the
+-- plain pure bank princess with it (pure x pure: she comes back pure)
 perfectPen()
-chest[11] = bee("drone", "Cultivated", "Cultivated", 1, GOOD, GOOD)      -- perfect Cultivated-pure
+chest[11] = bee("drone", "Cultivated", "Cultivated", 1, GOOD, GOOD)      -- perfect Cultivated-pure drone
+world, ctx = newRun()
+world.getAllReachableSpecies(ctx)
+ctx.state.reachable = { Cultivated = true }
+world.selectNextTargetSpecies(ctx)
+local umsg = world.computeWorkingTrait(ctx)
+local uj = ctx.state.currentJob or {}
+check("upgrade: Cultivated bank princess x the perfect Cultivated drone",
+  uj.kind == "upgrade" and uj.princess and uj.princess.slot == 3 and uj.drone and uj.drone.slot == 11
+  and ctx.state.workingTrait == nil, umsg)
+
+-- a species with a pure TRAITMAX princess is done and skipped
+perfectPen()
+chest[3] = bee("princess", "Cultivated", "Cultivated", 1, GOOD, GOOD)    -- traitmax Cultivated princess
 world, ctx = newRun()
 world.getAllReachableSpecies(ctx)
 world.selectNextTargetSpecies(ctx)

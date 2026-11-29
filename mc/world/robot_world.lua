@@ -1158,6 +1158,12 @@ local function enqueueQuality(ctx)
     w.robotLib.select(pSlot)
     if not w.beekeeper.swapQueen(down) then readCargo(ctx); return "swap_queen_failed" end
   end
+  if job.upgrade then
+    -- pure X x pure X: the princess comes back pure X, so count her as a
+    -- pending pure princess while she breeds (like a grow queen)
+    ctx.state.pendingGrowQueens = ctx.state.pendingGrowQueens or {}
+    ctx.state.pendingGrowQueens[site.name or (site.x .. ":" .. site.z)] = job.upgrade
+  end
   local traits = pbTraits(ctx)
   local T, keys = nil, nil
   if w.breeding and #traits > 0 then T, keys = lineOf(ctx, beeRecords(ctx, traits), traits) end
@@ -1322,9 +1328,12 @@ function M.selectNextTargetSpecies(ctx)
   -- perfected = a pure bee of the species homozygous good on every
   -- coverable trait (exactly Combine.isDone), read from the cached records
   local traits = pbTraits(ctx)
+  -- DONE = the species has a pure TRAITMAX PRINCESS: the user's policy
+  -- replaces the bank princess with a pure traitmaxxed one. A perfect drone
+  -- alone is not done: q1 then UPGRADES the bank princess with it.
   local done, hasDrone = {}, {}
   for _, r in ipairs(beeRecords(ctx, traits)) do
-    if r.pure and w_isPerfect(ctx, traits, r.genotype) then done[r.species] = true end
+    if r.pure and r.role == "princess" and w_isPerfect(ctx, traits, r.genotype) then done[r.species] = true end
     if r.role == "drone" then
       for a in pairs(r.alleles or { [r.species] = true }) do hasDrone[a] = true end
     end
@@ -1357,6 +1366,34 @@ function M.selectNextTargetSpecies(ctx)
 end
 
 -- q1: stage over ALL bees (a reserve X-pure bee still shows how far X got)
+-- the upgrade pair for species X: a plain pure X princess (not in an
+-- apiary) and the perfect pure X drone with the most good alleles, or nil
+function M._upgradePair(ctx, X)
+  if not X then return nil end
+  local traits = pbTraits(ctx)
+  if #traits == 0 then return nil end
+  local princess, drone, best
+  for _, r in ipairs(beeRecords(ctx, traits)) do
+    if r.pure and r.species == X and r.where ~= "apiary" then
+      local perfect = w_isPerfect(ctx, traits, r.genotype)
+      if r.role == "princess" then
+        if perfect then return nil end -- already traitmax: nothing to upgrade
+        princess = princess or r
+      elseif perfect then
+        local score = 0
+        for _, t in ipairs(traits) do
+          local gt = r.genotype[t]
+          if gt and gt.active == "good" then score = score + 1 end
+          if gt and gt.inactive == "good" then score = score + 1 end
+        end
+        if not best or score > best then drone, best = r, score end
+      end
+    end
+  end
+  if princess and drone then return { princess = princess, drone = drone } end
+  return nil
+end
+
 function M.computeWorkingTrait(ctx)
   bump(ctx, "computeWorkingTrait")
   local Combine = require("core.nodes.s2_combine_core")
@@ -1367,6 +1404,19 @@ function M.computeWorkingTrait(ctx)
   ctx.state.combinePoolFull, ctx.state.combinePool = nil, nil -- free Sel2's copy first
   local full, usable = combinePools(ctx, ctx.state.currentSpreadTarget)
   ctx.state.combinePoolFull, ctx.state.combinePool = full, usable
+  -- UPGRADE (user rule: a pure princess can always be bred with a pure
+  -- traitmax drone): once the target has a perfect pure drone, breed its
+  -- plain pure bank princess with the best one. Both parents are pure X,
+  -- so the princess always comes back pure X (the bank is never at risk)
+  -- and each round moves her toward traitmax. Needs no spare princess.
+  local up = M._upgradePair(ctx, ctx.state.currentSpreadTarget)
+  if up then
+    ctx.state.workingTrait, ctx.state.workingIndex, ctx.state.combineStage = nil, nil, nil
+    ctx.state.currentJob = { type = "imprint", princess = up.princess, drone = up.drone, score = 0,
+                             kind = "upgrade", upgrade = ctx.state.currentSpreadTarget }
+    return string.format("upgrade %s: bank princess %s s%d x perfect pure drone %s s%d",
+      tostring(ctx.state.currentSpreadTarget), up.princess.where, up.princess.slot, up.drone.where, up.drone.slot)
+  end
   local trait, working, stage = Combine.workingTrait(ctx.state.combinePoolFull or {}, ctx.state.combineOpts)
   ctx.state.workingTrait, ctx.state.workingIndex, ctx.state.combineStage = trait, working, stage
   if not trait then return "combine already done for " .. tostring(ctx.state.currentSpreadTarget) end
