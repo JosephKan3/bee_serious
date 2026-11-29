@@ -60,12 +60,12 @@ end
 -- opts (optional, the user's banking policy 2026-11-28):
 --   perfectMinD      perfect drones kept as the perfect bank ("giga bank",
 --                    default minD); only perfect drones beyond it are spent
---   allowPrincessOf  species X being PERFECTED by S2: X's own reserve pure
---                    princess may be bred (the perfected X replaces her as
---                    X's bank; X's reserve drones stay protected)
---   perfected        { [species] = true } already perfected: their bank is
---                    the perfect bee, so their NON-perfect pure princesses
---                    are free again
+-- BANK PRINCESS RULE (user + GTNH wiki "Bee Breeding Guide": the bank is
+-- never spent or converted): a species' bank princess is NEVER bred away.
+-- She is only REPLACED: once a pure TRAITMAXXED princess of that species
+-- exists (isPerfectFn), that one is the bank and the species' non-perfect
+-- pure princesses become free. (Replaces 2026-11-28's allowPrincessOf,
+-- which bred the target's bank princess and lost several pure lines.)
 --   bankFn(bee)      record-level "is this bee part of the perfect bank"
 --                    (the one-genome LINE, see lineTarget); overrides
 --                    isPerfectFn for the bank reserve when given
@@ -82,14 +82,32 @@ function M.spendable(bees, minP, minD, isPerfectFn, opts)
       end
     end
   end
+  -- pure traitmaxxed princesses per species: they ARE the bank once present
+  local upgraded = {}
+  if isPerfectFn then
+    for _, b in ipairs(bees) do
+      if b.role == "princess" and b.pure and isPerfectFn(b.genotype) then
+        upgraded[b.species] = (upgraded[b.species] or 0) + b.size
+      end
+    end
+  end
   local princesses, drones = {}, {}
   for _, b in ipairs(bees) do
     local r = b.pure and stock[b.species]
     local perfect = inBank and inBank(b)
     if b.role == "princess" then
-      local ok = not b.pure or (r and r.princesses > minP)
-        or (b.species == opts.allowPrincessOf)
-        or ((opts.perfected or {})[b.species] and not (isPerfectFn and isPerfectFn(b.genotype)))
+      local traitmaxxed = isPerfectFn and isPerfectFn(b.genotype)
+      local ok
+      if not b.pure then
+        ok = true
+      elseif traitmaxxed then
+        -- she is (part of) the upgraded bank: spendable only beyond minP of them
+        ok = (upgraded[b.species] or 0) > minP
+      else
+        -- a plain pure princess: free once the species has a traitmaxxed bank
+        -- princess, otherwise only beyond the reserve
+        ok = (upgraded[b.species] or 0) >= minP or (r and r.princesses > minP)
+      end
       if ok and perfect then ok = perfP > minP end
       if ok then princesses[#princesses + 1] = b end
     elseif b.role == "drone" then

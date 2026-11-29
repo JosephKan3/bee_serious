@@ -448,6 +448,17 @@ procedure".
     from its reserve drones / carriers), and logs species with no bee
     left.
 
+42. **Bank princess rule corrected (user + GTNH wiki).** #37.3 let S2 breed
+    the target's own bank princess. That is what lost the pure lines in
+    #41. The wiki's Bee Breeding Guide (summarized in
+    docs/gtnh_bee_genetics.md) says the bank is never spent or converted,
+    and working princesses come from converted breeders. Now no species'
+    bank princess is ever bred away. She is only REPLACED by a pure
+    traitmaxxed princess of that species, after which the old pure
+    princess is free (pb_core.spendable). Same run before the change:
+    Forest perfected via S2, then out of memory around round 7 (free RAM fell to
+    184 KB); S2's pools still need slimming.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

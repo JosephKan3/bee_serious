@@ -1036,13 +1036,13 @@ local function combinePools(ctx, target)
   local traits = pbTraits(ctx)
   local recs = beeRecords(ctx, traits)
   local minP, minD, bankD = reserve(ctx)
-  -- the perfect bank (princess + bankD drones) is reserve; the target's own
-  -- reserve princess may be bred while it is being perfected; perfected
-  -- species free their non-perfect pure princesses
+  -- the perfect bank (line princess + bankD line drones) is reserve; every
+  -- species' bank princess is never bred, only replaced by a pure
+  -- traitmaxxed one (pb_core.spendable's bank princess rule)
   local _, _, isLine = lineOf(ctx, recs, traits)
   local sp, sd = PBC.spendable(recs, minP, minD,
     function(g) return w.breeding.isPurebred(traits, g) end,
-    { perfectMinD = bankD, bankFn = isLine, allowPrincessOf = target, perfected = ctx.state.spreadBanked })
+    { perfectMinD = bankD, bankFn = isLine })
   local spendable = {}
   for _, r in ipairs(sp) do spendable[r] = true end
   for _, r in ipairs(sd) do spendable[r] = true end

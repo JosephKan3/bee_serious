@@ -273,11 +273,11 @@ check("Sel2: first unperfected species by name (Cultivated)", ctx.state.currentS
   tostring(ctx.state.currentSpreadTarget))
 job = ctx.state.currentJob or {}
 check("an imprint job was built and loaded", job.type == "imprint" and #swaps == 2, tostring(job.type))
-check("POLICY: the TARGET's own reserve princess may be bred while perfecting it",
-  job.princess and job.princess.species == "Cultivated" and job.princess.slot == 3 and not ctx.state.imprintSeedX,
+check("BANK RULE: the target's own bank princess is NEVER bred (seed a carrier instead)",
+  job.princess and job.princess.slot ~= 3 and ctx.state.imprintSeedX == true,
   job.princess and (job.princess.species .. tostring(job.princess.pure) .. " s" .. job.princess.slot) or "nil")
-check("RESERVE: other species' only pure princesses are never used",
-  not (job.princess and job.princess.pure and job.princess.species ~= "Cultivated"))
+check("RESERVE: no species' bank princess is used",
+  not (job.princess and job.princess.pure))
 
 -- once a spendable Cultivated-carrier princess exists, she is preferred
 -- over the (higher-fitness) non-carrier and no seeding happens
@@ -288,8 +288,8 @@ world.getAllReachableSpecies(ctx)
 trace = descendFrom(ctx, "Sel2")
 for _, t in ipairs(trace) do print("   " .. t) end
 job = ctx.state.currentJob or {}
-check("a Cultivated princess (pure or carrier) is chosen, no seed",
-  ctx.state.imprintSeedX == false and job.princess and (job.princess.slot == 10 or job.princess.slot == 3),
+check("a Cultivated CARRIER princess is chosen (never the bank princess), no seed",
+  ctx.state.imprintSeedX == false and job.princess and job.princess.slot == 10,
   string.format("seed=%s princess=%s", tostring(ctx.state.imprintSeedX),
     job.princess and tostring(job.princess.slot) or "nil"))
 check("...and the drone carries the working trait's good allele",
@@ -408,8 +408,14 @@ do
   check("POLICY: exactly the bank (64) -> none spendable", #ds == 0)
   local ps = PBC.spendable({
     { role = "princess", size = 1, species = "Common", pure = true, genotype = { p = false } },
-  }, 1, 8, perf, { perfected = { Common = true } })
-  check("POLICY: a perfected species frees its NON-perfect pure princess", #ps == 1)
+    { role = "princess", size = 1, species = "Common", pure = true, genotype = { p = true } },
+  }, 1, 8, perf)
+  check("BANK RULE: a pure TRAITMAXXED princess replaces the bank -> the old pure princess is free",
+    #ps == 1 and ps[1].genotype.p == false)
+  ps = PBC.spendable({
+    { role = "princess", size = 1, species = "Common", pure = true, genotype = { p = false } },
+  }, 1, 8, perf)
+  check("BANK RULE: without a traitmaxxed replacement the bank princess stays", #ps == 0)
 end
 config.genebank.perfectBankDrones = 8
 

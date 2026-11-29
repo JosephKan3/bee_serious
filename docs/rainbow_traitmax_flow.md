@@ -126,10 +126,11 @@ flowchart TB
   %%     perfect group, else the most common allele per chromosome): once a
   %%     princess is perfect, PB crosses her with the drone closest to it.
   %%  3. spread: perfect the species the CLIMB banked (base + the mutation
-  %%     paths to the donors); while perfecting X, X's own reserve princess may
-  %%     be bred (the perfected X replaces her), X's reserve drones stay
-  %%  4. a perfected species' bank is its perfect bee: its other pure
-  %%     princesses are free; once every climbed species is perfected, those
+  %%     paths to the donors). The bank (pure princess + pure drones) is NEVER
+  %%     bred away (GTNH wiki Bee Breeding Guide, docs/gtnh_bee_genetics.md);
+  %%     X is worked from carriers / seeded princesses
+  %%  4. a pure TRAITMAXXED princess of X REPLACES X's bank princess; the old
+  %%     pure princess is then free. Once every climbed species is perfected,
   %%     free princesses climb further (rainbow; not ported yet)
   Mode -->|Rainbow TraitMaxxing| T11{"perfectBeeBanked()? (>= minP perfect princesses incl. queened ones + perfectBankDrones perfect drones, any species)"}
   T11 -->|No banked perfect bee| T7["shortestMutatePathToPerfectAlleles() — plan donor set + breeding steps"]
