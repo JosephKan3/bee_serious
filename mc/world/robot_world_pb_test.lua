@@ -372,6 +372,19 @@ ctx.state.reachable = { Cultivated = true }
 world.selectNextTargetSpecies(ctx)
 check("every target perfected -> spread complete", ctx.state.currentSpreadTarget == nil)
 
+-- a target with only its princess (no X drone anywhere) is skipped while
+-- another target has drones; it stays the fallback when nothing else is left
+perfectPen()
+chest[20] = bee("princess", "Industrious", "Industrious", 1, BAD, BAD)  -- 1P/0D
+world, ctx = newRun()
+ctx.state.reachable = { Industrious = true, Majestic = true }
+local smsg = world.selectNextTargetSpecies(ctx)
+check("Sel2 skips a drone-less target (Industrious) for one with drones (Majestic)",
+  ctx.state.currentSpreadTarget == "Majestic" and smsg:find("skipped") ~= nil, smsg)
+ctx.state.reachable = { Industrious = true }
+world.selectNextTargetSpecies(ctx)
+check("...and falls back to it when it is the only target left", ctx.state.currentSpreadTarget == "Industrious")
+
 -- =========================================== the user's banking policy
 config.genebank.perfectBankDrones = nil -- default: the 64-drone "giga bank"
 perfectPen()                                                             -- 1 perfect princess + 12 perfect drones

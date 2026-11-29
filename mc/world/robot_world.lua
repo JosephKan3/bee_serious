@@ -1311,29 +1311,38 @@ function M.selectNextTargetSpecies(ctx)
   -- perfected = a pure bee of the species homozygous good on every
   -- coverable trait (exactly Combine.isDone), read from the cached records
   local traits = pbTraits(ctx)
-  local done = {}
+  local done, hasDrone = {}, {}
   for _, r in ipairs(beeRecords(ctx, traits)) do
     if r.pure and w_isPerfect(ctx, traits, r.genotype) then done[r.species] = true end
+    if r.role == "drone" then
+      for a in pairs(r.alleles or { [r.species] = true }) do hasDrone[a] = true end
+    end
   end
   ctx.state.spreadBanked = ctx.state.spreadBanked or {}
-  local pick, left = nil, 0
+  -- prefer a target with at least one drone carrying it: imprinting needs
+  -- an X drone, and a species with only its bank princess (in-game:
+  -- Industrious, 1P/0D) blocked every round while Machinist, Majestic,
+  -- Meadows and Noble waited behind it
+  local pick, fallback, left, skipped = nil, nil, 0, {}
   local full, usable
   for _, sp in ipairs(targets) do
     if done[sp] then
       ctx.state.spreadBanked[sp] = true
     else
       left = left + 1
-      pick = pick or sp
+      fallback = fallback or sp
+      if hasDrone[sp] then pick = pick or sp else skipped[#skipped + 1] = sp end
     end
   end
+  pick = pick or fallback
   ctx.state.currentSpreadTarget = pick
   if not pick then return "spread_complete (" .. #targets .. " species perfected)" end
   ctx.state.combineOpts = combineOpts(ctx, pick)
   full, usable = combinePools(ctx, pick)
   ctx.state.combinePoolFull = full
   ctx.state.combinePool = usable -- q2-q5 select ONLY from spendable bees
-  return string.format("spread target: %s (%d remaining, pool %d spendable / %d)", pick, left,
-    #usable, #full)
+  return string.format("spread target: %s (%d remaining, pool %d spendable / %d)%s", pick, left,
+    #usable, #full, #skipped > 0 and (" -- skipped (no drones): " .. table.concat(skipped, ", ")) or "")
 end
 
 -- q1: stage over ALL bees (a reserve X-pure bee still shows how far X got)
