@@ -343,12 +343,20 @@ function M.extractInputOutputBees(ctx)
   local w = ctx.world
   local site = ctx.state.currentSite
   if not site then return "no_current_site" end
+  local before = {}
+  for slot, st in pairs(ctx.state.cargo or {}) do before[slot] = st.size or 0 end
   local n = w.legacy.harvestSite(w.config, site) or 0
   -- offspring came out: a pending grow / perfect queen at this site has returned
   local key = site.name or (site.x .. ":" .. site.z)
   if n > 0 and ctx.state.pendingGrowQueens then ctx.state.pendingGrowQueens[key] = nil end
   if n > 0 and ctx.state.pendingPerfectQueens then ctx.state.pendingPerfectQueens[key] = nil end
   readCargo(ctx)
+  -- remember which cargo slots got offspring, so scanNewBees can log them
+  local new = {}
+  for slot, st in pairs(ctx.state.cargo or {}) do
+    if (st.size or 0) > (before[slot] or 0) then new[slot] = (st.size or 0) - (before[slot] or 0) end
+  end
+  ctx.state.harvestNew = { site = key, slots = new }
   return "harvested:" .. n
 end
 
@@ -433,6 +441,23 @@ function M.scanNewBees(ctx)
   local w = ctx.world
   local n = w.legacy.analyzeWorkingSlots(w.config) or 0
   readCargo(ctx)
+  -- [offspring] log: what the harvest produced (princesses first)
+  local hn = ctx.state.harvestNew
+  ctx.state.harvestNew = nil
+  if hn and next(hn.slots) then pcall(function()
+    local classify, ps, ds = legacyClassify(w), {}, {}
+    for slot, k in pairs(hn.slots) do
+      local b = classify(w.ic.getStackInInternalSlot(slot) or {})
+      if b then
+        local ind = w.legacy.readIndividual(w.ic.getStackInInternalSlot(slot))
+        local i = w.traitCfg.speciesKey(ind.inactive.species)
+        local s = b.species .. "/" .. i .. (k > 1 and (" x" .. k) or "")
+        if b.role == "princess" then ps[#ps + 1] = s else ds[#ds + 1] = s end
+      end
+    end
+    print(string.format("[offspring] %s: princess %s | drones %s", hn.site,
+      #ps > 0 and table.concat(ps, ", ") or "none", #ds > 0 and table.concat(ds, ", ") or "none"))
+  end) end
   return "analyzed:" .. n
 end
 
