@@ -76,5 +76,25 @@ stock[3].size = 2
 banked = PB.perfectBanked(stock, perfect, 1, 8)
 check("7 perfect drones -> not banked yet", not banked)
 
+-- the perfect bank is a reserve: 2 perfect princesses -> only 1 spendable;
+-- 9 perfect drones in one stack -> spendable (9 > 8), 8 -> not
+local bank = {
+  bee("princess", "Common", false, 1, GGG, "storage", 18),
+  bee("princess", "Common", false, 1, GGG, "cargo", 6),
+  bee("drone", "Noble", false, 9, GGG, "storage", 30),
+}
+ps, ds = PB.spendable(bank, 1, 8, perfect)
+-- per decision: with 2 perfect princesses either may be picked; once one is
+-- queened (not in cargo/storage any more) the next decision sees only 1
+check("perfect bank: 2 perfect princesses (> minP) -> one may be spent this decision", #ps == 2,
+  tostring(#ps))
+bank[2] = bee("princess", "Common", false, 1, { speed = "GG" }, "cargo", 6) -- not perfect
+ps = PB.spendable(bank, 1, 8, perfect)
+check("perfect bank: the ONLY perfect princess is never spendable",
+  #ps == 1 and ps[1].slot == 6, tostring(#ps))
+bank[3].size = 8
+_, ds = PB.spendable(bank, 1, 8, perfect)
+check("perfect bank: 8 perfect drones (= reserve) are not spendable", #ds == 0, tostring(#ds))
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

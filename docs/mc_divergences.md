@@ -313,6 +313,20 @@ procedure".
     genetics, the `perfect` shape). **Not yet run in-game** (the user has
     the controls); next: `penstate load perfect`, deploy, `mc/run cycle N`.
 
+33. **First in-game S2 run (from `perfect`): the perfect bank got spent and
+    the robot flipped back to the perfect-bee loop. FIXED (off-hardware).**
+    Round 1 went T11 -> Reach -> Sel2 (6 banked targets, Cultivated first,
+    ~140 spendable bees of ~150) and seeded Cultivated carriers at both
+    sites. But both seed queens were the 2 perfect princesses, so the
+    perfect stock fell below "banked" and from round 2 T11 sent the robot
+    back into PB. Fix: in S2 the perfect bank is a reserve like any other
+    (pb_core.spendable's isPerfect: perfect princesses only beyond minP,
+    perfect drones only beyond minD). The good alleles reach X through
+    the perfect DRONES (INTRODUCE), which is what S2 was designed for. PB
+    itself doesn't protect them: it needs perfect x perfect crosses.
+    Tests: pb_core_test (3) + robot_world_pb_test (2). Deploy, reload
+    `perfect`, rerun next.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

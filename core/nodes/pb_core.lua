@@ -51,16 +51,28 @@ end
 -- bees the loop may breed with, given the reserve rule. Spending a drone
 -- consumes ONE bee of its stack, so a pure drone is spendable while its
 -- species has more than minD.
-function M.spendable(bees, minP, minD)
+-- isPerfectFn (optional): the PERFECT BANK is a reserve too. Perfect
+-- princesses are spendable only beyond minP of them, perfect drones only
+-- beyond minD. Seen in-game: S2 seeded with both perfect princesses in its
+-- first round, the perfect stock fell below "banked", and T11 flipped the
+-- robot back into the perfect-bee loop.
+function M.spendable(bees, minP, minD, isPerfectFn)
   minP, minD = minP or 1, minD or 8
   local stock = M.pureStock(bees)
+  local perfP, perfD = 0, 0
+  if isPerfectFn then perfP, perfD = M.perfectCount(bees, isPerfectFn) end
   local princesses, drones = {}, {}
   for _, b in ipairs(bees) do
     local r = b.pure and stock[b.species]
+    local perfect = isPerfectFn and isPerfectFn(b.genotype)
     if b.role == "princess" then
-      if not b.pure or (r and r.princesses > minP) then princesses[#princesses + 1] = b end
+      local ok = not b.pure or (r and r.princesses > minP)
+      if ok and perfect then ok = perfP > minP end
+      if ok then princesses[#princesses + 1] = b end
     elseif b.role == "drone" then
-      if not b.pure or (r and r.drones > minD) then drones[#drones + 1] = b end
+      local ok = not b.pure or (r and r.drones > minD)
+      if ok and perfect then ok = perfD > minD end
+      if ok then drones[#drones + 1] = b end
     end
   end
   return princesses, drones

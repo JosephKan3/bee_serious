@@ -253,8 +253,8 @@ check("RESERVE: no species' only pure princess was used as the queen",
   job.princess and not (job.princess.pure and (job.princess.species == "Majestic"
     or job.princess.species == "Cultivated" or job.princess.species == "Common")),
   job.princess and (job.princess.species .. tostring(job.princess.pure)) or "nil")
-check("no spendable Cultivated-carrier princess -> SEED with the best princess (the perfect one)",
-  ctx.state.imprintSeedX == true and job.princess and job.princess.slot == 7,
+check("no spendable Cultivated-carrier princess -> SEED (the only perfect princess is reserve, so another)",
+  ctx.state.imprintSeedX == true and job.princess and job.princess.slot ~= 7,
   job.princess and tostring(job.princess.slot) or "nil")
 check("...crossed with a PURE Cultivated drone from its surplus (9 > reserve 8)",
   job.drone and job.drone.slot == 4 and job.drone.pure, job.drone and tostring(job.drone.slot) or "nil")
@@ -276,6 +276,18 @@ check("...and the drone carries the working trait's good allele",
   job.drone and job.drone.genotype and ((job.drone.genotype[ctx.state.workingTrait] or {}).active == "good"
     or (job.drone.genotype[ctx.state.workingTrait] or {}).inactive == "good"),
   job.drone and tostring(job.drone.species) or "nil")
+
+-- the perfect bank is a reserve: with ONE perfect princess, S2 must not
+-- queen her (T11 would flip back to the perfect-bee loop)
+perfectPen()
+chest[10] = bee("princess", "Noble", "Common", 1, BAD, BAD)              -- a plain spendable hybrid
+world, ctx = newRun()
+world.getAllReachableSpecies(ctx)
+trace = descendFrom(ctx, "Sel2")
+job = ctx.state.currentJob or {}
+check("perfect bank reserve: the only perfect princess is NOT used; another princess is",
+  job.princess and job.princess.slot ~= 7, job.princess and tostring(job.princess.slot) or "nil")
+check("...and the perfect bee is still banked afterwards", world.perfectBeeBanked(ctx) == true)
 
 -- a species with a perfect species-pure bee is skipped
 perfectPen()

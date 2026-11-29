@@ -837,7 +837,8 @@ local function combinePools(ctx)
   local traits = pbTraits(ctx)
   local recs = beeRecords(ctx, traits)
   local minP, minD = reserve(ctx)
-  local sp, sd = PBC.spendable(recs, minP, minD)
+  local sp, sd = PBC.spendable(recs, minP, minD,
+    function(g) return w.breeding.isPurebred(traits, g) end) -- the perfect bank is reserve too
   local spendable = {}
   for _, r in ipairs(sp) do spendable[r] = true end
   for _, r in ipairs(sd) do spendable[r] = true end
