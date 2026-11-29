@@ -130,7 +130,7 @@ return {
   -- to enable reserve gating in mutation mode; leave nil for the plain flow.
   genebank = {
     minPrincesses = 1,   -- purebred princesses kept per species (never spent)
-    minDrones = 8,       -- purebred drones kept per species (maintenance target)
+    minDrones = 16,      -- purebred drones kept per species: the 1/16 bank (user, 11-29)
     recoveryDrones = 2,  -- min drones to safely re-purify after spending a princess
 
     -- Naturally-spawning "spare" princesses used to breed WORKING princesses of

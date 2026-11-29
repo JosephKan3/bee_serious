@@ -10,8 +10,8 @@
     - the perfect-bee bank: perfect princesses / drones vs the giga-bank
       target (princess + genebank.perfectBankDrones, default 64) and the
       largest STACKABLE run (perfect drones with one identical genome)
-    - per species: status (TRAITMAX PURE / perfected / pure / carriers
-      only), pure princesses + drones, traitmax-pure princesses + drones,
+    - per species: status (TRAITMAX BANK / traitmaxing / pure bank /
+      building / carriers only), pure princesses + drones, traitmax-pure princesses + drones,
       hybrid carriers
     - every stack in cargo and storage, perfect ones flagged
 --]]

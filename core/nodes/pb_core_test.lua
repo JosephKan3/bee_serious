@@ -127,5 +127,39 @@ local ok, lp, ld = PB.lineBanked({ lb("princess", 1, "Noble", "Noble", "fast", "
   Tl, KEYS, 1, 64)
 check("lineBanked counts only identical line bees (64, not 84)", ok and lp == 1 and ld == 64)
 
+-- spread bank policy (user, 2026-11-29): bank = 1 pure princess + 16 pure drones
+local function st(t) return setmetatable(t, { __index = function() return 0 end }) end
+check("spreadClass: 1 traitmax princess + 16 traitmax drones -> done",
+  PB.spreadClass(st({ pureP = 1, freeP = 1, perfP = 1, pureD = 16, perfD = 16 }), 1, 16) == "done")
+check("spreadClass: a traitmax princess alone is not done (fills via upgrade)",
+  PB.spreadClass(st({ pureP = 1, freeP = 1, perfP = 1, pureD = 16, perfD = 2 }), 1, 16, true) == "upgrade")
+check("spreadClass: pure drones below 16 -> build first",
+  PB.spreadClass(st({ pureP = 1, freeP = 1, pureD = 5 }), 1, 16, true) == "build")
+check("spreadClass: a pure princess and no pure drone -> rebank",
+  PB.spreadClass(st({ pureP = 1, freeP = 1 }), 1, 16) == "rebank")
+check("spreadClass: the bank princess is breeding -> wait",
+  PB.spreadClass(st({ pureP = 1, freeP = 0, pureD = 3 }), 1, 16) == "wait")
+check("spreadClass: full pure bank, an allele missing -> imprint",
+  PB.spreadClass(st({ pureP = 1, freeP = 1, pureD = 20 }), 1, 16, false) == "imprint")
+
+local function rb(role, sp, other, n) return { role = role, species = sp, pure = (other == sp),
+  alleles = { [sp] = true, [other] = true }, size = n or 1, genotype = {}, where = "storage", slot = 1 } end
+local bank = rb("princess", "X", "X")
+local pool = { bank, rb("drone", "A", "A", 2), rb("drone", "B", "B", 1) }
+local j, why = PB.rebankJob(pool, "X", { A = "A", B = "B", spare = {} })
+check("rebankJob: no spare princess -> nil (the bank princess is never offered)", j == nil and why:find("spare"), why)
+local spare = rb("princess", "S", "T")
+pool[#pool + 1] = spare
+j = PB.rebankJob(pool, "X", { A = "A", B = "B", spare = { spare } })
+check("rebankJob: spare x pure A drone (seed the A princess)", j and j.princess == spare and j.drone.species == "A")
+local aP = rb("princess", "A", "A")
+j, why = PB.rebankJob(pool, "X", { A = "A", B = "B", spare = { aP } })
+check("rebankJob: B has only 1 pure drone -> keep it (nil)", j == nil and why:find("B"), why)
+pool[3].size = 3
+j = PB.rebankJob(pool, "X", { A = "A", B = "B", spare = { aP } })
+check("rebankJob: pure A princess x pure B drone (mutate)", j and j.princess == aP and j.drone.species == "B")
+j, why = PB.rebankJob(pool, "X", { spare = { aP } })
+check("rebankJob: no recipe -> nil", j == nil and why:find("recipe"), why)
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

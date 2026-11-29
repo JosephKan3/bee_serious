@@ -271,6 +271,7 @@ local function perfectPen()
 end
 
 perfectPen()
+chest[3] = bee("princess", "Cultivated", "Cultivated", 1, { 4, 40 }, { 4, 40 }) -- no good lifespan in the pure bank: imprint
 world, ctx = newRun()
 check("S2 entry: T11 sees the perfect bee banked", world.perfectBeeBanked(ctx) == true)
 trace = descendFrom(ctx, "Reach")
@@ -291,6 +292,7 @@ check("RESERVE: no species' bank princess is used",
 -- once a spendable Cultivated-carrier princess exists, she is preferred
 -- over the (higher-fitness) non-carrier and no seeding happens
 perfectPen()
+chest[3] = bee("princess", "Cultivated", "Cultivated", 1, { 4, 40 }, { 4, 40 }) -- no good lifespan in the pure bank: imprint
 chest[10] = bee("princess", "Cultivated", "Common", 1, GOOD, BAD)       -- V:Cultivated carrier
 world, ctx = newRun()
 world.getAllReachableSpecies(ctx)
@@ -402,6 +404,7 @@ check("upgrade: a good allele missing from every pure bee -> no upgrade (imprint
 
 -- Sel2 prefers a target that can be upgraded right now
 perfectPen()
+chest[3] = bee("princess", "Cultivated", "Cultivated", 1, { 4, 40 }, { 4, 40 }) -- no good lifespan in the pure bank: imprint
 chest[11] = bee("drone", "Majestic", "Majestic", 2, GOOD, GOOD)         -- perfect Majestic drone
 world, ctx = newRun()
 ctx.state.reachable = { Cultivated = true, Majestic = true }
@@ -409,9 +412,18 @@ world.selectNextTargetSpecies(ctx)
 check("Sel2: an upgradable target (Majestic) comes before Cultivated", ctx.state.currentSpreadTarget == "Majestic",
   tostring(ctx.state.currentSpreadTarget))
 
--- a species with a pure TRAITMAX princess is done and skipped
+-- DONE = a 1/16 TRAITMAX bank (user, 11-29): a traitmax princess alone is not done
 perfectPen()
 chest[3] = bee("princess", "Cultivated", "Cultivated", 1, GOOD, GOOD)    -- traitmax Cultivated princess
+chest[4] = bee("drone", "Cultivated", "Cultivated", 2, GOOD, GOOD)       -- only 2 traitmax drones (< minD 8)
+chest[12] = bee("drone", "Cultivated", "Cultivated", 9, { 4, 40 }, { 4, 40 }) -- plain pure drones
+world, ctx = newRun()
+check("traitmax princess + 2 traitmax drones: NOT done (needs minD traitmax drones)",
+  world._spreadStatus(ctx, "Cultivated") == "upgrade", tostring(world._spreadStatus(ctx, "Cultivated")))
+local tp = world._upgradePair(ctx, "Cultivated")
+check("...the traitmax princess takes a traitmax drone (not the plain stack)",
+  tp and tp.princess.slot == 3 and tp.drone.slot == 4)
+chest[4].size = 8                                                        -- 8 traitmax drones = minD
 world, ctx = newRun()
 world.getAllReachableSpecies(ctx)
 world.selectNextTargetSpecies(ctx)
@@ -429,11 +441,76 @@ chest[20] = bee("princess", "Industrious", "Industrious", 1, BAD, BAD)  -- 1P/0D
 world, ctx = newRun()
 ctx.state.reachable = { Industrious = true, Majestic = true }
 local smsg = world.selectNextTargetSpecies(ctx)
-check("Sel2 skips a drone-less target (Industrious) for one with drones (Majestic)",
-  ctx.state.currentSpreadTarget == "Majestic" and smsg:find("skipped") ~= nil, smsg)
+check("Sel2: a REBANK target with no recipe (Industrious) is blocked and goes after Majestic",
+  ctx.state.currentSpreadTarget == "Majestic" and smsg:find("Industrious=rebank") ~= nil
+  and smsg:find("no mutation recipe") ~= nil, smsg)
 ctx.state.reachable = { Industrious = true }
 world.selectNextTargetSpecies(ctx)
 check("...and falls back to it when it is the only target left", ctx.state.currentSpreadTarget == "Industrious")
+
+-- BUILD before spreading: a species below its 1/16 pure bank is built up
+-- first (bank princess x best pure drone) -- before any imprint / upgrade
+perfectPen()
+chest[2].size = 3                                                        -- Majestic 1P / 3D (< minD 8)
+chest[11] = bee("drone", "Cultivated", "Cultivated", 1, GOOD, GOOD)      -- Cultivated upgradable
+world, ctx = newRun()
+ctx.state.reachable = { Cultivated = true, Majestic = true }
+local bmsg = world.selectNextTargetSpecies(ctx)
+check("Sel2: BUILD (Majestic, 3 pure drones) comes before an upgrade (Cultivated)",
+  ctx.state.currentSpreadTarget == "Majestic" and bmsg:find("Majestic=build") ~= nil, bmsg)
+world.computeWorkingTrait(ctx)
+local bj = ctx.state.currentJob or {}
+check("build job: Majestic bank princess x a pure Majestic drone (pure x pure, counted as pending)",
+  bj.type == "imprint" and bj.kind == "build" and bj.upgrade == "Majestic" and bj.princess.slot == 1
+  and bj.drone.slot == 2, tostring(bj.kind))
+
+-- REBANK (pure princess, no pure drone): never breed the bank princess out
+local function rebankPen(graphParents)
+  perfectPen()
+  chest[6] = nil                                                          -- no spare princess yet
+  chest[20] = bee("princess", "Industrious", "Industrious", 1, BAD, BAD)  -- 1P / 0D
+  config.mutationGraph = { byResult = { Industrious = {
+    { princess = "Cultivated", drone = "Majestic", chance = 8, conditions = {} } } } }
+end
+local function rebankJob()
+  world, ctx = newRun()
+  ctx.state.reachable = { Industrious = true }
+  world.selectNextTargetSpecies(ctx)
+  local msg = world.computeWorkingTrait(ctx)
+  return ctx.state.currentJob or {}, msg
+end
+rebankPen()
+local rj, rmsg = rebankJob()
+check("rebank: no spare princess -> blocked (the bank princess is never used)",
+  rj.type == "blocked" and rmsg:find("spare princess") ~= nil, rmsg)
+rebankPen()
+chest[21] = bee("princess", "Common", "Noble", 1, BAD, BAD)              -- a spare hybrid princess
+rj, rmsg = rebankJob()
+check("rebank step 1: spare princess x pure Cultivated drone (seed the A parent princess)",
+  rj.type == "imprint" and rj.princess.slot == 21 and rj.drone.species == "Cultivated" and rj.drone.pure, rmsg)
+chest[21] = bee("princess", "Cultivated", "Noble", 1, BAD, BAD)          -- now a Cultivated carrier
+rj, rmsg = rebankJob()
+check("rebank step 2: the Cultivated carrier x pure Cultivated drone (make her a pure Cultivated)",
+  rj.princess and rj.princess.slot == 21 and rj.drone.species == "Cultivated", rmsg)
+chest[21] = bee("princess", "Cultivated", "Cultivated", 1, BAD, BAD)     -- a 2nd pure Cultivated (spare)
+rj, rmsg = rebankJob()
+check("rebank step 3: a pure Cultivated princess (one stays banked) x pure Majestic drone (A x B -> mutation)",
+  rj.princess and rj.princess.species == "Cultivated" and rj.princess.pure and rj.drone.species == "Majestic" and rj.drone.pure, rmsg)
+chest[2].size = 1                                                        -- Majestic down to 1 pure drone
+rj, rmsg = rebankJob()
+check("rebank: the B parent (Majestic) has 1 pure drone left -> REFILL it first (Majestic bank cross)",
+  rj.type == "imprint" and rj.upgrade == "Majestic" and rj.princess.slot == 1 and rj.drone.slot == 2, rmsg)
+chest[2].size = 12
+chest[21] = bee("princess", "Industrious", "Cultivated", 1, BAD, BAD)    -- the mutation: a carrier
+chest[22] = bee("drone", "Industrious", "Majestic", 2, BAD, BAD)
+rj, rmsg = rebankJob()
+check("rebank step 4: carrier princess x carrier drone (fix toward a pure Industrious drone)",
+  rj.princess and rj.princess.slot == 21 and rj.drone and rj.drone.slot == 22, rmsg)
+chest[22] = bee("drone", "Industrious", "Industrious", 1, BAD, BAD)      -- the first pure drone
+rj, rmsg = rebankJob()
+check("...the first pure Industrious drone -> BUILD: bank princess x that drone",
+  rj.kind == "build" and rj.princess.slot == 20 and rj.drone.slot == 22, rmsg)
+config.mutationGraph = nil
 
 -- =========================================== the user's banking policy
 config.genebank.perfectBankDrones = nil -- default: the 64-drone "giga bank"
@@ -517,13 +594,17 @@ config.mutationGraph = nil
 -- bank report: per-species pure / traitmax-pure status + the perfect bank
 perfectPen()
 chest[16] = bee("princess", "Cultivated", "Cultivated", 1, GOOD, GOOD)   -- traitmax-pure Cultivated
-chest[17] = bee("drone", "Cultivated", "Cultivated", 2, GOOD, GOOD)
+chest[17] = bee("drone", "Cultivated", "Cultivated", 8, GOOD, GOOD)
 world, ctx = newRun()
 local text, summary = RW.bankReport(ctx)
 print("   " .. summary)
-check("bank report: a species-pure perfect princess + drone -> TRAITMAX PURE",
-  text:find("Cultivated%s+TRAITMAX PURE") ~= nil)
-check("bank report: Majestic with only its pure line -> pure", text:find("Majestic%s+pure ") ~= nil)
+check("bank report: traitmax princess + minD traitmax drones -> TRAITMAX BANK",
+  text:find("Cultivated%s+TRAITMAX BANK") ~= nil)
+check("bank report: Majestic 1P / 12D (>= minD 8) -> pure bank", text:find("Majestic%s+pure bank") ~= nil)
+chest[17].size = 2
+world, ctx = newRun()
+text = RW.bankReport(ctx)
+check("bank report: only 2 traitmax drones -> traitmaxing", text:find("Cultivated%s+traitmaxing") ~= nil)
 check("bank report: the giga bank (one identical stack) line vs 1/8",
   text:find("giga bank %(ONE identical stack%): line 1P / 12D of 1 / 8  %-> GIGA BANKED") ~= nil)
 check("bank report: the line genome is spelled out", text:find("line genome %(homozygous target%): species=Noble") ~= nil)

@@ -238,6 +238,182 @@ function M.droneTriage(b, info)
   return "junk"
 end
 
+-- ------------------------------------------------- SPREAD BANK POLICY
+-- (user, 2026-11-29) A species BANK is minP pure princess + minD (16) pure
+-- drones, kept at all times so the species can be rebuilt. The spread only
+-- works a species with a full pure bank; anything below is BUILT UP first.
+-- A species is DONE with a TRAITMAX bank: minP traitmax pure princesses +
+-- minD traitmax pure drones.
+
+-- copies of species sp in a bee's species chromosome (0, 1 or 2)
+function M.speciesCopies(b, sp)
+  if b.pure then return b.species == sp and 2 or 0 end
+  return (b.alleles or {})[sp] and 1 or 0
+end
+
+-- X's stock over records. pendingP = X's pure princesses queened in grow /
+-- bank crosses (an apiary isn't in the records; they come back pure X).
+function M.speciesBank(bees, X, isPerfectFn, pendingP)
+  local s = { pureP = pendingP or 0, freeP = 0, perfP = 0, pureD = 0, perfD = 0, carrierP = 0, carrierD = 0 }
+  for _, b in ipairs(bees) do
+    local n = b.size or 1
+    if b.pure and b.species == X then
+      local perfect = isPerfectFn ~= nil and isPerfectFn(b.genotype)
+      if b.role == "princess" then
+        s.pureP = s.pureP + n
+        if b.where ~= "apiary" then s.freeP = s.freeP + n end
+        if perfect then s.perfP = s.perfP + n end
+      elseif b.role == "drone" then
+        s.pureD = s.pureD + n
+        if perfect then s.perfD = s.perfD + n end
+      end
+    elseif not b.pure and (b.alleles or {})[X] then
+      if b.role == "princess" then s.carrierP = s.carrierP + n else s.carrierD = s.carrierD + n end
+    end
+  end
+  return s
+end
+
+-- what the spread does with X next (first match wins):
+--   done     traitmax bank complete (minP traitmax princesses + minD traitmax drones)
+--   seed     no pure princess at all (the old imprint / seed path)
+--   wait     its pure princess is breeding in an apiary
+--   rebank   a pure princess but NO pure drone: breed X again from its
+--            mutation parents with a spare princess (M.rebankJob)
+--   build    pure drones below minD: bank princess x best pure X drone
+--   upgrade  full pure bank and the pure drones carry every good allele:
+--            bank princess x best pure X drone, until the traitmax bank is full
+--   imprint  full pure bank, an allele missing: bring it in from other species
+function M.spreadClass(s, minP, minD, covered)
+  minP, minD = minP or 1, minD or 16
+  if s.perfP >= minP and s.perfD >= minD then return "done" end
+  if s.pureP < minP then return "seed" end
+  if s.freeP < 1 then return "wait" end
+  if s.pureD < 1 then return "rebank" end
+  if s.pureD < minD then return "build" end
+  if covered then return "upgrade" end
+  return "imprint"
+end
+M.SPREAD_ORDER = { build = 1, rebank = 2, upgrade = 3, imprint = 4, seed = 5 }
+
+-- the BANK CROSS for X: a free pure X princess (a traitmax one first) x the
+-- best pure X drone by score(b) (callers add a big bonus for traitmax).
+-- Pure x pure: every offspring is pure X, so the bank is never at risk.
+-- A traitmax princess takes a traitmax drone whenever one exists (user:
+-- a banked pure traitmax princess is bred only with pure traitmax).
+function M.bankCross(bees, X, isPerfectFn, score)
+  local princess, pPerfect, drone, best, perfDrone, perfBest
+  for _, b in ipairs(bees) do
+    if b.pure and b.species == X and b.where ~= "apiary" then
+      local perfect = isPerfectFn ~= nil and isPerfectFn(b.genotype)
+      if b.role == "princess" then
+        if not princess or (perfect and not pPerfect) then princess, pPerfect = b, perfect end
+      elseif b.role == "drone" then
+        local sc = score(b)
+        if not best or sc > best then drone, best = b, sc end
+        if perfect and (not perfBest or sc > perfBest) then perfDrone, perfBest = b, sc end
+      end
+    end
+  end
+  if pPerfect and perfDrone then drone = perfDrone end
+  if princess and drone then return { princess = princess, drone = drone } end
+  return nil
+end
+
+-- REBANK X (a pure princess, no pure drone; user, 2026-11-29): never breed
+-- the lone bank princess out. Instead, with a SPARE princess:
+--   1. carriers of X exist      -> cross them (offspring ~25% pure X; the
+--                                  first pure X drone moves X to "build")
+--   2. no carrier, a princess of parent A -> make her a proper A princess
+--                                  (x pure A drone), then A x B drones until
+--                                  the mutation gives X carriers
+--   3. no A princess            -> spare princess x pure A drone
+-- Parent drones may dip below the bank (the spread's build step refills
+-- them: traitmax princess x traitmax drone) but never below keep (1).
+-- opts = { A=, B= (oriented recipe: A = princess = allele1), spare = { princess
+--          records that may be spent }, score = fn(drone) -> number, keep = n,
+--          canSpend = fn(drone) -> bool (e.g. the giga line only beyond 64) }
+-- Returns { princess=, drone=, kind= } or nil, why, refill: refill = the
+-- parent species whose pure drones ran short (the caller REFILLS it with
+-- its own bank cross, e.g. traitmax princess x traitmax drone).
+function M.rebankJob(bees, X, opts)
+  local A, B, keep = opts.A, opts.B, opts.keep or 1
+  local score = opts.score or function() return 0 end
+  local pureD = {}
+  for _, b in ipairs(bees) do
+    if b.role == "drone" and b.pure then pureD[b.species] = (pureD[b.species] or 0) + (b.size or 1) end
+  end
+  local function bestDrone(want)
+    local best, bs
+    for _, b in ipairs(bees) do
+      if b.role == "drone" and b.where ~= "apiary" and want(b) then
+        local sc = score(b)
+        if not best or sc > bs then best, bs = b, sc end
+      end
+    end
+    return best
+  end
+  local canSpend = opts.canSpend or function() return true end
+  local function pureDroneOf(sp)
+    if not sp or (pureD[sp] or 0) <= keep then return nil end
+    return bestDrone(function(b) return b.pure and b.species == sp and canSpend(b) end)
+  end
+  local function princessWith(sp, minCopies)
+    local best, bc
+    for _, p in ipairs(opts.spare or {}) do
+      local c = M.speciesCopies(p, sp)
+      if c >= (minCopies or 1) and (not best or c > bc) then best, bc = p, c end
+    end
+    return best, bc
+  end
+  local function anySpare(avoid)
+    -- a spare princess carrying none of X / A (keeps carriers for later)
+    local fallback
+    for _, p in ipairs(opts.spare or {}) do
+      if M.speciesCopies(p, X) == 0 and M.speciesCopies(p, avoid or "") == 0 then return p end
+      fallback = fallback or p
+    end
+    return fallback
+  end
+  local function job(p, d, kind)
+    if p and d then return { princess = p, drone = d, kind = kind } end
+    return nil
+  end
+  -- 1. X carriers
+  local xP = princessWith(X, 1)
+  local xD = bestDrone(function(b) return not b.pure and (b.alleles or {})[X] end)
+  if xP and xD then return job(xP, xD, "rebank fix " .. X .. " carriers") end
+  if xP then
+    -- more X carriers on the drone side: her offspring drones carry X
+    local d = pureDroneOf(B) or pureDroneOf(A)
+    if d then return job(xP, d, "rebank X-carrier drones") end
+    return nil, "an X-carrier princess but no spendable pure " .. tostring(B) .. "/" .. tostring(A) .. " drone", B
+  end
+  if xD then
+    local p = anySpare(A)
+    if p then return job(p, xD, "rebank X-carrier princess") end
+    return nil, "no spare princess (for the X-carrier drone)"
+  end
+  if not (A and B) then return nil, "no mutation recipe for " .. tostring(X) end
+  -- 2. a princess of parent A: purify, then mutate with B
+  local aP, aC = princessWith(A, 1)
+  if aP and aC < 2 then
+    local d = pureDroneOf(A)
+    if d then return job(aP, d, "rebank make a pure " .. A .. " princess") end
+  end
+  if aP then
+    local d = pureDroneOf(B)
+    if d then return job(aP, d, "rebank mutate " .. A .. " x " .. B .. " -> " .. X) end
+    return nil, "no spendable pure " .. B .. " drone (keeps " .. keep .. ")", B
+  end
+  -- 3. seed an A princess from a spare one
+  local p = anySpare(A)
+  if not p then return nil, "no spare princess (spawn more Meadows princesses)" end
+  local d = pureDroneOf(A)
+  if not d then return nil, "no spendable pure " .. A .. " drone (keeps " .. keep .. ")", A end
+  return job(p, d, "rebank seed a " .. A .. " princess")
+end
+
 -- one line per princess saying why she is or isn't spendable, for the log
 -- when a loop finds none ("no spendable princess" alone hid the cause)
 function M.explainPrincesses(bees, minP, minD, isPerfectFn)

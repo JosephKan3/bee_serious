@@ -231,8 +231,16 @@ flowchart TB
   %% the plain pure bank princess x the best pure X drone (perfect first), once
   %% the pure X drones cover every good allele -- pure x pure, so she returns pure
   %% (user rule: a pure can always be bred with a pure / pure traitmax drone).
-  q1 -->|"upgradable"| up["UPGRADE: bank princess x best pure X drone"]
+  %% 2026-11-29 (user bank policy): a BANK is 1 pure princess + 16 pure
+  %% drones (minDrones 16). Sel2 classes every target (pb_core.spreadClass)
+  %% and works BUILD > REBANK > UPGRADE > IMPRINT > SEED; blocked ones last.
+  %% DONE = a 1/16 TRAITMAX bank (traitmax princess + 16 traitmax drones).
+  %% Spreading (upgrade / imprint) only touches species with a full pure bank.
+  q1 -->|"build: pure drones < 16"| up["BANK CROSS: bank princess x best pure X drone (traitmax first; pure x pure)"]
+  q1 -->|"upgrade: full pure bank, alleles covered"| up
+  q1 -->|"rebank: pure princess, 0 pure drones"| rb["REBANK with a SPARE princess: X carriers -> fix; else make an A princess (spare x pure A drone, purify) -> A x pure B drone until mutation. Parent drones may dip (>= 1 kept); BUILD refills them"]
   up --> Enq2
+  rb --> Enq2
   S2 --> Enq2["enqueueBreedingJob()"]
   Enq2 --> Chk2{"targetSpeciesBanked() — sufficient perfected target bees?"}
   Chk2 -->|yes| Cross2["crossbreedPerfectOntoTarget() → bank perfected species"]

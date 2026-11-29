@@ -1347,57 +1347,62 @@ function M.getAllReachableSpecies(ctx)
     #gone > 0 and (" (NO bees left of: " .. table.concat(gone, ",") .. ")") or "")
 end
 
--- Sel2: first target (by name) with no perfect species-pure bee yet
+-- Sel2 (user bank policy, 2026-11-29): every spread target gets a class
+-- (pb_core.spreadClass): done / wait / build / rebank / upgrade / imprint /
+-- seed. Work order: BUILD a species below its 1/16 pure bank first, then
+-- REBANK one with no pure drone, then spread traitmax onto banked ones
+-- (upgrade, imprint), then seed. A species is DONE with a 1/16 TRAITMAX
+-- bank. A target whose job is blocked (no spare princess, no recipe) or a
+-- seed target with no X drone goes last, so it never stalls the others.
 function M.selectNextTargetSpecies(ctx)
   bump(ctx, "selectNextTargetSpecies")
-  local Combine = require("core.nodes.s2_combine_core")
   local targets = {}
   for sp in pairs(ctx.state.reachable or {}) do targets[#targets + 1] = sp end
   table.sort(targets)
-  -- perfected = a pure bee of the species homozygous good on every
-  -- coverable trait (exactly Combine.isDone), read from the cached records
   local traits = pbTraits(ctx)
-  -- DONE = the species has a pure TRAITMAX PRINCESS: the user's policy
-  -- replaces the bank princess with a pure traitmaxxed one. A perfect drone
-  -- alone is not done: q1 then UPGRADES the bank princess with it.
-  local done, hasDrone = {}, {}
+  local hasDrone = {}
   for _, r in ipairs(beeRecords(ctx, traits)) do
-    if r.pure and r.role == "princess" and w_isPerfect(ctx, traits, r.genotype) then done[r.species] = true end
     if r.role == "drone" then
       for a in pairs(r.alleles or { [r.species] = true }) do hasDrone[a] = true end
     end
   end
   ctx.state.spreadBanked = ctx.state.spreadBanked or {}
-  -- prefer a target with at least one drone carrying it: imprinting needs
-  -- an X drone, and a species with only its bank princess (in-game:
-  -- Industrious, 1P/0D) blocked every round while Machinist, Majestic,
-  -- Meadows and Noble waited behind it
-  -- order: a target that can be UPGRADED right now (its bank princess is
-  -- free and its pure drones cover every good allele), then one with any
-  -- drone carrying it, then anything left (in-game Sel2 kept choosing
-  -- Cultivated while its princess was queened mid-upgrade, and the rounds
-  -- blocked while Imperial/Machinist/Meadows/Unweary could be upgraded)
-  local pick, upgradable, fallback, left, skipped = nil, nil, nil, 0, {}
-  local full, usable
+  local pick, pickRank, left, notes, waits = nil, nil, 0, {}, {}
   for _, sp in ipairs(targets) do
-    if done[sp] then
+    local class = M._spreadStatus(ctx, sp)
+    if class == "done" then
       ctx.state.spreadBanked[sp] = true
+    elseif class == "wait" then
+      left = left + 1
+      waits[#waits + 1] = sp
     else
       left = left + 1
-      fallback = fallback or sp
-      if not upgradable and M._upgradePair(ctx, sp) then upgradable = sp end
-      if hasDrone[sp] then pick = pick or sp else skipped[#skipped + 1] = sp end
+      local rank = PBC.SPREAD_ORDER[class] or 9
+      local blocked
+      if class == "rebank" then
+        local job = M._spreadJob(ctx, sp)
+        if not job or job.type == "blocked" then blocked = job and job.need or "blocked" end
+      elseif class == "seed" and not hasDrone[sp] then
+        blocked = "no drones"
+      end
+      if blocked then rank = rank + 10 end
+      notes[#notes + 1] = sp .. "=" .. tostring(class) .. (blocked and ("(" .. blocked .. ")") or "")
+      if not pickRank or rank < pickRank then pick, pickRank = sp, rank end
     end
   end
-  pick = upgradable or pick or fallback
   ctx.state.currentSpreadTarget = pick
-  if not pick then return "spread_complete (" .. #targets .. " species perfected)" end
+  local tail = (#notes > 0 and (" [" .. table.concat(notes, ", ") .. "]") or "")
+    .. (#waits > 0 and (" waiting: " .. table.concat(waits, ",")) or "")
+  if not pick then
+    if left > 0 then return "spread: every remaining target is breeding" .. tail end
+    return "spread_complete (" .. #targets .. " species have a 1/16 traitmax bank)"
+  end
   ctx.state.combineOpts = combineOpts(ctx, pick)
-  full, usable = combinePools(ctx, pick)
+  local full, usable = combinePools(ctx, pick)
   ctx.state.combinePoolFull = full
   ctx.state.combinePool = usable -- q2-q5 select ONLY from spendable bees
   return string.format("spread target: %s (%d remaining, pool %d spendable / %d)%s", pick, left,
-    #usable, #full, #skipped > 0 and (" -- skipped (no drones): " .. table.concat(skipped, ", ")) or "")
+    #usable, #full, tail)
 end
 
 -- q1: stage over ALL bees (a reserve X-pure bee still shows how far X got)
@@ -1416,36 +1421,113 @@ local function goodCount(r, traits)
   end
   return score
 end
-function M._upgradePair(ctx, X)
+-- drone quality for the bank cross / rebank: traitmax first, then good
+-- alleles; a LINE drone (the giga bank's one genome) beats other traitmax
+-- drones so line x line stays one identical stack
+local function droneScore(ctx, traits, isLine)
+  return function(b)
+    return goodCount(b, traits) + (w_isPerfect(ctx, traits, b.genotype) and 100 or 0)
+      + ((isLine and b.gene and isLine(b)) and 50 or 0)
+  end
+end
+
+-- X's bank class (pb_core.spreadClass) + its stock
+function M._spreadStatus(ctx, X)
   if not X then return nil end
   local traits = pbTraits(ctx)
   if #traits == 0 then return nil end
-  local princess, drone, best = nil, nil, nil
-  local covered = {} -- trait -> some pure X DRONE has a good allele
-  for _, r in ipairs(beeRecords(ctx, traits)) do
+  local recs = beeRecords(ctx, traits)
+  local isPerfect = function(g) return w_isPerfect(ctx, traits, g) end
+  local pending = 0
+  for _, sp in pairs(ctx.state.pendingGrowQueens or {}) do if sp == X then pending = pending + 1 end end
+  local s = PBC.speciesBank(recs, X, isPerfect, pending)
+  local minP, minD = reserve(ctx)
+  -- covered: X's free pure bees (drones + a free princess) together carry a
+  -- good allele on every trait, so pure x pure crosses can reach traitmax
+  -- without other species
+  local covered = {}
+  for _, r in ipairs(recs) do
     if r.pure and r.species == X and r.where ~= "apiary" then
-      local perfect = w_isPerfect(ctx, traits, r.genotype)
-      if r.role == "drone" then
-        for _, t in ipairs(traits) do
-          local gt = r.genotype[t]
-          if gt and (gt.active == "good" or gt.inactive == "good") then covered[t] = true end
-        end
-      end
-      if r.role == "princess" then
-        if perfect then return nil end -- already traitmax: nothing to upgrade
-        princess = princess or r
-      else
-        local score = goodCount(r, traits) + (perfect and 100 or 0)
-        if score > 0 and (not best or score > best) then drone, best = r, score end
+      for _, t in ipairs(traits) do
+        local gt = r.genotype[t]
+        if gt and (gt.active == "good" or gt.inactive == "good") then covered[t] = true end
       end
     end
   end
-  -- start only when the pure X DRONES together carry every good allele (a
-  -- homozygous good princess needs a good copy from the drone side): pure x
-  -- pure can then combine them; anything missing is the imprint path's job
-  -- (it introduces alleles from other species)
-  for _, t in ipairs(traits) do if not covered[t] then return nil end end
-  if princess and drone then return { princess = princess, drone = drone } end
+  local all = true
+  for _, t in ipairs(traits) do if not covered[t] then all = false end end
+  return PBC.spreadClass(s, minP, minD, all), s
+end
+
+-- the mutation recipe to breed X again: A (princess, allele1) x B (drone).
+-- Prefers parents with pure drones to spend, no special conditions, then
+-- the best chance. nil if X has no recipe (in-game: Enderium).
+local function rebankRecipe(ctx, X, recs)
+  local w = ctx.world
+  local graph = w.config.mutationGraph
+  local list = graph and graph.byResult and graph.byResult[X]
+  if not list then return nil end
+  local pureD = {}
+  for _, r in ipairs(recs) do
+    if r.role == "drone" and r.pure then pureD[r.species] = (pureD[r.species] or 0) + (r.size or 1) end
+  end
+  local best, bs
+  for _, m in ipairs(list) do
+    local conds = m.conditions or {}
+    local ok = #conds == 0 or (w.legacy.gateSpecialConditions and w.legacy.gateSpecialConditions(w.config, conds, X))
+    if ok then
+      local sc = ((pureD[m.princess] or 0) > 1 and 1000 or 0) + ((pureD[m.drone] or 0) > 1 and 1000 or 0)
+        + (#conds == 0 and 100 or 0) + (m.chance or 0)
+      if not best or sc > bs then best, bs = m, sc end
+    end
+  end
+  return best
+end
+
+-- the spread's next breeding job for X: the BANK CROSS (build / upgrade)
+-- or a REBANK step; nil for imprint / seed (the q2-q5 path) and done
+function M._spreadJob(ctx, X)
+  local class, s = M._spreadStatus(ctx, X)
+  if class ~= "build" and class ~= "upgrade" and class ~= "rebank" then return nil, class, s end
+  local traits = pbTraits(ctx)
+  local recs = beeRecords(ctx, traits)
+  local isPerfect = function(g) return w_isPerfect(ctx, traits, g) end
+  local _, _, isLine = lineOf(ctx, recs, traits)
+  local score = droneScore(ctx, traits, isLine)
+  if class ~= "rebank" then
+    local pair = PBC.bankCross(recs, X, isPerfect, score)
+    if not pair then return { type = "blocked", need = class .. " " .. X .. ": no pair" }, class, s end
+    return { type = "imprint", princess = pair.princess, drone = pair.drone, score = 0,
+             kind = class, upgrade = X }, class, s
+  end
+  local minP, minD, bankD = reserve(ctx)
+  local spare = PBC.spendable(recs, minP, minD, isPerfect, { perfectMinD = bankD, bankFn = isLine })
+  local m = rebankRecipe(ctx, X, recs)
+  -- the giga bank is its own reserve: a line drone only beyond bankD (in-game
+  -- the first rebank step took a Diligent drone from the 64-drone line)
+  local lineD = 0
+  for _, r in ipairs(recs) do if r.role == "drone" and isLine(r) then lineD = lineD + (r.size or 1) end end
+  local canSpend = function(b) return not isLine(b) or lineD > bankD end
+  local j, why, refill = PBC.rebankJob(recs, X, { A = m and m.princess, B = m and m.drone, spare = spare,
+                                                  score = score, keep = 1, canSpend = canSpend })
+  if not j and refill then
+    -- REFILL the parent (user: "as the bank dips below 16 ... refill them by
+    -- breeding traitmaxxed drones with their traitmaxxed princess"): its own
+    -- bank cross, pure x pure (for the giga line: line x line)
+    local pair = PBC.bankCross(recs, refill, isPerfect, score)
+    if pair then
+      return { type = "imprint", princess = pair.princess, drone = pair.drone, score = 0,
+               kind = "rebank refill " .. refill .. " drones", upgrade = refill }, class, s
+    end
+  end
+  if not j then return { type = "blocked", need = "rebank " .. X .. ": " .. tostring(why) }, class, s end
+  return { type = "imprint", princess = j.princess, drone = j.drone, score = 0, kind = j.kind }, class, s
+end
+
+-- kept for the tests / log: the bank-cross pair when X is build / upgrade
+function M._upgradePair(ctx, X)
+  local job = M._spreadJob(ctx, X)
+  if job and job.type == "imprint" and job.upgrade then return { princess = job.princess, drone = job.drone } end
   return nil
 end
 
@@ -1459,22 +1541,31 @@ function M.computeWorkingTrait(ctx)
   ctx.state.combinePoolFull, ctx.state.combinePool = nil, nil -- free Sel2's copy first
   local full, usable = combinePools(ctx, ctx.state.currentSpreadTarget)
   ctx.state.combinePoolFull, ctx.state.combinePool = full, usable
-  -- UPGRADE (user rule: a pure princess can always be bred with a pure
-  -- traitmax drone): once the target has a perfect pure drone, breed its
-  -- plain pure bank princess with the best one. Both parents are pure X,
-  -- so the princess always comes back pure X (the bank is never at risk)
-  -- and each round moves her toward traitmax. Needs no spare princess.
-  local up = M._upgradePair(ctx, ctx.state.currentSpreadTarget)
-  if up then
+  -- BANK CROSS / REBANK (user bank policy, 2026-11-29): build X to its
+  -- 1/16 pure bank, breed it again when it has no pure drone, and fill the
+  -- 1/16 traitmax bank with pure x pure crosses. Only an X with a full
+  -- pure bank and a missing allele takes the imprint path below.
+  local X = ctx.state.currentSpreadTarget
+  local job, class = M._spreadJob(ctx, X)
+  if class == "done" or class == "wait" then
     ctx.state.workingTrait, ctx.state.workingIndex, ctx.state.combineStage = nil, nil, nil
-    ctx.state.currentJob = { type = "imprint", princess = up.princess, drone = up.drone, score = 0,
-                             kind = "upgrade", upgrade = ctx.state.currentSpreadTarget }
-    return string.format("upgrade %s: bank princess %s s%d x perfect pure drone %s s%d",
-      tostring(ctx.state.currentSpreadTarget), up.princess.where, up.princess.slot, up.drone.where, up.drone.slot)
+    ctx.state.currentJob = { type = "blocked", need = tostring(X) .. " is " .. tostring(class) }
+    return "spread " .. tostring(X) .. ": " .. tostring(class)
+  end
+  if job then
+    ctx.state.workingTrait, ctx.state.workingIndex, ctx.state.combineStage = nil, nil, nil
+    ctx.state.currentJob = job
+    if job.type == "blocked" then return "spread " .. tostring(X) .. " (" .. class .. "): blocked: " .. job.need end
+    return string.format("%s %s (%s): princess %s %s s%d x drone %s %s s%d", class, tostring(X), job.kind,
+      tostring(job.princess.species), job.princess.where, job.princess.slot,
+      tostring(job.drone.species), job.drone.where, job.drone.slot)
   end
   local trait, working, stage = Combine.workingTrait(ctx.state.combinePoolFull or {}, ctx.state.combineOpts)
   ctx.state.workingTrait, ctx.state.workingIndex, ctx.state.combineStage = trait, working, stage
-  if not trait then return "combine already done for " .. tostring(ctx.state.currentSpreadTarget) end
+  if not trait then
+    ctx.state.currentJob = nil
+    return "combine already done for " .. tostring(ctx.state.currentSpreadTarget)
+  end
   return string.format("working trait: %s (stage %d/%d)", trait, stage, #ctx.state.combineOpts.traitOrder)
 end
 
@@ -1546,13 +1637,11 @@ function M.selectHomozygizeDrone(ctx)
   return imprintJob(ctx, d, "homozygize " .. tostring(ctx.state.workingTrait))
 end
 
--- Chk2: a perfect species-pure X bee exists (cargo + storage)
+-- Chk2: X has its 1/16 TRAITMAX bank (pb_core.spreadClass "done")
 function M.targetSpeciesBanked(ctx)
-  local Combine = require("core.nodes.s2_combine_core")
   local target = ctx.state.currentSpreadTarget
   if not target then return false end
-  local full = combinePools(ctx, target)
-  return Combine.isDone(full, ctx.state.combineOpts or combineOpts(ctx, target))
+  return M._spreadStatus(ctx, target) == "done"
 end
 
 -- Cross2: X is perfected. Its perfect bee is already in cargo/storage (the
@@ -1564,7 +1653,7 @@ function M.crossbreedPerfectOntoTarget(ctx)
   if not target then return "cross2_no_target" end
   ctx.state.spreadBanked = ctx.state.spreadBanked or {}
   ctx.state.spreadBanked[target] = true
-  return "perfected " .. target .. " (perfect species-pure bee banked)"
+  return "perfected " .. target .. " (1/16 traitmax bank)"
 end
 
 -- --------------------------------------------------------------------- --
@@ -1572,9 +1661,11 @@ end
 -- summary for the run log). From cargo + the storage cache: no chest reads.
 -- Per species: pure princesses/drones, traitmax-pure ones (species-pure AND
 -- homozygous good on every coverable trait), carriers, and a status:
---   TRAITMAX PURE  a species-pure perfect princess AND drone exist
---   perfected      some species-pure perfect bee exists (princess or drone)
---   pure           >= 1 pure princess (the climb's bank)
+--   TRAITMAX BANK  the 1/16 traitmax bank: minP traitmax pure princesses +
+--                  minD traitmax pure drones (the spread's "done")
+--   traitmaxing    some traitmax pure bee, the traitmax bank not full yet
+--   pure bank      the 1/16 pure bank (minP pure princesses + minD pure drones)
+--   building       a pure princess, pure drones below minD
 --   carriers only  only hybrids carry it
 -- Plus the perfect-bee bank (princess + perfectBankDrones) and its largest
 -- STACKABLE run (perfect drones with one identical visible genome).
@@ -1649,9 +1740,10 @@ function M.bankReport(ctx, emit)
   for _, name in ipairs(names) do
     local x = sp[name]
     local status
-    if x.tP >= 1 and x.tD >= 1 then status = "TRAITMAX PURE"
-    elseif x.tP + x.tD >= 1 then status = "perfected"
-    elseif x.pP >= 1 then status = "pure"
+    if x.tP >= minP and x.tD >= minD then status = "TRAITMAX BANK"
+    elseif x.tP + x.tD >= 1 then status = "traitmaxing"
+    elseif x.pP >= minP and x.pD >= minD then status = "pure bank"
+    elseif x.pP >= 1 then status = "building"
     else status = "carriers only" end
     counts[status] = (counts[status] or 0) + 1
     emit(string.format("%-16s %-14s %8d %8d %9d %9d %5dP/%dD", name, status, x.pP, x.pD,
@@ -1671,9 +1763,9 @@ function M.bankReport(ctx, emit)
       r.slot, r.role, tostring(r.species), tostring(other), r.size,
       isLine(r) and "  LINE" or (isPerfect(r.genotype) and "  PERFECT" or "")))
   end
-  local summary = string.format("[bank] line %dP/%dD of %d/%d (%s); perfect %dP/%dD; species: %d traitmax-pure, %d perfected, %d pure, %d carriers-only",
-    lineP, lineD, minP, bankD, giga and "GIGA BANKED" or "building", perfP, perfD,
-    counts["TRAITMAX PURE"] or 0, counts.perfected or 0, counts.pure or 0,
+  local summary = string.format("[bank] line %dP/%dD of %d/%d (%s); perfect %dP/%dD; species (bank %d/%d): %d traitmax bank, %d traitmaxing, %d pure bank, %d building, %d carriers-only",
+    lineP, lineD, minP, bankD, giga and "GIGA BANKED" or "building", perfP, perfD, minP, minD,
+    counts["TRAITMAX BANK"] or 0, counts.traitmaxing or 0, counts["pure bank"] or 0, counts.building or 0,
     counts["carriers only"] or 0)
   if collected then return table.concat(collected, "\n"), summary end
   return true, summary
