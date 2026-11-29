@@ -303,6 +303,20 @@ check("PB with the bank met: the only perfect princess stays out of the apiary",
   job.princess == nil or job.princess.slot ~= 7, job.princess and tostring(job.princess.slot) or "nil")
 check("...so T11 still sees the perfect bee banked", world.perfectBeeBanked(ctx) == true)
 
+-- q1 sees bees harvested by Visit2 (Sel2's pool predates the harvest)
+perfectPen()
+world, ctx = newRun()
+world.getAllReachableSpecies(ctx)
+world.selectNextTargetSpecies(ctx)
+local before = #ctx.state.combinePool
+cargo[12] = bee("princess", "Cultivated", "Common", 1, GOOD, BAD) -- "harvested" offspring
+world.computeWorkingTrait(ctx)
+check("q1 rebuilds the pool after the harvest (the fresh princess is a candidate)",
+  #ctx.state.combinePool == before + 1, before .. " -> " .. #ctx.state.combinePool)
+world.selectImprintPrincess(ctx)
+check("...and q2 can pick her", ctx.state.imprintPrincess and ctx.state.imprintPrincess._rec.slot == 12,
+  ctx.state.imprintPrincess and tostring(ctx.state.imprintPrincess._rec.slot) or "nil")
+
 -- a species with a perfect species-pure bee is skipped
 perfectPen()
 chest[11] = bee("drone", "Cultivated", "Cultivated", 1, GOOD, GOOD)      -- perfect Cultivated-pure

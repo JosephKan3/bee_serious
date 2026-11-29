@@ -913,6 +913,12 @@ end
 function M.computeWorkingTrait(ctx)
   bump(ctx, "computeWorkingTrait")
   local Combine = require("core.nodes.s2_combine_core")
+  -- rebuild the pools AFTER Visit2: Sel2 built them before the harvest, so
+  -- the offspring princess just collected here was missing and q2 reported
+  -- "no spendable princess" with one sitting in cargo (in-game, 4 of 16)
+  readCargo(ctx)
+  local full, usable = combinePools(ctx)
+  ctx.state.combinePoolFull, ctx.state.combinePool = full, usable
   local trait, working, stage = Combine.workingTrait(ctx.state.combinePoolFull or {}, ctx.state.combineOpts)
   ctx.state.workingTrait, ctx.state.workingIndex, ctx.state.combineStage = trait, working, stage
   if not trait then return "combine already done for " .. tostring(ctx.state.currentSpreadTarget) end

@@ -342,6 +342,20 @@ procedure".
     `[s2-diag]` with every princess and why she is locked (species
     reserve, perfect-bank reserve, or spendable).
 
+35. **First fully remote run (agentd, no GUI) verified fixes #33/#34; the
+    "no spendable princess" mystery was a stale pool. FIXED.** `penstate
+    load perfect` + `mc/run cycle 8` queued from the host: all 16 descents
+    stayed in the spread loop (no flip back to PB), 12 imprint loads, and
+    Cultivated reached stage 1/2 (a Cultivated-pure bee with fertility
+    fixed). The 4 blocked descents each logged `[s2-diag]` with a
+    SPENDABLE hybrid princess in cargo, the offspring just harvested at that
+    site. Sel2 builds the pools before Visit2 harvests, so q2 chose from
+    a pool that didn't have her yet. q1 now rebuilds the pools after the
+    harvest. The princess economy itself is tight but working: 6 species
+    reserves + the perfect reserve are locked, and 1-2 hybrid princesses
+    circulate between the two apiaries (Forestry returns one princess per
+    queen, never more).
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:
