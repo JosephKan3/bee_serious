@@ -98,6 +98,10 @@ local function readCargo(ctx)
     end
   end
   ctx.state.cargo = cargo
+  -- generation counter for the record memo: tostring(table) is an address,
+  -- which Lua REUSES after GC, so a fresh read could look unchanged
+  -- (in-game the robot loaded the wrong bees from stale slot records)
+  ctx.state.cargoGen = (ctx.state.cargoGen or 0) + 1
   -- the honey slot is not usable cargo space, so it doesn't count
   ctx.state.cargoSize = size - (w.config.honeySlot and 1 or 0)
   ctx.state.honeyCount = honey
@@ -343,8 +347,10 @@ function M.extractInputOutputBees(ctx)
   local w = ctx.world
   local site = ctx.state.currentSite
   if not site then return "no_current_site" end
+  -- fresh read first (ctx.state.cargo can be stale after trash/fetch steps)
+  readCargo(ctx)
   local before = {}
-  for slot, st in pairs(ctx.state.cargo or {}) do before[slot] = st.size or 0 end
+  for slot, st in pairs(ctx.state.cargo or {}) do before[slot] = st end
   local n = w.legacy.harvestSite(w.config, site) or 0
   -- offspring came out: a pending grow / perfect queen at this site has returned
   local key = site.name or (site.x .. ":" .. site.z)
@@ -354,7 +360,9 @@ function M.extractInputOutputBees(ctx)
   -- remember which cargo slots got offspring, so scanNewBees can log them
   local new = {}
   for slot, st in pairs(ctx.state.cargo or {}) do
-    if (st.size or 0) > (before[slot] or 0) then new[slot] = (st.size or 0) - (before[slot] or 0) end
+    local b = before[slot]
+    if not b or b.name ~= st.name or b.label ~= st.label then new[slot] = st.size or 1
+    elseif (st.size or 0) > (b.size or 0) then new[slot] = (st.size or 0) - (b.size or 0) end
   end
   ctx.state.harvestNew = { site = key, slots = new }
   return "harvested:" .. n
@@ -832,7 +840,7 @@ end
 local function beeRecords(ctx, traitList)
   local w = ctx.world
   local st0 = storage(ctx)
-  local version = tostring(ctx.state.cargo) .. "|" .. (st0 and (st0.stats.drops .. ":" .. st0.stats.sucks
+  local version = tostring(ctx.state.cargoGen or 0) .. ":" .. tostring(ctx.state.cargo) .. "|" .. (st0 and (st0.stats.drops .. ":" .. st0.stats.sucks
     .. ":" .. st0.stats.rescans .. ":" .. st0.stats.reads) or "-") .. "|" .. table.concat(traitList, ",")
   if w._recs and w._recsVersion == version then return w._recs end
   local classify = (st0 or {}).classify or legacyClassify(w)
