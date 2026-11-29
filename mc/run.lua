@@ -40,31 +40,43 @@ end
 
 -- tee print() into mc_run.log (same idea as legacy bee_keeper_manager_run)
 -- LOG ROTATION: the robot's 4 MB drive filled up (in-game 2026-11-29:
--- mc_run.log 1.3 MB + agent_out.log 1 MB; writes failed silently). Keep one
--- older generation of mc_run.log; agent_out.log only mirrors the same prints.
-do
-  local okFs, fs = pcall(require, "filesystem")
-  local CAP = 300 * 1024
-  if okFs and fs and fs.size then
-    if (fs.size("/home/mc_run.log") or 0) > CAP then
-      fs.remove("/home/mc_run.log.old")
-      fs.rename("/home/mc_run.log", "/home/mc_run.log.old")
-    end
-    if (fs.size("/home/agent_out.log") or 0) > CAP then
-      local f = io.open("/home/agent_out.log", "w")
-      if f then f:close() end
-    end
+-- mc_run.log 1.3 MB + agent_out.log 1 MB; every write then failed silently,
+-- bank_report.txt came out empty). mc_run.log keeps ONE older generation;
+-- agent_out.log (agentd's tee of the same prints) is just emptied. Checked
+-- inside the tee: a single 80-round run writes ~200 KiB.
+local LOG, OLD, AOUT = "/home/mc_run.log", "/home/mc_run.log.old", "/home/agent_out.log"
+local LOG_CAP = 64 * 1024
+local okFs, fsys = pcall(require, "filesystem")
+if not (okFs and fsys and fsys.size) then fsys = nil end
+local logFile, logBytes, lineCount = nil, 0, 0
+local function openLog()
+  if fsys and (fsys.size(LOG) or 0) > LOG_CAP then
+    fsys.remove(OLD)
+    fsys.rename(LOG, OLD)
   end
+  logBytes = fsys and (fsys.size(LOG) or 0) or 0
+  logFile = io.open(LOG, "a")
 end
-local logFile = io.open("/home/mc_run.log", "a")
+openLog()
 local realPrint = print
 _G.print = function(...)
   realPrint(...)
   if logFile then
     local parts = {}
     for i = 1, select("#", ...) do parts[i] = tostring(select(i, ...)) end
-    logFile:write(table.concat(parts, "\t"), "\n")
+    local line = table.concat(parts, "\t")
+    logFile:write(line, "\n")
     logFile:flush()
+    logBytes = logBytes + #line + 1
+    if logBytes > LOG_CAP then
+      logFile:close()
+      openLog()
+    end
+    lineCount = lineCount + 1
+    if fsys and lineCount % 50 == 0 and (fsys.size(AOUT) or 0) > LOG_CAP then
+      local f = io.open(AOUT, "w")
+      if f then f:close() end
+    end
   end
 end
 

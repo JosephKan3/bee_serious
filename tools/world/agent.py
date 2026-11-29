@@ -56,7 +56,9 @@ def main(argv):
     while time.time() - t0 < timeout:
         time.sleep(2)
         if read(done) != before_done:
-            print(read(out)[before_len:])
+            text = read(out)
+            # mc/run empties agent_out.log past 64 KiB: then it all is new
+            print(text[before_len:] if len(text) >= before_len else text)
             return 0
         if time.time() - t0 > 20 and os.path.exists(cmd):
             print("not picked up after 20 s: is agentd running on", argv[0] + "?")
