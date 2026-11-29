@@ -1227,10 +1227,21 @@ local function combinePools(ctx, target)
     return g
   end
   local full, usable = {}, {}
+  -- MEMORY: drones with an identical genome are interchangeable for the
+  -- selectors, so only the first of each enters the usable pool (in-game the
+  -- pool held 186 entries, mostly look-alike Diligent stacks, and the S2
+  -- descent left 13 KiB free)
+  local seenDrone = {}
   for _, r in ipairs(recs) do
     local pureX = r.pure and r.species == target
     local carriesX = (r.alleles or {})[target] ~= nil
     local want = spendable[r] and (r.role == "princess" or carriesX or hasGood(r))
+    if want and r.role ~= "princess" and not pureX then
+      local key = r.stack and SC.signature(r.stack)
+      if key then
+        if seenDrone[key] then want = false else seenDrone[key] = true end
+      end
+    end
     if pureX or want then
       local g = genome(r)
       if g then
@@ -1353,6 +1364,7 @@ function M.computeWorkingTrait(ctx)
   -- the offspring princess just collected here was missing and q2 reported
   -- "no spendable princess" with one sitting in cargo (in-game, 4 of 16)
   readCargo(ctx)
+  ctx.state.combinePoolFull, ctx.state.combinePool = nil, nil -- free Sel2's copy first
   local full, usable = combinePools(ctx, ctx.state.currentSpreadTarget)
   ctx.state.combinePoolFull, ctx.state.combinePool = full, usable
   local trait, working, stage = Combine.workingTrait(ctx.state.combinePoolFull or {}, ctx.state.combineOpts)

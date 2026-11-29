@@ -346,6 +346,19 @@ local seen = false
 for _, g in ipairs(ctx.state.combinePool) do if g._princess and g._rec.slot == 12 then seen = true end end
 check("...and she is a q2 candidate", seen)
 
+-- pool dedupe: identical drone stacks enter the usable pool once
+perfectPen()
+cargo[13] = bee("drone", "Diligent", "Diligent", 9, GOOD, GOOD)
+cargo[14] = bee("drone", "Diligent", "Diligent", 9, GOOD, GOOD)       -- same genome, other stack (18 > minD: spendable)
+world, ctx = newRun()
+world.getAllReachableSpecies(ctx)
+world.selectNextTargetSpecies(ctx)
+local dup = 0
+for _, g in ipairs(ctx.state.combinePool) do
+  if g._rec.where == "cargo" and (g._rec.slot == 13 or g._rec.slot == 14) then dup = dup + 1 end
+end
+check("spread pool: two identical drone stacks enter it once (memory)", dup == 1, "entries " .. dup)
+
 -- SEED still happens when the target has no breedable princess of its own
 -- (its pure princess queened elsewhere) and no carrier princess
 perfectPen()
