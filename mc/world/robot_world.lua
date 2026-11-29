@@ -804,7 +804,14 @@ end
 local function lineOf(ctx, bees, traits)
   local w = ctx.world
   local keys = lineKeys(w)
-  local T = PBC.lineTarget(bees, function(g) return w.breeding.isPurebred(traits, g) end, keys)
+  -- computed once per record-list version (it tallies every perfect drone)
+  local T
+  if bees == w._recs and w._lineVersion == w._recsVersion then
+    T = w._lineT
+  else
+    T = PBC.lineTarget(bees, function(g) return w.breeding.isPurebred(traits, g) end, keys)
+    if bees == w._recs then w._lineT, w._lineVersion = T, w._recsVersion end
+  end
   return T, keys, function(b) return PBC.isLine(b, T, keys) end
 end
 
@@ -1023,14 +1030,23 @@ end
 -- last minD pure drones are never bred away.
 -- --------------------------------------------------------------------- --
 
+local function w_isPerfect(ctx, traits, genotype)
+  return ctx.world.breeding ~= nil and #traits > 0 and ctx.world.breeding.isPurebred(traits, genotype)
+end
+
 local function combineOpts(ctx, target)
   local w = ctx.world
   return { target = target, traitOrder = pbTraits(ctx), isGood = w.traitCfg.isGoodValue,
            speciesKey = w.traitCfg.speciesKey }
 end
 
--- every analyzed bee as a combine genome { species=, [trait]= raw values,
--- _princess=, _rec=<pb_core record> }; plus the spendable subset
+-- Combine genomes for ONE target species X (memory: the robot ran out of
+-- RAM building one for every bee on every call):
+--   full   = X's pure bees (all q1's stage / done check looks at)
+--   usable = spendable princesses + spendable drones that carry X or a
+--            good allele (all q2-q5 can pick)
+-- { species=, [trait]= raw values, _princess=, _rec=<pb_core record> },
+-- built on the fly and dropped after the descent.
 local function combinePools(ctx, target)
   local w = ctx.world
   local traits = pbTraits(ctx)
@@ -1046,25 +1062,32 @@ local function combinePools(ctx, target)
   local spendable = {}
   for _, r in ipairs(sp) do spendable[r] = true end
   for _, r in ipairs(sd) do spendable[r] = true end
-  local full, usable = {}, {}
-  w._combineG = w._combineG or setmetatable({}, { __mode = "k" })
-  for _, r in ipairs(recs) do
-    local stack = r.stack
-    -- the combine genome only depends on the stack: build it once and reuse
-    -- it (memory, see beeRecords); _rec is refreshed to this call's record
-    local g = stack and w._combineG[stack]
-    if stack and not g then
-      local ind = w.legacy.readIndividual(stack)
-      if ind then
-        g = { species = { active = ind.active.species, inactive = ind.inactive.species } }
-        for _, t in ipairs(traits) do g[t] = { active = ind.active[t], inactive = ind.inactive[t] } end
-        w._combineG[stack] = g
-      end
+  local function hasGood(r)
+    for _, t in ipairs(traits) do
+      local gt = r.genotype[t]
+      if gt and (gt.active == "good" or gt.inactive == "good") then return true end
     end
-    if g then
-      g._princess, g._rec = (r.role == "princess"), r
-      full[#full + 1] = g
-      if spendable[r] then usable[#usable + 1] = g end
+    return false
+  end
+  local function genome(r)
+    local ind = r.stack and w.legacy.readIndividual(r.stack)
+    if not ind then return nil end
+    local g = { species = { active = ind.active.species, inactive = ind.inactive.species },
+                _princess = (r.role == "princess"), _rec = r }
+    for _, t in ipairs(traits) do g[t] = { active = ind.active[t], inactive = ind.inactive[t] } end
+    return g
+  end
+  local full, usable = {}, {}
+  for _, r in ipairs(recs) do
+    local pureX = r.pure and r.species == target
+    local carriesX = (r.alleles or {})[target] ~= nil
+    local want = spendable[r] and (r.role == "princess" or carriesX or hasGood(r))
+    if pureX or want then
+      local g = genome(r)
+      if g then
+        if pureX then full[#full + 1] = g end
+        if want then usable[#usable + 1] = g end
+      end
     end
   end
   return full, usable
@@ -1136,12 +1159,18 @@ function M.selectNextTargetSpecies(ctx)
   local targets = {}
   for sp in pairs(ctx.state.reachable or {}) do targets[#targets + 1] = sp end
   table.sort(targets)
-  local full, usable = combinePools(ctx)
+  -- perfected = a pure bee of the species homozygous good on every
+  -- coverable trait (exactly Combine.isDone), read from the cached records
+  local traits = pbTraits(ctx)
+  local done = {}
+  for _, r in ipairs(beeRecords(ctx, traits)) do
+    if r.pure and w_isPerfect(ctx, traits, r.genotype) then done[r.species] = true end
+  end
   ctx.state.spreadBanked = ctx.state.spreadBanked or {}
   local pick, left = nil, 0
+  local full, usable
   for _, sp in ipairs(targets) do
-    local opts = combineOpts(ctx, sp)
-    if Combine.isDone(full, opts) then
+    if done[sp] then
       ctx.state.spreadBanked[sp] = true
     else
       left = left + 1
@@ -1247,7 +1276,7 @@ function M.targetSpeciesBanked(ctx)
   local Combine = require("core.nodes.s2_combine_core")
   local target = ctx.state.currentSpreadTarget
   if not target then return false end
-  local full = combinePools(ctx)
+  local full = combinePools(ctx, target)
   return Combine.isDone(full, ctx.state.combineOpts or combineOpts(ctx, target))
 end
 
