@@ -1431,7 +1431,7 @@ function M.selectNextTargetSpecies(ctx)
       left = left + 1
       local rank = PBC.SPREAD_ORDER[class] or 9
       local blocked
-      if class == "rebank" then
+      if class == "rebank" or class == "build" then -- build: a fertility-1 princess blocks (Rocky)
         local job = M._spreadJob(ctx, sp)
         if not job or job.type == "blocked" then blocked = job and job.need or "blocked" end
       elseif class == "seed" and not hasDrone[sp] then
