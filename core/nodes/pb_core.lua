@@ -224,9 +224,9 @@ function M.droneTriage(b, info)
   if b.role ~= "drone" then return nil end
   if info.isLine and info.isLine(b) then return "line" end
   if b.pure then
-    -- info.pureKeep (set once the giga bank exists): only the pure drones
-    -- picked as the species bank survive; surplus pure drones are junk
-    if info.pureKeep and not info.pureKeep[b] then return "junk" end
+    -- info.pureJunk (set once the giga bank exists): surplus pure drones,
+    -- keyed by their stack table; anything not listed is kept (fail safe)
+    if info.pureJunk and b.stack and info.pureJunk[b.stack] then return "junk" end
     return "bank"
   end
   if info.keepWorking ~= false then

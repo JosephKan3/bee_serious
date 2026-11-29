@@ -1715,7 +1715,7 @@ local function triageInfo(ctx, traits, recs)
   -- aren't part of a bank (user: those are discarded). In-game 220 stacks of
   -- pure drones filled both chests, so harvests couldn't collect the
   -- princesses waiting in the apiaries.
-  local pureKeep
+  local pureJunk
   if w.config.pureDroneKeep ~= false and M.perfectBeeBanked(ctx) then
     local keepN = tonumber(w.config.pureDroneKeep) or (2 * minD)
     local by = {}
@@ -1726,7 +1726,11 @@ local function triageInfo(ctx, traits, recs)
                                       good = goodCount(r, traits) })
       end
     end
-    pureKeep = {}
+    -- perfect first, then most good alleles, then the biggest stack; the
+    -- cap applies to perfect drones too (in-game ~20 single perfect
+    -- Cultivated drones that don't stack kept cargo full). Junk is keyed by
+    -- STACK table, which survives record rebuilds (purge reuses this info).
+    pureJunk = {}
     for _, list in pairs(by) do
       table.sort(list, function(a, b)
         if a.perfect ~= b.perfect then return a.perfect end
@@ -1735,13 +1739,14 @@ local function triageInfo(ctx, traits, recs)
       end)
       local n = 0
       for _, e in ipairs(list) do
-        if e.perfect or n < keepN then pureKeep[e.r] = true; n = n + (e.r.size or 1) end
+        if n < keepN then n = n + (e.r.size or 1)
+        elseif e.r.stack then pureJunk[e.r.stack] = true end
       end
     end
   end
   return {
     isLine = isLine, working = working, keepWorking = w.config.keepWorkingDrones ~= false,
-    isPerfect = function(g) return w_isPerfect(ctx, traits, g) end, pureKeep = pureKeep,
+    isPerfect = function(g) return w_isPerfect(ctx, traits, g) end, pureJunk = pureJunk,
   }
 end
 
@@ -1772,10 +1777,13 @@ function M.purgeStorage(ctx, budget)
   budget = budget or w.config.purgeStacksPerRound or 24
   local traits = pbTraits(ctx)
   local done, items = 0, 0
+  -- triage ONCE per call (memory: per-iteration triage ran Billy out of
+  -- RAM); its junk set is keyed by stack tables, valid across rebuilds
+  readCargo(ctx)
+  local info = triageInfo(ctx, traits, beeRecords(ctx, traits))
   while done < budget do
     readCargo(ctx)
     local recs = beeRecords(ctx, traits)
-    local info = triageInfo(ctx, traits, recs)
     local pulled = {}
     for _, r in ipairs(recs) do
       if done + #pulled >= budget then break end
