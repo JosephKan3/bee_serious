@@ -278,6 +278,7 @@ because the region file on disk is stale.
   | `dbank` | 59 | imperfect bank: every traitmax donor banked (Majestic, Cultivated) | the perfect-bee loop: grow Majestic, quality crosses |
   | `perfect` | 57 | perfect bee banked (>= 1 perfect princess + 8 perfect drones; site2 has a perfect queen breeding) | the spread loop: T11 -> Reach -> Sel2 (S2 stubs for now) |
   | `giga` | 56 | Machinist-speed traitmax: the giga bank (one identical stack of 64 Diligent line drones, fertility 4 / speed 1.7 / lifespan 10, plus its princess); Common, Cultivated, Forest perfected; one bank princess per species, apiaries empty. Saved 2026-11-29; two hybrid princesses (Forest/Cultivated, Imperial/Forest) were in Billy's cargo and are NOT in the state | the spread loop (S2) and its princess shortage |
+  | `spread` | 55 | the spread done as far as policy allows: 7 species TRAITMAX PURE (Common, Cultivated, Diligent, Imperial, Machinist, Majestic, Meadows), 3 with a traitmax princess (Forest, Noble, Unweary), giga bank intact; Industrious / Enderium have no drones. Saved 2026-11-29 after offloading Billy | the post-spread climb (not built) and the drone-less species decision |
 
 - Before `save`, run `cache_probe all` on the robot: it offloads EVERY cargo
   bee (princesses too) into the chests, since a state doesn't hold cargo.

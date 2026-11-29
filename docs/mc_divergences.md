@@ -610,6 +610,21 @@ procedure".
     (`harvestFully`), and analyze any unanalyzed cargo bee before each visit
     and before the round-end discard (`analyzePending`).
 
+55. **Spread finished as far as the policy allows (overnight 11-29).** S2
+    now (a) skips targets with no drones, (b) prefers a target that can be
+    UPGRADED: the plain pure bank princess x the best pure drone of her own
+    species (user rule: a pure can always be bred with a pure / pure
+    traitmax; both parents pure, so she always comes back pure), started once
+    the pure drones cover every good allele, and (c) counts a species done
+    only with a pure TRAITMAX princess. Supporting fixes: quality fetch
+    offloads on a full cargo; surplus pure drones beyond the bank are
+    discarded once the giga bank exists (`pureDroneKeep`, default 2 x minD,
+    perfect first, keyed by stack); a harvest makes room first; the S2 pool
+    dedupes identical drones and the per-visit state is cleared after each
+    descent (memory). Result: 7 species traitmax pure, 3 with a traitmax
+    princess; Industrious and Enderium (bank princess, no drones) need a
+    policy decision.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:
