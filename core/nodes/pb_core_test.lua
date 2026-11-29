@@ -143,6 +143,8 @@ check("spreadClass: the bank princess is breeding -> wait",
   PB.spreadClass(st({ pureP = 1, freeP = 0, pureD = 3 }), 1, 16) == "wait")
 check("spreadClass: full pure bank, an allele missing -> imprint",
   PB.spreadClass(st({ pureP = 1, freeP = 1, pureD = 20 }), 1, 16, false) == "imprint")
+check("spreadClass: exactly 16 pure drones (all reserve), an allele missing -> build a surplus",
+  PB.spreadClass(st({ pureP = 1, freeP = 1, pureD = 16 }), 1, 16, false) == "build")
 
 local function rb(role, sp, other, n) return { role = role, species = sp, pure = (other == sp),
   alleles = { [sp] = true, [other] = true }, size = n or 1, genotype = {}, where = "storage", slot = 1 } end

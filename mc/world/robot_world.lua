@@ -1144,8 +1144,26 @@ function M.selectQualityDrone(ctx)
     return "job = blocked: no spendable drone"
   end
   local endgame = w.breeding.isPhenotypicallyPerfect(pb.traits, princess.genotype)
-  local best, score = w.breeding.selectBestDrone(pb.traits, princess.genotype, pool, endgame,
+  local best, score, all = w.breeding.selectBestDrone(pb.traits, princess.genotype, pool, endgame,
     w.traitCfg.weights)
+  -- INFERTILITY TIEBREAK (tools/strategy_sim.lua, 2026-11-29): -0.5 per
+  -- fertility-1 allele on the DRONE, so among drones offering the same new
+  -- alleles a fertile one wins (sim: 85% -> 92% of runs finish). Never on
+  -- the princess: an infertile princess (Rocky) can be the only source of a
+  -- trait, and ranking her down deadlocked every sim run.
+  local penalty = tonumber(w.config.infertileDronePenalty) or 0.5
+  if penalty > 0 and all then
+    local function lowFert(rec)
+      local ind = rec and rec.stack and w.legacy.readIndividual(rec.stack)
+      if not ind then return 0 end
+      return ((ind.active and ind.active.fertility == 1) and 1 or 0) + ((ind.inactive and ind.inactive.fertility == 1) and 1 or 0)
+    end
+    local bs
+    for _, e in ipairs(all) do
+      local s = e.score - penalty * lowFert(e.drone._rec)
+      if not bs or s > bs then best, bs, score = e.drone, s, e.score end
+    end
+  end
   if not best then
     ctx.state.currentJob = { type = "blocked", need = "no viable drone" }
     return "job = blocked: no viable drone"
@@ -1535,6 +1553,12 @@ function M._spreadJob(ctx, X)
   if class ~= "rebank" then
     local pair = PBC.bankCross(recs, X, isPerfect, score, isLineX)
     if not pair then return { type = "blocked", need = class .. " " .. X .. ": no pair" }, class, s end
+    -- a fertility-1 queen returns ONE drone for the one it spends: a build
+    -- cross can never grow X (in-game: Rocky); it needs a surplus from outside
+    local ind = class == "build" and pair.princess.stack and ctx.world.legacy.readIndividual(pair.princess.stack)
+    if ind and ind.active and ind.active.fertility == 1 then
+      return { type = "blocked", need = "build " .. X .. ": fertility-1 princess, a grow nets 0 drones" }, class, s
+    end
     return { type = "imprint", princess = pair.princess, drone = pair.drone, score = 0,
              kind = class, upgrade = X }, class, s
   end
@@ -1882,9 +1906,34 @@ local function triageInfo(ctx, traits, recs)
       end
     end
   end
+  -- RARE CARRIERS (before the giga bank): a hybrid drone carrying a good
+  -- allele on a coverable trait that fewer than rareCopies drone stacks
+  -- carry is PB raw material, not junk (in-game the Rocky x line hybrids
+  -- were the only nocturnal / tolerant-flyer / cave carriers, and Rocky is
+  -- banked, so they counted as junk)
+  local rare
+  if not M.perfectBeeBanked(ctx) then
+    local need = tonumber(w.config.rareCopies) or 4
+    local count = {}
+    for _, r in ipairs(recs) do
+      if r.role == "drone" then
+        for _, t in ipairs(traits) do
+          local gt = r.genotype[t]
+          if gt and (gt.active == "good" or gt.inactive == "good") then count[t] = (count[t] or 0) + 1 end
+        end
+      end
+    end
+    rare = function(b)
+      for _, t in ipairs(traits) do
+        local gt = b.genotype and b.genotype[t]
+        if gt and (gt.active == "good" or gt.inactive == "good") and (count[t] or 0) < need then return true end
+      end
+      return false
+    end
+  end
   return {
     isLine = isLine, working = working, keepWorking = w.config.keepWorkingDrones ~= false,
-    isPerfect = function(g) return w_isPerfect(ctx, traits, g) end, pureJunk = pureJunk,
+    isPerfect = function(g) return w_isPerfect(ctx, traits, g) end, pureJunk = pureJunk, isRare = rare,
   }
 end
 

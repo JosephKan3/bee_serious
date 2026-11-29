@@ -231,6 +231,7 @@ function M.droneTriage(b, info)
   end
   if info.keepWorking ~= false then
     if info.isPerfect and info.isPerfect(b.genotype) then return "working" end
+    if info.isRare and info.isRare(b) then return "working" end
     for a in pairs(b.alleles or { [b.species] = true }) do
       if (info.working or {})[a] then return "working" end
     end
@@ -292,7 +293,10 @@ end
 --   build    pure drones below minD: bank princess x best pure X drone
 --   upgrade  full pure bank and the pure drones carry every good allele:
 --            bank princess x best pure X drone, until the traitmax bank is full
---   imprint  full pure bank, an allele missing: bring it in from other species
+--            (also: pure drones exactly minD and an allele missing -- grow
+--            one surplus drone for the imprint to spend)
+--   imprint  full pure bank + surplus, an allele missing: bring it in from
+--            other species
 function M.spreadClass(s, minP, minD, covered)
   minP, minD = minP or 1, minD or 16
   if (s.lineP or s.perfP) >= minP and (s.lineD or s.perfD) >= minD then return "done" end
@@ -301,6 +305,10 @@ function M.spreadClass(s, minP, minD, covered)
   if s.pureD < 1 then return "rebank" end
   if s.pureD < minD then return "build" end
   if covered then return "upgrade" end
+  -- imprint spends an X drone (the seed X-carrier): grow a SURPLUS first
+  -- (in-game round 31: Imperial/Rocky/... at exactly 16 pure drones, all
+  -- reserve, "blocked: no seed X-carrier drone" every round)
+  if s.pureD <= minD then return "build" end
   return "imprint"
 end
 M.SPREAD_ORDER = { build = 1, rebank = 2, upgrade = 3, imprint = 4, seed = 5 }
