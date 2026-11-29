@@ -469,6 +469,24 @@ procedure".
     once at the memory low, so it now skips itself (logged) below 250 KB
     free.
 
+44. **The "perfect" bee is NOT traitmaxxed (user caught it).** "Perfect" only
+    ever meant good on the COVERABLE active targets: fertility (>= 4) and
+    lifespan (shortest). Production SPEED is not a target at all
+    (`bee_trait_config` speed = "any"; the comment calling flowering 35
+    "blinding production" is wrong: flowering is the pollination rate).
+    The Diligent line runs at normal speed (1.0). Offline planner checks
+    with speed >= 1.7 (fastest):
+    - Forest + Meadows start: speed uncoverable (no reachable fast donor);
+    - all 18 graph base species: still uncoverable.
+    Causes, found in the data: `bee_templates.canonical` strips only
+    AM_/BOT_/AE_/EB_/MB_/GT_/GENDUSTRY_, not TC_/TE_; and TC_AIR (Thaumcraft
+    "Aer", speed fastest) collides with AM_AIR (Ars Magica "Air", speed
+    fast 1.2): both fold to "AIR", so the planner sees "Air: 1.2" and never
+    Aer's fastest. FTB and HORSE (the other fastest-speed templates) aren't
+    in the mutation graph. Best reachable: Windy, speed faster (1.4).
+    Needs a decision: the speed target, and fixing the template/graph name
+    mapping (an explicit alias table) so donors aren't silently missed.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:
