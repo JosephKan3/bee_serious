@@ -356,6 +356,22 @@ procedure".
     circulate between the two apiaries (Forestry returns one princess per
     queen, never more).
 
+36. **Cultivated PERFECTED in-game; then the princess supply ran dry (design
+    question, open).** Remote `mc/run cycle 12`, continuing from #35: 24
+    descents, all in the spread loop; 13 imprint loads; Cultivated went
+    stage 1/2 -> "combine already done" (a Cultivated-pure bee homozygous
+    good on both coverable traits). Sel2 moved on to Diligent, newly banked
+    during the run. Then 10 descents blocked with `[s2-diag]` listing ONLY
+    locked princesses: one pure princess each of Diligent, Noble,
+    Cultivated, Meadows, Forest, Majestic, Common (all "species reserve
+    (1 pure)"). Mechanism: Forestry returns exactly one princess per queen,
+    so the princess total never grows. Every time a circulating hybrid
+    princess comes back PURE of a species that had none (here: Diligent),
+    she becomes that species' reserve and is locked for good. The
+    circulating pool shrinks to zero, and the newest target (Diligent)
+    can't be worked because its only princess is its reserve. Needs a
+    policy decision on the reserve rule (asked the user).
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:
