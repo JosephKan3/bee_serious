@@ -1030,9 +1030,23 @@ function M.computePerfectTraits(ctx)
   local donors = {}
   for sp in pairs((ctx.state.traitmaxPlan or {}).donorSet or {}) do donors[#donors + 1] = sp end
   table.sort(donors)
+  -- a grow cross spends one drone and returns `fertility` drones, so a donor
+  -- whose pure bees have fertility 1 can never grow its drone count (in-game:
+  -- Rocky, 25 grow cycles stuck at 16 drones). Skip growing it: PB then works
+  -- its alleles in through a SPARE princess or surplus instead.
+  local function canGrow(sp)
+    for _, b in ipairs(bees) do
+      if b.pure and b.species == sp and b.stack then
+        local ind = w.legacy.readIndividual(b.stack)
+        local fa, fi = ind and ind.active and ind.active.fertility, ind and ind.inactive and ind.inactive.fertility
+        if type(fa) == "number" and type(fi) == "number" then return math.max(fa, fi) >= 2 end
+      end
+    end
+    return true
+  end
   for _, sp in ipairs(donors) do
     local r = stock[sp]
-    if r and r.princesses >= 1 and r.drones >= 1 and r.drones <= minD then
+    if r and r.princesses >= 1 and r.drones >= 1 and r.drones <= minD and canGrow(sp) then
       ctx.state.pbGrowSpecies = sp
       break
     end

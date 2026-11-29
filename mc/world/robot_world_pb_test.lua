@@ -217,6 +217,16 @@ check("Majestic has 6 drones (<= reserve 8) -> the loop GROWS it first",
 check("grow loaded the pure Majestic pair (queen comes back pure)",
   #swaps == 2 and swaps[1] == "D:Majestic Drone" and swaps[2] == "Q:Majestic Princess", table.concat(swaps, ","))
 
+-- a donor with fertility 1 can't grow its drone count (grow spends one drone,
+-- returns one): it is not grown (in-game: Rocky stuck 25 cycles at 16 drones)
+resetPen()
+chest[1] = bee("princess", "Majestic", "Majestic", 1, { 1, 10 }, { 1, 10 })
+chest[2] = bee("drone", "Majestic", "Majestic", 6, { 1, 10 }, { 1, 10 })
+world, ctx = newRun()
+world.computePerfectTraits(ctx)
+check("fertility-1 donor (Majestic) is NOT grown", ctx.state.pbGrowSpecies ~= "Majestic",
+  tostring(ctx.state.pbGrowSpecies))
+
 -- ------------------------- 2. donors have surplus: combine, reserve intact
 resetPen()
 chest[2].size = 12
