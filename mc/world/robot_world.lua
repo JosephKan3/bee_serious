@@ -1199,7 +1199,12 @@ end
 -- STACKABLE run (perfect drones with one identical visible genome).
 -- --------------------------------------------------------------------- --
 
-function M.bankReport(ctx)
+-- emit(line): called once per line, so the report STREAMS to its file
+-- (building it as one string ran the robot out of memory mid-run). Without
+-- emit, the lines are collected and returned as one string (tests).
+function M.bankReport(ctx, emit)
+  local collected
+  if not emit then collected = {}; emit = function(l) collected[#collected + 1] = l end end
   local w = ctx.world
   readCargo(ctx)
   local traits = pbTraits(ctx)
@@ -1250,17 +1255,15 @@ function M.bankReport(ctx)
   local names = {}
   for name in pairs(sp) do names[#names + 1] = name end
   table.sort(names)
-  local lines = {
-    "BANK REPORT  " .. tostring(os.time()) .. "   (cargo + storage; apiary queens not listed)",
-    string.format("coverable traits: %s", haveGenetics and table.concat(traits, ", ") or "(no traitmax plan yet)"),
-    string.format("perfect bees: %dP / %dD (homozygous good on the coverable traits)", perfP, perfD),
-    string.format("giga bank (ONE identical stack): line %dP / %dD of %d / %d  -> %s", lineP, lineD, minP, bankD,
-      giga and "GIGA BANKED" or "building"),
-    "line genome (homozygous target): " .. (#tDesc > 0 and table.concat(tDesc, ", ") or "(none yet)"),
-    "",
-    string.format("%-16s %-14s %8s %8s %9s %9s %9s", "species", "status", "pureP", "pureD", "traitmaxP",
-      "traitmaxD", "carriers"),
-  }
+  emit("BANK REPORT  " .. tostring(os.time()) .. "   (cargo + storage; apiary queens not listed)")
+  emit(string.format("coverable traits: %s", haveGenetics and table.concat(traits, ", ") or "(no traitmax plan yet)"))
+  emit(string.format("perfect bees: %dP / %dD (homozygous good on the coverable traits)", perfP, perfD))
+  emit(string.format("giga bank (ONE identical stack): line %dP / %dD of %d / %d  -> %s", lineP, lineD, minP, bankD,
+    giga and "GIGA BANKED" or "building"))
+  emit("line genome (homozygous target): " .. (#tDesc > 0 and table.concat(tDesc, ", ") or "(none yet)"))
+  emit("")
+  emit(string.format("%-16s %-14s %8s %8s %9s %9s %9s", "species", "status", "pureP", "pureD", "traitmaxP",
+    "traitmaxD", "carriers"))
   local counts = {}
   for _, name in ipairs(names) do
     local x = sp[name]
@@ -1270,11 +1273,11 @@ function M.bankReport(ctx)
     elseif x.pP >= 1 then status = "pure"
     else status = "carriers only" end
     counts[status] = (counts[status] or 0) + 1
-    lines[#lines + 1] = string.format("%-16s %-14s %8d %8d %9d %9d %5dP/%dD", name, status, x.pP, x.pD,
-      x.tP, x.tD, x.cP, x.cD)
+    emit(string.format("%-16s %-14s %8d %8d %9d %9d %5dP/%dD", name, status, x.pP, x.pD,
+      x.tP, x.tD, x.cP, x.cD))
   end
-  lines[#lines + 1] = ""
-  lines[#lines + 1] = "stacks (where slot: role species/inactive x size [PERFECT]):"
+  emit("")
+  emit("stacks (where slot: role species/inactive x size [LINE / PERFECT]):")
   table.sort(recs, function(a, b)
     if a.where ~= b.where then return a.where < b.where end
     if (a.store or 0) ~= (b.store or 0) then return (a.store or 0) < (b.store or 0) end
@@ -1283,15 +1286,16 @@ function M.bankReport(ctx)
   for _, r in ipairs(recs) do
     local other = r.species
     for a in pairs(r.alleles or {}) do if a ~= r.species then other = a end end
-    lines[#lines + 1] = string.format("  %s%s s%-3d %-8s %s/%s x%d%s", r.where, r.store and tostring(r.store) or "",
+    emit(string.format("  %s%s s%-3d %-8s %s/%s x%d%s", r.where, r.store and tostring(r.store) or "",
       r.slot, r.role, tostring(r.species), tostring(other), r.size,
-      isLine(r) and "  LINE" or (isPerfect(r.genotype) and "  PERFECT" or ""))
+      isLine(r) and "  LINE" or (isPerfect(r.genotype) and "  PERFECT" or "")))
   end
   local summary = string.format("[bank] line %dP/%dD of %d/%d (%s); perfect %dP/%dD; species: %d traitmax-pure, %d perfected, %d pure, %d carriers-only",
     lineP, lineD, minP, bankD, giga and "GIGA BANKED" or "building", perfP, perfD,
     counts["TRAITMAX PURE"] or 0, counts.perfected or 0, counts.pure or 0,
     counts["carriers only"] or 0)
-  return table.concat(lines, "\n"), summary
+  if collected then return table.concat(collected, "\n"), summary end
+  return true, summary
 end
 
 function M.enqueueBreedingJob(ctx)

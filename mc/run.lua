@@ -215,10 +215,12 @@ local function main()
     -- bank report: /home/bank_report.txt (full, overwritten) + a [bank]
     -- summary line in mc_run.log, every round and at the end
     writeBankReport = function()
-      local ok, text, summary = pcall(RobotWorld.bankReport, ctx)
-      if not ok then print("[bank] report failed: " .. tostring(text)); return end
+      os.sleep(0) -- yield first so OC can collect this round's garbage
       local f = io.open("/home/bank_report.txt", "w")
-      if f then f:write(text, "\n"); f:close() end
+      if not f then return end
+      local ok, _, summary = pcall(RobotWorld.bankReport, ctx, function(l) f:write(l, "\n") end)
+      f:close()
+      if not ok then print("[bank] report failed: " .. tostring(_)); return end
       print(summary)
     end
     for round = 1, rounds do
