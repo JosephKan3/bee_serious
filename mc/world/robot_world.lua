@@ -1133,6 +1133,24 @@ local function enqueueQuality(ctx)
     if not pSlot then readCargo(ctx); return "quality_fetch_princess_failed:" .. tostring(why) end
   end
   dSlot, why = intoCargo(ctx, job.drone, true)
+  if not dSlot and why == "cargo_full" then
+    -- make room the way the climb path does (offload surplus to storage),
+    -- keeping the princess we just fetched, then retry once (in-game every
+    -- upgrade failed on a full cargo for a whole run)
+    local keep = pSlot and w.ic.getStackInInternalSlot(pSlot)
+    print("[quality] cargo full: " .. M.depositToStorage(ctx))
+    if pSlot and keep then
+      -- the princess may have been offloaded: find her again by signature
+      local sig, found = SC.signature(keep), nil
+      for slot = 1, w.robotLib.inventorySize() do
+        local st = w.ic.getStackInInternalSlot(slot)
+        if st and SC.signature(st) == sig then found = slot; break end
+      end
+      if not found then readCargo(ctx); return "quality_princess_offloaded_while_making_room" end
+      pSlot = found
+    end
+    dSlot, why = intoCargo(ctx, job.drone, true)
+  end
   if not dSlot then readCargo(ctx); return "quality_fetch_drone_failed:" .. tostring(why) end
   if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
   local down = w.sides.down
