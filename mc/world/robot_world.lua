@@ -1099,17 +1099,34 @@ function M.getAllReachableSpecies(ctx)
   readCargo(ctx)
   local cen = refreshCensus(ctx)
   local climbed = climbSpecies(ctx, cen)
-  local set, n, skipped = {}, 0, {}
-  for sp, rec in pairs(cen.summary or {}) do
-    if (rec.purePrincesses or 0) >= 1 then
-      if not climbed or climbed[sp] then set[sp] = true; n = n + 1
-      else skipped[#skipped + 1] = sp end
+  local set, n, skipped, gone = {}, 0, {}, {}
+  if climbed then
+    -- EVERY species the climb banked stays a target until it is perfected,
+    -- whether or not it still has a pure princess: perfecting X may breed X's
+    -- reserve princess away (her offspring can come back hybrid), and the
+    -- old "has a pure princess" filter then silently dropped X from the list
+    -- (in-game: spread_complete with 0 pure species left). X is re-seeded from
+    -- its reserve drones / carriers; a species with no bee at all is skipped.
+    for sp in pairs(climbed) do
+      local rec = (cen.summary or {})[sp] or {}
+      local present = (rec.purePrincesses or 0) + (rec.pureDrones or 0)
+        + ((cen.convertible or {})[sp] or 0) + ((cen.convertibleDrones or {})[sp] or 0)
+      if present > 0 then set[sp] = true; n = n + 1 else gone[#gone + 1] = sp end
+    end
+    for sp, rec in pairs(cen.summary or {}) do
+      if (rec.purePrincesses or 0) >= 1 and not climbed[sp] then skipped[#skipped + 1] = sp end
+    end
+  else
+    for sp, rec in pairs(cen.summary or {}) do
+      if (rec.purePrincesses or 0) >= 1 then set[sp] = true; n = n + 1 end
     end
   end
   table.sort(skipped)
+  table.sort(gone)
   ctx.state.reachable = set
-  return string.format("spread targets: %d species banked by the climb%s", n,
-    #skipped > 0 and (" (not yet: " .. table.concat(skipped, ",") .. ")") or "")
+  return string.format("spread targets: %d species banked by the climb%s%s", n,
+    #skipped > 0 and (" (not yet: " .. table.concat(skipped, ",") .. ")") or "",
+    #gone > 0 and (" (NO bees left of: " .. table.concat(gone, ",") .. ")") or "")
 end
 
 -- Sel2: first target (by name) with no perfect species-pure bee yet

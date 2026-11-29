@@ -431,6 +431,23 @@ procedure".
     target). On a swap it swaps back and marks that genome unmergeable for
     the run. Same root cause as #22/#25 (look-alike NBT).
 
+41. **Robot RAM (2 MB) ran out mid-run; GIGA BANK reached; S2 target list
+    bug. FIXED.** The bank report, and then whole runs, died with "not
+    enough memory" (the failsafe flew Billy home each time). Fixes:
+    stream the report; genes as one flat array per bee; derived data
+    memoized per stack (weak keys); the record list reused until cargo or
+    storage changes; and every cached stack trimmed to the fields the code
+    reads (OC's genome tables carry a dozen fields per species). Now about
+    830 KB free after the scan and ~470 KB steady per round. Same run:
+    **line 1P / 65D, GIGA BANKED** (one identical Diligent line stack).
+    But S2 reported `spread_complete (2 species perfected)` with 0 pure
+    species left: breeding a target's reserve princess (policy #37.3) can
+    return hybrid offspring, and Reach only listed species that still had a
+    pure princess, so those species dropped out unnoticed. Reach now
+    keeps EVERY climbed species as a target until it is perfected (re-seeded
+    from its reserve drones / carriers), and logs species with no bee
+    left.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

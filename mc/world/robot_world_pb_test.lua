@@ -428,6 +428,12 @@ local r = ctx.state.reachable or {}
 check("climb species are targets (Forest, Meadows, Noble, Majestic, Cultivated)",
   r.Forest and r.Meadows and r.Noble and r.Majestic and r.Cultivated, msg)
 check("a species the climb never needed (Diligent) waits for the next climb", not r.Diligent, msg)
+-- a climbed species whose pure princess was bred away (only drones left) stays a target
+chest[3] = nil                                                           -- Cultivated's pure princess gone
+world, ctx = newRun()
+msg = world.getAllReachableSpecies(ctx)
+check("a climbed species with no pure princess left (only drones) is STILL a target",
+  (ctx.state.reachable or {}).Cultivated == true, msg)
 config.mutationGraph = nil
 
 -- bank report: per-species pure / traitmax-pure status + the perfect bank
