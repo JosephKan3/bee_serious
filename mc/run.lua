@@ -39,6 +39,23 @@ for name in pairs(package.loaded) do
 end
 
 -- tee print() into mc_run.log (same idea as legacy bee_keeper_manager_run)
+-- LOG ROTATION: the robot's 4 MB drive filled up (in-game 2026-11-29:
+-- mc_run.log 1.3 MB + agent_out.log 1 MB; writes failed silently). Keep one
+-- older generation of mc_run.log; agent_out.log only mirrors the same prints.
+do
+  local okFs, fs = pcall(require, "filesystem")
+  local CAP = 300 * 1024
+  if okFs and fs and fs.size then
+    if (fs.size("/home/mc_run.log") or 0) > CAP then
+      fs.remove("/home/mc_run.log.old")
+      fs.rename("/home/mc_run.log", "/home/mc_run.log.old")
+    end
+    if (fs.size("/home/agent_out.log") or 0) > CAP then
+      local f = io.open("/home/agent_out.log", "w")
+      if f then f:close() end
+    end
+  end
+end
 local logFile = io.open("/home/mc_run.log", "a")
 local realPrint = print
 _G.print = function(...)
