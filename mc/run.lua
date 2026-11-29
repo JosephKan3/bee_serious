@@ -268,9 +268,14 @@ local function main()
     end
     local os_ = require("os")
     -- [memtrace] checkpoints (find what eats the 2 MB between rounds)
+    -- min over a few yields: the incremental GC finishes a cycle across
+    -- them, so the reading approaches the LIVE set (one yield read mostly
+    -- uncollected garbage: 4 KiB "free" one moment, 146 KiB the next)
     local function memMark(tag)
-      os_.sleep(0)
-      print(string.format("[memtrace] %s: %d KiB free", tag, require("computer").freeMemory() // 1024))
+      local computer = require("computer")
+      local best = 0
+      for _ = 1, 6 do os_.sleep(0.05); best = math.max(best, computer.freeMemory()) end
+      print(string.format("[memtrace] %s: %d KiB free", tag, best // 1024))
     end
     -- bank report: /home/bank_report.txt (full, overwritten) + a [bank]
     -- summary line in mc_run.log, every round and at the end
