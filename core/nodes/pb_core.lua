@@ -326,6 +326,10 @@ function M.bankCross(bees, X, isPerfectFn, score, isLineFn)
       local perfect = isPerfectFn ~= nil and isPerfectFn(b.genotype)
       if b.role == "princess" then
         local rank = (perfect and 1 or 0) + ((perfect and isLineFn and isLineFn(b)) and 1 or 0)
+        -- a fertile princess first among equals (a fertility-1 queen returns
+        -- one drone per cross: the bank can't grow)
+        local fg = b.genotype and b.genotype.fertility
+        if fg and fg.active == "good" then rank = rank + 0.5 end
         if not princess or rank > pRank then princess, pPerfect, pRank = b, perfect, rank end
       elseif b.role == "drone" then
         local sc = score(b)

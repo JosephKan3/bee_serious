@@ -238,11 +238,17 @@ flowchart TB
   %% Spreading (upgrade / imprint) only touches species with a full pure bank.
   %% 2026-11-29 (in-game round 31): imprint SPENDS an X drone, so a species at
   %% exactly 16 pure drones with an allele missing is BUILD (grow 1 surplus),
-  %% not imprint. A fertility-1 bank princess (Rocky) can't grow (a grow nets 0
-  %% drones) -> blocked. Drone picks get a -0.5 tiebreak per fertility-1 allele
+  %% not imprint. A fertility-1 species (every free pure princess fert 1, e.g.
+  %% Rocky: a grow nets 0 drones) takes the X TRAITMAX BREED instead: species is
+  %% one more trait; best spendable princess (X-carrier first, then most traits
+  %% fixed) x selectBestDrone (species x3; a princess without X only gets X
+  %% drones = seed). X's pure drones may be spent down to 1 (the last only to
+  %% seed). Once a FERTILE pure X princess exists the normal bank cross uses her. Drone picks get a -0.5 tiebreak per fertility-1 allele
   %% (drone only: tools/strategy_sim.lua); until the giga bank, hybrid drones
   %% carrying a RARE good allele (< 4 drone stacks have it) are kept, not junk.
-  q1 -->|"build: pure drones < 16, or = 16 with an allele missing (fert-1 princess: blocked)"| up["BANK CROSS: bank princess x best pure X drone (traitmax first; pure x pure)"]
+  q1 -->|"fertility-1 X (build/upgrade/imprint)"| xt["X TRAITMAX BREED: spare princess (X-carrier first) x best drone over species+traits"]
+  xt --> Enq2
+  q1 -->|"build: pure drones < 16, or = 16 with an allele missing"| up["BANK CROSS: bank princess x best pure X drone (traitmax first; pure x pure)"]
   q1 -->|"upgrade: full pure bank, alleles covered"| up
   q1 -->|"rebank: pure princess, 0 pure drones"| rb["REBANK with a SPARE princess: X carriers -> fix; else make an A princess (spare x pure A drone, purify) -> A x pure B drone until mutation. Parent drones may dip (>= 1 kept); BUILD refills them"]
   up --> Enq2

@@ -481,6 +481,44 @@ check("build job: Majestic bank princess x a pure Majestic drone (pure x pure, c
   bj.type == "imprint" and bj.kind == "build" and bj.upgrade == "Majestic" and bj.princess.slot == 1
   and bj.drone.slot == 2, tostring(bj.kind))
 
+-- FERTILITY-1 species (Rocky): a pure x pure cross can't grow it, so it
+-- takes the X TRAITMAX BREED (species is one more trait) with a spare princess
+local function rockyPen()
+  perfectPen()
+  chest[30] = bee("princess", "Rocky", "Rocky", 1, { 1, 40 }, { 1, 40 })
+  chest[31] = bee("drone", "Rocky", "Rocky", 3, { 1, 40 }, { 1, 40 })
+end
+rockyPen()
+world, ctx = newRun()
+ctx.state.reachable = { Rocky = true }
+local rkmsg = world.selectNextTargetSpecies(ctx)
+local rkw = world.computeWorkingTrait(ctx)
+local rk = ctx.state.currentJob or {}
+check("fertility-1 Rocky: traitmax breed with a SPARE princess (the bank princess stays)",
+  rk.type == "imprint" and tostring(rk.kind):find("traitmax breed") ~= nil and rk.princess.slot ~= 30
+  and rk.drone ~= nil and rk.drone.species == "Rocky", rkmsg .. " | " .. tostring(rkw))
+print("  rocky job: " .. tostring(rk.princess and rk.princess.species) .. "/" .. tostring(rk.princess and rk.princess.slot) .. " x " .. tostring(rk.drone and rk.drone.species) .. (rk.drone and rk.drone.pure and " pure" or ""))
+check("fertility-1 Rocky: its carriers are kept as working material",
+  ctx.state.fert1Working and ctx.state.fert1Working.Rocky == true)
+rockyPen()
+chest[33] = bee("princess", "Rocky", "Common", 1, GOOD, BAD)             -- a Rocky CARRIER princess
+world, ctx = newRun()
+ctx.state.reachable = { Rocky = true }
+world.selectNextTargetSpecies(ctx)
+world.computeWorkingTrait(ctx)
+rk = ctx.state.currentJob or {}
+check("...a Rocky carrier princess is preferred over trait-richer spares (species first)",
+  rk.princess and rk.princess.slot == 33, tostring(rk.princess and rk.princess.slot))
+rockyPen()
+chest[32] = bee("princess", "Rocky", "Rocky", 1, GOOD, GOOD)             -- a FERTILE pure Rocky princess
+world, ctx = newRun()
+ctx.state.reachable = { Rocky = true }
+world.selectNextTargetSpecies(ctx)
+world.computeWorkingTrait(ctx)
+rk = ctx.state.currentJob or {}
+check("...a fertile pure Rocky princess -> plain bank cross with HER (the bank can grow now)",
+  rk.type == "imprint" and rk.upgrade == "Rocky" and rk.princess.slot == 32, tostring(rk.kind))
+
 -- REBANK (pure princess, no pure drone): never breed the bank princess out
 local function rebankPen(graphParents)
   perfectPen()
