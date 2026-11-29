@@ -193,6 +193,12 @@ return {
   --   bankStoragePositions = { { x = -6, z = -6 } },
   bankStoragePositions = nil,
 
+  -- Trash harvested COMBS (they can't go into Apiarist's Chests and fill the
+  -- robot's cargo): true = drop every comb stack into the trash block at
+  -- trashPos (must be an inventory, e.g. a Trash Can) under cargo pressure
+  -- and at the end of each round. false = keep them (cargo fills up).
+  trashCombs = true,
+
   -- TRAITMAX settings (read by mc/run via mc/traitmax_settings.lua):
   --   prioritizeProduction  make production SPEED a traitmax target
   --   speedTier             "fastest" (>= 1.7) or "blinding" (>= 2.0, GregTech:

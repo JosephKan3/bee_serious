@@ -73,7 +73,7 @@ block `-220`. Facing west: screen up = -X (west), screen right = -Z (north).
 | -221, -12 | -220.5 78.5 -11.5 | Apiarist's Chest | (1,3) |
 | -220, -13 | -219.5 78.5 -12.5 | Apiary site1 ("Error: No queen") | (2,2) |
 | -219, -15 | -218.5 78.5 -14.5 | Apiary site2 (robot was hovering on it) | (4,1) |
-| -221, -15 | ? | Trash (grey block, not confirmed) | (4,3) |
+| -221, -15 | | Trash Can (Extra Utilities TileEntityTrashCan, confirmed by Debug Card) | (4,3) |
 | -219, -11 | | OC Cable | |
 | -219, -13 | | GregTech cable | |
 

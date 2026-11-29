@@ -547,6 +547,15 @@ procedure".
     decision). Also: free RAM dipped to 19 KB once (the bank report skipped
     itself).
 
+49. **Comb trashing (config `trashCombs`, on for testing).** robot_world
+    `trashCombs`: under cargo pressure (before the offload) and at the end
+    of every round, every comb stack in cargo goes into the trash block at
+    trashPos. Combs are identified by name/label, never anything with a bee
+    genome; it refuses (and logs) if the block isn't an inventory, so items
+    are never dropped into the world. The pen's trash at (-221, 78, -15) is
+    an Extra Utilities Trash Can (Debug Card: TileEntityTrashCan). Bee
+    discarding is still not ported; storage itself is still full.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

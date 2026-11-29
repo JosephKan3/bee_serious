@@ -352,9 +352,58 @@ function M.extractInputOutputBees(ctx)
   return "harvested:" .. n
 end
 
+-- --------------------------------------------------------------------- --
+-- COMBS (config.trashCombs, default off): Apiarist's Chests only take bees,
+-- so harvested combs pile up in cargo until it is full (in-game: 7 comb
+-- stacks blocked every fetch). With the toggle on they are dropped into the
+-- trash block (config.trashPos, e.g. a Trash Can). Never touches a bee.
+-- --------------------------------------------------------------------- --
+local function isComb(stack)
+  if not stack or stack.name == nil or stack.individual then return false end
+  local n = ((stack.name or "") .. " " .. (stack.label or "")):lower()
+  return n:find("comb", 1, true) ~= nil
+end
+M._isComb = isComb
+
+function M.trashCombs(ctx)
+  local w = ctx.world
+  if not w.config.trashCombs then return "combs: kept (config.trashCombs off)" end
+  readCargo(ctx)
+  local slots = {}
+  for slot, st in pairs(ctx.state.cargo or {}) do
+    if slot ~= w.config.honeySlot and isComb(st) then slots[#slots + 1] = slot end
+  end
+  if #slots == 0 then return "combs: none" end
+  local pos = w.config.trashPos
+  if not pos then return "combs: no trashPos configured" end
+  if not w.nav.gotoXZ(pos.x, pos.z) then return "combs: nav_failed_to_trash" end
+  local down = w.sides.down
+  local size = w.ic.getInventorySize(down)
+  if not size or size < 1 then
+    -- never drop into the world: the trash block must be an inventory
+    print("[combs] the block at trashPos is not an inventory: keeping the combs")
+    return "combs: trash_not_an_inventory"
+  end
+  table.sort(slots)
+  local stacks, items = 0, 0
+  for _, slot in ipairs(slots) do
+    local st = w.ic.getStackInInternalSlot(slot)
+    w.robotLib.select(slot)
+    for s = 1, size do
+      if w.ic.dropIntoSlot(down, s) then
+        stacks, items = stacks + 1, items + ((st and st.size) or 0)
+        break
+      end
+    end
+  end
+  readCargo(ctx)
+  return string.format("combs: trashed %d stack(s), %d item(s)", stacks, items)
+end
+
 function M.depositToStorage(ctx)
   bump(ctx, "depositToStorage")
   local w = ctx.world
+  if w.config.trashCombs then print("[combs] " .. M.trashCombs(ctx)) end
   -- legacy keeps a resident working set and only offloads surplus (bank
   -- reserve first) -- the real cargo-pressure valve
   local st = storage(ctx)

@@ -11,6 +11,8 @@ package.path = "./?.lua;./legacy/?.lua;" .. package.path
 
 -- ------------------------------------------------------------ fake pen
 local CHEST = { x = 0, z = 3 }
+local TRASH = { x = 4, z = 3 }
+local trash = { voided = 0 }
 local SITE = { name = "site1", x = 2, z = 2, mode = "traitmax" }
 local chest, cargo, apiary = {}, {}, {}
 local navAt = { x = 0, z = 0 }
@@ -20,6 +22,7 @@ local swaps = {}
 local function here()
   if navAt.x == CHEST.x and navAt.z == CHEST.z then return chest, 125 end
   if navAt.x == SITE.x and navAt.z == SITE.z then return apiary, 12 end
+  if navAt.x == TRASH.x and navAt.z == TRASH.z then return trash.inv or {}, trash.size or 1 end
   return {}, 0
 end
 local function copy(t) if not t then return nil end local c = {} for k, v in pairs(t) do c[k] = v end return c end
@@ -29,6 +32,12 @@ local ic = {
   getStackInSlot = function(_, s) local inv = here(); return copy(inv[s]) end,
   getInventorySize = function() local _, n = here(); return n end,
   dropIntoSlot = function(_, s)
+    if navAt.x == TRASH.x and navAt.z == TRASH.z then -- a trash can voids
+      if not cargo[selected] then return false end
+      trash.voided = trash.voided + cargo[selected].size
+      cargo[selected] = nil
+      return true
+    end
     local inv = here()
     if inv[s] or not cargo[selected] then return false end
     inv[s], cargo[selected] = cargo[selected], nil
@@ -474,6 +483,26 @@ check("consolidate: a look-alike pair that swapped is swapped BACK (slots unchan
   cargo[7] and cargo[7].size == 2 and cargo[8] and cargo[8].size == 5 and cargo[8].hidden == "h-other", st)
 check("consolidate: that genome is remembered and not retried next round",
   world.consolidateCargo(ctx) == "merged:0" and cargo[7].size == 2 and cargo[8].size == 5)
+
+-- combs: trashed when config.trashCombs is on, never a bee
+resetPen()
+cargo[9] = bee("drone", "Common", "Common", 3, BAD, BAD)
+config.trashPos = TRASH
+config.trashCombs = false
+world, ctx = newRun()
+local cst = world.trashCombs(ctx)
+check("trashCombs off: combs are kept", cargo[16] ~= nil and cst:find("kept") ~= nil, cst)
+config.trashCombs = true
+cst = world.trashCombs(ctx)
+check("trashCombs on: the comb stack goes into the trash", cargo[16] == nil and trash.voided == 40, cst)
+check("...bees and the honey slot are untouched", cargo[9] and cargo[9].size == 3 and cargo[1] ~= nil)
+trash.size = 0
+cargo[16] = { name = "Forestry:beeCombs", label = "Honey Comb", size = 5, maxSize = 64 }
+cst = world.trashCombs(ctx)
+check("trash block not an inventory -> keep the combs (never drop into the world)",
+  cargo[16] ~= nil and cst:find("not_an_inventory") ~= nil, cst)
+trash.size = 1
+config.trashCombs = nil
 
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
 perfectPen()

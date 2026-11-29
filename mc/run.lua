@@ -290,6 +290,7 @@ local function main()
         descend(site)
       end
       print("[cycle] " .. world.consolidateCargo(ctx))
+      if config.trashCombs then print("[cycle] " .. world.trashCombs(ctx)) end
       do
         local computer = require("computer")
         os_.sleep(0)
