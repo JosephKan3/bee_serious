@@ -290,6 +290,22 @@ clipboard, which OC ignores (and clipboard writes need a separate grant).
 Type long commands in chunks of <= 14 characters, and wait ~1 s before
 checking, because the terminal display lags behind the keystrokes.
 
+## Commands without the GUI (agentd)
+
+An OC hard drive is a folder on the host disk, so `tools/world/agentd.lua`
+watches a command file there. Start it once per machine from its terminal:
+`agentd` on Billy (in `/home`) and on the Debug Card computer (in
+`/home/manhat`). Then, from the host:
+
+    python -I tools/world/agent.py debug "penstate load perfect"
+    python -I tools/world/agent.py robot "mc/run cycle 8"
+    python -I tools/world/agent.py robot --tail
+
+agent.py queues the command, waits for agentd's done marker and prints the
+output; `--no-wait` just queues. agentd logs every command and its output to
+`agent_out.log`; `agentd stop` (as a command) or Ctrl+C ends it. While agentd
+runs, the terminal is busy: stop it to type commands by hand.
+
 ## A run crashed and Billy isn't home
 
 `mc/run` now flies home on failure by itself. If some other program left

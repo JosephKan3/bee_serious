@@ -728,11 +728,19 @@ function M.selectQualityPrincess(ctx)
     return string.format("princess: the apiary's own (purity %.2f)", purity(g))
   end
   local minP, minD = reserve(ctx)
-  local princesses = PBC.spendable(pb.bees or {}, minP, minD)
+  -- once the perfect bank is met, its last perfect princess is reserve too:
+  -- re-queening her every round hid her from T11 (which runs before the
+  -- harvest), so the robot never left this loop (in-game, rounds 3-7)
+  local isPerfect = function(g) return w.breeding.isPurebred(pb.traits, g) end
+  local banked = PBC.perfectBanked(pb.bees or {}, isPerfect, minP, minD)
+  local guardFn = banked and isPerfect or nil
+  local princesses = PBC.spendable(pb.bees or {}, minP, minD, guardFn)
   local best, score = PBC.pickPrincess(princesses, purity)
   if not best then
-    ctx.state.pbBlocked = "no spendable princess (only reserve pures)"
-    return "no spendable princess (reserve pures are never used)"
+    ctx.state.pbBlocked = "no spendable princess"
+    print("[pb-diag] no spendable princess: " ..
+      table.concat(PBC.explainPrincesses(pb.bees or {}, minP, minD, guardFn), "; "))
+    return "no spendable princess (reserves are never used)"
   end
   ctx.state.pbPrincess = best
   return string.format("princess: %s %s s%d (purity %.2f, %d candidate(s))", best.species,
@@ -921,7 +929,14 @@ function M.selectImprintPrincess(ctx)
   local p = Select.selectPrincess(ctx.state.combinePool or {}, opts, ctx.state.workingIndex)
   ctx.state.imprintPrincess = p
   ctx.state.imprintSeedX = p ~= nil and Select.xAlleles(p, opts) == 0
-  if not p then return "perfect_need_princess:restock (no spendable princess)" end
+  if not p then
+    local w = ctx.world
+    local traits = pbTraits(ctx)
+    local minP, minD = reserve(ctx)
+    print("[s2-diag] no spendable princess: " .. table.concat(PBC.explainPrincesses(
+      beeRecords(ctx, traits), minP, minD, function(g) return w.breeding.isPurebred(traits, g) end), "; "))
+    return "perfect_need_princess:restock (no spendable princess)"
+  end
   return string.format("princess: %s %s s%d (xAlleles=%d%s)", tostring(p._rec.species), p._rec.where,
     p._rec.slot, Select.xAlleles(p, opts), ctx.state.imprintSeedX and ", SEED an X-carrier" or "")
 end

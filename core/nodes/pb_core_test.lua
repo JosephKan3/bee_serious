@@ -96,5 +96,13 @@ bank[3].size = 8
 _, ds = PB.spendable(bank, 1, 8, perfect)
 check("perfect bank: 8 perfect drones (= reserve) are not spendable", #ds == 0, tostring(#ds))
 
+local why = PB.explainPrincesses({
+  bee("princess", "Majestic", true, 1, {}), bee("princess", "X", false, 1, GGG),
+  bee("princess", "Y", false, 1, {}),
+}, 1, 8, perfect)
+check("explainPrincesses names each lock reason",
+  why[1]:find("species reserve") and why[2]:find("perfect%-bank reserve") and why[3]:find("spendable"),
+  table.concat(why, " | "))
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

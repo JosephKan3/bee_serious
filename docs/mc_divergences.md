@@ -327,6 +327,21 @@ procedure".
     Tests: pb_core_test (3) + robot_world_pb_test (2). Deploy, reload
     `perfect`, rerun next.
 
+34. **Second S2 problem: the perfect-bee loop kept hiding the perfect
+    princess from T11. FIXED (off-hardware).** Same `cycle 8`, rounds 2-7:
+    PB's p1 counted 1 perfect princess + 14..33 perfect drones (above
+    1/8), yet every T11 said "not banked". T11 runs BEFORE the site's
+    harvest, and PB re-queened the one perfect princess every round
+    (perfect x perfect), so at T11 time she was always in an apiary. Fix:
+    once the perfect bank is met, PB treats it as a reserve too (its last
+    perfect princess stays in storage/cargo; drones beyond 8 may still be
+    used). In round 8, when she finally was visible, S2 found NO spendable
+    princess at both sites (PB had already hit the same in rounds 6-7):
+    Forestry never adds princesses (1 per queen), and the reserve rules
+    lock some. Not diagnosed yet: PB and S2 now log `[pb-diag]` /
+    `[s2-diag]` with every princess and why she is locked (species
+    reserve, perfect-bank reserve, or spendable).
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

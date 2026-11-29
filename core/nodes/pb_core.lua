@@ -78,6 +78,32 @@ function M.spendable(bees, minP, minD, isPerfectFn)
   return princesses, drones
 end
 
+-- one line per princess saying why she is or isn't spendable, for the log
+-- when a loop finds none ("no spendable princess" alone hid the cause)
+function M.explainPrincesses(bees, minP, minD, isPerfectFn)
+  minP = minP or 1
+  local stock = M.pureStock(bees)
+  local perfP = 0
+  if isPerfectFn then perfP = M.perfectCount(bees, isPerfectFn) end
+  local out = {}
+  for _, b in ipairs(bees) do
+    if b.role == "princess" then
+      local why
+      local perfect = isPerfectFn and isPerfectFn(b.genotype)
+      if b.pure and not (stock[b.species] and stock[b.species].princesses > minP) then
+        why = "species reserve (" .. tostring(stock[b.species] and stock[b.species].princesses or 0) .. " pure)"
+      elseif perfect and perfP <= minP then
+        why = "perfect-bank reserve (" .. perfP .. " perfect)"
+      else
+        why = "spendable"
+      end
+      out[#out + 1] = string.format("%s%s %s s%s: %s", tostring(b.species), b.pure and "(pure)" or "(hybrid)",
+        tostring(b.where), tostring(b.slot), why)
+    end
+  end
+  return out
+end
+
 -- best princess by purity (fraction of traitList fixed GG); ties prefer a
 -- bee already in cargo (no storage trip), then the lower slot number
 function M.pickPrincess(princesses, purityFn)

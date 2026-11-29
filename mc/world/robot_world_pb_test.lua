@@ -289,6 +289,20 @@ check("perfect bank reserve: the only perfect princess is NOT used; another prin
   job.princess and job.princess.slot ~= 7, job.princess and tostring(job.princess.slot) or "nil")
 check("...and the perfect bee is still banked afterwards", world.perfectBeeBanked(ctx) == true)
 
+-- PB once the perfect bank is met: its only perfect princess is not re-queened
+resetPen()
+chest[2].size = 12
+chest[3] = bee("princess", "Cultivated", "Cultivated", 1, GOOD, { 4, 40 })
+chest[7] = bee("princess", "Common", "Noble", 1, GOOD, GOOD)             -- the only perfect princess
+chest[8] = bee("drone", "Noble", "Common", 12, GOOD, GOOD)
+world, ctx = newRun()
+check("(setup) perfect bank met", world.perfectBeeBanked(ctx) == true)
+local trace3 = descendFromVisit3(ctx)
+job = ctx.state.currentJob or {}
+check("PB with the bank met: the only perfect princess stays out of the apiary",
+  job.princess == nil or job.princess.slot ~= 7, job.princess and tostring(job.princess.slot) or "nil")
+check("...so T11 still sees the perfect bee banked", world.perfectBeeBanked(ctx) == true)
+
 -- a species with a perfect species-pure bee is skipped
 perfectPen()
 chest[11] = bee("drone", "Cultivated", "Cultivated", 1, GOOD, GOOD)      -- perfect Cultivated-pure
