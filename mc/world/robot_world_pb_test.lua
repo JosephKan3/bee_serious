@@ -122,6 +122,7 @@ local function resetPen()
   for k in pairs(apiary) do apiary[k] = nil end
   swaps = {}
   cargo[1] = { name = "Forestry:honeydew", size = 64 }
+  cargo[16] = { name = "Forestry:beeCombs", label = "Honey Comb", size = 40, maxSize = 64 } -- non-bee cargo
   -- dbank: each donor exactly one pure princess (= reserve)
   chest[1] = bee("princess", "Majestic", "Majestic", 1, { 2, 10 }, { 2, 10 })       -- lifespan good
   chest[2] = bee("drone", "Majestic", "Majestic", 6, { 2, 10 }, { 2, 10 })

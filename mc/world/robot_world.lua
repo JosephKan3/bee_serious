@@ -722,7 +722,7 @@ local function beeRecords(ctx, traitList)
   local out = {}
   local function add(stack, where, slot, store)
     local d = w._derived[stack]
-    if d == nil or d.traits ~= traitList then
+    if d == nil or (d and d.traits ~= traitList) then
       local bee = stack and classify(stack)
       if not bee then w._derived[stack] = false; return end
       local ind = w.legacy.readIndividual(stack)
