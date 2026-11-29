@@ -487,6 +487,24 @@ procedure".
     Needs a decision: the speed target, and fixing the template/graph name
     mapping (an explicit alias table) so donors aren't silently missed.
 
+45. **Blinding exists: GregTech bees (missing from our templates).** The
+    template data (legacy/bee_templates.dat) was parsed from the Forestry,
+    Binnie and MagicBees source repos only, with none of GregTech's 184 bees.
+    The in-game OC API gives only the tree (getBeeBreedingData /
+    listAllSpecies / getBeeParents), not templates. From the GTNH
+    gregtech jar (javap, `tools/gt_bee_speeds.py`): GT speed alleles
+    speedBlinding = 2.0 (Magic Bees' magicbees.speedBlinding),
+    speedAccelerated = 4.0 (unused by any bee), speedUnproductive = 0.0.
+    Blinding bees: Enderium, Stardust, Trinium (Magic Bees' Blinding
+    Lightning/Amped aren't registered in this pack). GT Fastest bees:
+    Apatite, Fertilizer, Cryolite, Pyrotheum, Walrus, Machinist. Climb from
+    the pen (legacy planBreedingTree), vs 4 steps to Majestic today:
+    Machinist 9 steps (1 condition: a running GT machine below; no new
+    hives), Neighsayer 8 (plains/mountain biomes), Apatite 11, Aer 12,
+    Fertilizer 12, Stardust 13 (End dimension, Ender hive), Pyrotheum 13,
+    Cryolite 16, Walrus 16, Enderium 35 (17 conditional steps, 5 hives),
+    Trinium 47.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:
