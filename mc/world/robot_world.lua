@@ -1343,7 +1343,12 @@ function M.selectNextTargetSpecies(ctx)
   -- an X drone, and a species with only its bank princess (in-game:
   -- Industrious, 1P/0D) blocked every round while Machinist, Majestic,
   -- Meadows and Noble waited behind it
-  local pick, fallback, left, skipped = nil, nil, 0, {}
+  -- order: a target that can be UPGRADED right now (its bank princess is
+  -- free and its pure drones cover every good allele), then one with any
+  -- drone carrying it, then anything left (in-game Sel2 kept choosing
+  -- Cultivated while its princess was queened mid-upgrade, and the rounds
+  -- blocked while Imperial/Machinist/Meadows/Unweary could be upgraded)
+  local pick, upgradable, fallback, left, skipped = nil, nil, nil, 0, {}
   local full, usable
   for _, sp in ipairs(targets) do
     if done[sp] then
@@ -1351,10 +1356,11 @@ function M.selectNextTargetSpecies(ctx)
     else
       left = left + 1
       fallback = fallback or sp
+      if not upgradable and M._upgradePair(ctx, sp) then upgradable = sp end
       if hasDrone[sp] then pick = pick or sp else skipped[#skipped + 1] = sp end
     end
   end
-  pick = pick or fallback
+  pick = upgradable or pick or fallback
   ctx.state.currentSpreadTarget = pick
   if not pick then return "spread_complete (" .. #targets .. " species perfected)" end
   ctx.state.combineOpts = combineOpts(ctx, pick)

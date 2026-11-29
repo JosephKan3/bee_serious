@@ -400,6 +400,15 @@ world, ctx = newRun()
 check("upgrade: a good allele missing from every pure bee -> no upgrade (imprint's job)",
   world._upgradePair(ctx, "Cultivated") == nil)
 
+-- Sel2 prefers a target that can be upgraded right now
+perfectPen()
+chest[11] = bee("drone", "Majestic", "Majestic", 2, GOOD, GOOD)         -- perfect Majestic drone
+world, ctx = newRun()
+ctx.state.reachable = { Cultivated = true, Majestic = true }
+world.selectNextTargetSpecies(ctx)
+check("Sel2: an upgradable target (Majestic) comes before Cultivated", ctx.state.currentSpreadTarget == "Majestic",
+  tostring(ctx.state.currentSpreadTarget))
+
 -- a species with a pure TRAITMAX princess is done and skipped
 perfectPen()
 chest[3] = bee("princess", "Cultivated", "Cultivated", 1, GOOD, GOOD)    -- traitmax Cultivated princess
