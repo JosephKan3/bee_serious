@@ -41,6 +41,40 @@ local PBC = require("core.nodes.pb_core")
 -- cargo snapshot helpers
 -- --------------------------------------------------------------------- --
 
+-- MEMORY: OC hands back each bee's genome as nested tables, every species
+-- entry with a dozen fields; the storage cache holds ~250 of them and the
+-- robot (2 MB) ran out of RAM. Keep only what the code reads: item fields,
+-- isAnalyzed, and per allele the traits (species trimmed to name/uid).
+local KEEP_TRAITS = {
+  species = true, fertility = true, speed = true, lifespan = true, flowering = true,
+  flowerProvider = true, temperatureTolerance = true, humidityTolerance = true, nocturnal = true,
+  tolerantFlyer = true, caveDwelling = true, effect = true, territory = true,
+}
+local function trimAllele(t)
+  if type(t) ~= "table" then return t end
+  local o = {}
+  for k in pairs(KEEP_TRAITS) do
+    local v = t[k]
+    if k == "species" and type(v) == "table" then v = { name = v.name, uid = v.uid } end
+    o[k] = v
+  end
+  return o
+end
+local function compactStack(st)
+  if not st or st.name == nil then return st end
+  local c = {}
+  for k, v in pairs(st) do
+    if k ~= "individual" and type(v) ~= "table" then c[k] = v end -- item fields (all scalars)
+  end
+  local ind = st.individual
+  if ind then
+    c.individual = { isAnalyzed = ind.isAnalyzed, displayName = ind.displayName,
+                     active = trimAllele(ind.active), inactive = trimAllele(ind.inactive) }
+  end
+  return c
+end
+M._compactStack = compactStack
+
 local function isHoney(stack)
   if not stack then return false end
   local n = (stack.name or ""):lower()
@@ -56,7 +90,7 @@ local function readCargo(ctx)
   local size = w.robotLib.inventorySize()
   local cargo, honey = {}, 0
   for slot = 1, size do
-    local stack = w.ic.getStackInInternalSlot(slot)
+    local stack = compactStack(w.ic.getStackInInternalSlot(slot))
     if stack and slot == w.config.honeySlot and isHoney(stack) then
       honey = honey + (stack.size or 0)
     elseif stack then
@@ -113,11 +147,11 @@ local function storage(ctx)
       io = {
         gotoXZ = function(x, z) return w.nav.gotoXZ(x, z) end,
         size = function() return w.ic.getInventorySize(down) end,
-        get = function(s) return w.ic.getStackInSlot(down, s) end,
+        get = function(s) return compactStack(w.ic.getStackInSlot(down, s)) end,
         drop = function(s) return w.ic.dropIntoSlot(down, s) end,
         suck = function(s, n) return w.ic.suckFromSlot(down, s, n) end,
         select = function(s) return w.robotLib.select(s) end,
-        cargoGet = function(s) return w.ic.getStackInInternalSlot(s) end,
+        cargoGet = function(s) return compactStack(w.ic.getStackInInternalSlot(s)) end,
       },
       classify = w.classify or legacyClassify(w),
       isBank = function(i) return w.legacy.isBankStore and w.legacy.isBankStore(w.config, i) or false end,

@@ -164,6 +164,12 @@ local function main()
   while name and name ~= "Cycle" do
     name = Engine.step(ctx, name).next
   end
+  do
+    local computer = require("computer")
+    os.sleep(0)
+    print(string.format("[mem] after scan: free %d KiB of %d", computer.freeMemory() // 1024,
+      computer.totalMemory() // 1024))
+  end
 
   if mode == "cycle" then
     -- the Mode descent for one site, to its first rest (Enq1/Chk1 or a
