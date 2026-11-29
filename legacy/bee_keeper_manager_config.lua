@@ -193,6 +193,20 @@ return {
   --   bankStoragePositions = { { x = -6, z = -6 } },
   bankStoragePositions = nil,
 
+  -- TRAITMAX settings (read by mc/run via mc/traitmax_settings.lua):
+  --   prioritizeProduction  make production SPEED a traitmax target
+  --   speedTier             "fastest" (>= 1.7) or "blinding" (>= 2.0, GregTech:
+  --                         Enderium / Stardust / Trinium, a much longer climb)
+  --   speedDonor            preferred speed donor species (nil = the planner's
+  --                         pick). Machinist (Fastest) is 9 steps from Forest +
+  --                         Meadows and needs a RUNNING GT machine under the
+  --                         apiary: mc/run asks you to confirm that once.
+  traitmax = {
+    prioritizeProduction = true,
+    speedTier = "fastest",
+    speedDonor = "Machinist",
+  },
+
   -- sites gets filled in by bee_keeper_manager_run.lua from the persisted
   -- scan + siteOverrides above (see M.loadSites) -- leave nil here.
   sites = nil,

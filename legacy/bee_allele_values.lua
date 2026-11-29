@@ -25,6 +25,9 @@ local M = {}
 M.speed = {
   slowest = 0.3, slower = 0.6, slow = 0.8, normal = 1.0, norm = 1.0,
   fast = 1.2, faster = 1.4, fastest = 1.7,
+  -- GregTech (GTBees.class): speedBlinding = 2.0 (magicbees.speedBlinding),
+  -- speedAccelerated = 4.0 (no bee uses it)
+  blinding = 2.0, accelerated = 4.0,
 }
 M.fertility = { low = 1, normal = 2, norm = 2, high = 3, maximum = 4 }
 M.flowering = {

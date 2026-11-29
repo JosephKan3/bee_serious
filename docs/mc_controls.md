@@ -306,6 +306,28 @@ output; `--no-wait` just queues. agentd logs every command and its output to
 `agent_out.log`; `agentd stop` (as a command) or Ctrl+C ends it. While agentd
 runs, the terminal is busy: stop it to type commands by hand.
 
+## Traitmax settings (production speed)
+
+`config.traitmax` in `bee_keeper_manager_config.lua` (applied by
+`mc/traitmax_settings.lua`):
+
+- `prioritizeProduction = true`: production speed is a traitmax target.
+- `speedTier = "fastest"` (>= 1.7) or `"blinding"` (>= 2.0, GregTech only:
+  Enderium / Stardust / Trinium, which need hive species the pen doesn't have).
+- `speedDonor = "Machinist"`: only this species may supply speed (nil/false
+  lets the planner choose; it picks Apatite on its own).
+
+GregTech bees are missing from `bee_templates.dat`; `bee_templates_gt.dat`
+(regenerate: `python -I tools/gt_bee_speeds.py --emit legacy/bee_templates_gt.dat`)
+adds their speeds. Deploy it and `bee_allele_values.lua` (blinding = 2.0).
+
+**One-time acceptance:** with Machinist as the donor, `mc/run cycle` stops at
+startup and asks you to type `yes` in Billy's terminal, confirming a
+RUNNING GregTech machine sits under EVERY apiary (Machinist's mutation
+needs one). It's saved in `/home/mc_accepted.txt` (delete it to be asked again).
+Accepted conditions count as met; every other special condition is still
+deferred and logged.
+
 ## Bank report
 
 `/home/bank_report.txt` on Billy (host: the robot's home folder) is

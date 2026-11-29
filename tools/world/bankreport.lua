@@ -39,6 +39,10 @@ config.trashPos = config.trashPos or saved.trashPos
 config.workingSlots = L.resolveWorkingSlots(config)
 L.loadMutationGraph(config)
 L.loadTemplates(config)
+do -- the same traitmax settings as mc/run (speed target, GT templates, donor)
+  local gtChunk = loadfile("/home/bee_templates_gt.dat")
+  print(require("mc.traitmax_settings").apply(config, require("bee_trait_config"), gtChunk and gtChunk() or nil))
+end
 Nav.setHome(nil)
 
 local world = RW.new({

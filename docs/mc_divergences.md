@@ -505,6 +505,21 @@ procedure".
     Cryolite 16, Walrus 16, Enderium 35 (17 conditional steps, 5 hives),
     Trinium 47.
 
+46. **Production speed is now a traitmax target, via Machinist
+    (configurable).** `config.traitmax` (prioritizeProduction / speedTier /
+    speedDonor), applied by `mc/traitmax_settings.lua`: GT speed templates
+    merged (`bee_templates_gt.dat`, 81 new keys), speed target >= 1.7, and
+    speed only from the preferred donor, so the planner banks Machinist
+    (9 steps; on its own it picked Apatite). Machinist's mutation needs a
+    running GT machine under the apiary: mc/run requires a typed `yes`
+    once (saved in /home/mc_accepted.txt), then treats that condition as met.
+    Tests: `mc/traitmax_settings_test.lua` (real graph + planner: Machinist
+    pinned, condition accepted / deferred, planner's own pick, blinding
+    uncoverable from the pen but covered with all hives, production off).
+    In-game `bankreport` with the new settings: coverable traits are now
+    fertility, SPEED, lifespan, and 0 perfect bees (the Diligent "giga
+    bank" was never fast), so the next run climbs toward Machinist.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

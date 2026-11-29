@@ -112,8 +112,24 @@ local function main()
     -- whole robot until poked. Unattended, that freezes every site, so
     -- defer the step instead (logged; the site just tries again next
     -- round). Pass "interactive" as a 3rd arg for legacy's beep-and-wait.
+    -- Conditions the user ACCEPTED (set up in the world) count as met; see
+    -- the acceptance prompt below and mc/traitmax_settings.lua.
+    local TS = require("mc.traitmax_settings")
+    local accepted = {}
+    do
+      local af = io.open("/home/mc_accepted.txt", "r")
+      if af then
+        for line in af:lines() do if line ~= "" then accepted[line] = true end end
+        af:close()
+      end
+    end
     if args[3] ~= "interactive" then
       config.confirmCondition = function(conds, sub)
+        if TS.allAccepted(conds, accepted) then
+          print(string.format("[special condition] '%s': accepted by the user (%s)", tostring(sub),
+            table.concat(conds, "; ")))
+          return true
+        end
         print(string.format("[special condition] deferring '%s': needs %s", tostring(sub),
           table.concat(conds, "; ")))
         return false
@@ -141,6 +157,30 @@ local function main()
     print("mutation graph: " .. (g and "loaded" or ("MISSING " .. tostring(gerr))))
     local t, terr = L.loadTemplates(config)
     print("templates: " .. (t and "loaded" or ("MISSING " .. tostring(terr))))
+    -- traitmax settings (config.traitmax): GT speed templates, the speed
+    -- target and the preferred speed donor
+    local gtChunk = loadfile("/home/bee_templates_gt.dat")
+    print(TS.apply(config, require("bee_trait_config"), gtChunk and gtChunk() or nil))
+    -- REQUIRED one-time acceptance: Machinist's mutation needs a running
+    -- GT machine under the apiary (special-condition handling is basic
+    -- for now: the user sets it up, the robot trusts it)
+    local ts = TS.settings(config)
+    if ts.prioritizeProduction and ts.speedDonor and ts.speedDonor:lower() == "machinist"
+        and not accepted.gt_machine then
+      print("")
+      print("==== ACTION REQUIRED ====")
+      print(TS.KNOWN.gt_machine.prompt)
+      io.write("Type 'yes' once that is in place (anything else aborts): ")
+      local answer = io.read() or ""
+      if answer:lower() ~= "yes" then
+        print("not accepted: aborting (set config.traitmax.prioritizeProduction = false to run without it)")
+        error("special condition not accepted by the user", 0)
+      end
+      local af = io.open("/home/mc_accepted.txt", "a")
+      if af then af:write("gt_machine\n"); af:close() end
+      accepted.gt_machine = true
+      print("accepted: saved to /home/mc_accepted.txt (delete that file to be asked again)")
+    end
   end
 
   local world = RobotWorld.new({
