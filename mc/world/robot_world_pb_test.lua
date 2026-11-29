@@ -212,5 +212,83 @@ chest[8].size = 7
 world, ctx = newRun()
 check("only 7 perfect drones -> not yet", world.perfectBeeBanked(ctx) == false)
 
+
+-- ================================================================ S2
+require("core.nodes.s2")
+local function descendFrom(ctx, start)
+  local trace, name, n = {}, start, 0
+  while name and n < 30 do
+    local r = Engine.step(ctx, name)
+    trace[#trace + 1] = r.node .. ": " .. tostring(r.status)
+    n = n + 1
+    if r.node == "Enq2" then break end
+    name = r.next
+  end
+  return trace
+end
+
+-- the `perfect` shape: a perfect (but species-hybrid) princess + perfect
+-- drones; every donor still has exactly its one reserve pure princess
+local function perfectPen()
+  resetPen()
+  chest[2].size = 12                                                     -- Majestic drones, surplus
+  chest[7] = bee("princess", "Common", "Noble", 1, GOOD, GOOD)           -- perfect hybrid princess
+  chest[8] = bee("drone", "Noble", "Common", 12, GOOD, GOOD)             -- perfect drones (donor)
+  chest[9] = bee("drone", "Cultivated", "Common", 3, GOOD, BAD)          -- Cultivated carrier drone
+end
+
+perfectPen()
+world, ctx = newRun()
+check("S2 entry: T11 sees the perfect bee banked", world.perfectBeeBanked(ctx) == true)
+trace = descendFrom(ctx, "Reach")
+for _, t in ipairs(trace) do print("   " .. t) end
+check("Reach: spread targets = the banked species only (Common has no pure princess here)",
+  ctx.state.reachable and ctx.state.reachable.Majestic and ctx.state.reachable.Cultivated
+  and not ctx.state.reachable.Common, "")
+check("Sel2: first unperfected species by name (Cultivated)", ctx.state.currentSpreadTarget == "Cultivated",
+  tostring(ctx.state.currentSpreadTarget))
+job = ctx.state.currentJob or {}
+check("an imprint job was built and loaded", job.type == "imprint" and #swaps == 2, tostring(job.type))
+check("RESERVE: no species' only pure princess was used as the queen",
+  job.princess and not (job.princess.pure and (job.princess.species == "Majestic"
+    or job.princess.species == "Cultivated" or job.princess.species == "Common")),
+  job.princess and (job.princess.species .. tostring(job.princess.pure)) or "nil")
+check("no spendable Cultivated-carrier princess -> SEED with the best princess (the perfect one)",
+  ctx.state.imprintSeedX == true and job.princess and job.princess.slot == 7,
+  job.princess and tostring(job.princess.slot) or "nil")
+check("...crossed with a PURE Cultivated drone from its surplus (9 > reserve 8)",
+  job.drone and job.drone.slot == 4 and job.drone.pure, job.drone and tostring(job.drone.slot) or "nil")
+
+-- once a spendable Cultivated-carrier princess exists, she is preferred
+-- over the (higher-fitness) non-carrier and no seeding happens
+perfectPen()
+chest[10] = bee("princess", "Cultivated", "Common", 1, GOOD, BAD)       -- V:Cultivated carrier
+world, ctx = newRun()
+world.getAllReachableSpecies(ctx)
+trace = descendFrom(ctx, "Sel2")
+for _, t in ipairs(trace) do print("   " .. t) end
+job = ctx.state.currentJob or {}
+check("an X-carrier princess is preferred (no seed)",
+  ctx.state.imprintSeedX == false and job.princess and job.princess.slot == 10,
+  string.format("seed=%s princess=%s", tostring(ctx.state.imprintSeedX),
+    job.princess and tostring(job.princess.slot) or "nil"))
+check("...and the drone carries the working trait's good allele",
+  job.drone and job.drone.genotype and ((job.drone.genotype[ctx.state.workingTrait] or {}).active == "good"
+    or (job.drone.genotype[ctx.state.workingTrait] or {}).inactive == "good"),
+  job.drone and tostring(job.drone.species) or "nil")
+
+-- a species with a perfect species-pure bee is skipped
+perfectPen()
+chest[11] = bee("drone", "Cultivated", "Cultivated", 1, GOOD, GOOD)      -- perfect Cultivated-pure
+world, ctx = newRun()
+world.getAllReachableSpecies(ctx)
+world.selectNextTargetSpecies(ctx)
+check("Cultivated already perfected -> Sel2 moves on to Majestic",
+  ctx.state.currentSpreadTarget == "Majestic" and ctx.state.spreadBanked.Cultivated == true,
+  tostring(ctx.state.currentSpreadTarget))
+ctx.state.reachable = { Cultivated = true }
+world.selectNextTargetSpecies(ctx)
+check("every target perfected -> spread complete", ctx.state.currentSpreadTarget == nil)
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

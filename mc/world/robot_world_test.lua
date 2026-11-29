@@ -114,8 +114,8 @@ check("honeyCount refreshed after restock", ctx.state.honeyCount == 64)
 
 -- stubs never touch the world
 local before = calls.offload
-check("unported S2 stub is a no-op with an mc_todo status",
-  world.selectImprintPrincess(ctx) == "mc_todo:selectImprintPrincess" and ctx.state.mcTodo.selectImprintPrincess == 1
+check("unported rainbow stub is a no-op with an mc_todo status",
+  world.rainbowCollect(ctx) == "mc_todo:rainbowCollect" and ctx.state.mcTodo.rainbowCollect == 1
   and calls.offload == before)
 check("enqueue with no job is a safe no-op", world.enqueueBreedingJob(ctx) == "no_job")
 check("discardSurplus is a stub (never trashes)", world.discardSurplus(ctx) == "mc_todo:discardSurplus")

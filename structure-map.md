@@ -234,7 +234,9 @@ Minecraft backend is a drop-in with the same method names, no node changes.
   entered from T7 once every donor is banked; legacy runQualitySite's
   selection with the genebank reserve rule). Planning reuses legacy's
   census + graph + templates + bee_breeding; job choice is core's.
-  Rainbow/species/S2/discard are still no-op stubs (`mc_todo:<name>`).
+  The **spread loop S2** too (Reach/Sel2/q1-q5/Chk2/Cross2: banked species,
+  cargo + storage pools, reserve rule, X-carrier seeding).
+  Rainbow/species/discard are still no-op stubs (`mc_todo:<name>`).
   `mc/run cycle N` breeds; `mc/run` alone is the read-only probe. Port
   the rest one method at a time, each checked in-game with
   `tools/world/dumpstate.lua` before and after.

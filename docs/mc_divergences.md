@@ -291,6 +291,28 @@ procedure".
     at `perfect` would have done one extra PB round. robot_world's
     perfectBeeBanked now plans the donor set itself when needed.
 
+32. **S2 (spread loop) ported, off-hardware only so far.** robot_world now
+    implements Reach/Sel2/q1-q5/Chk2/Cross2 (no more `mc_todo` for S2).
+    Decisions that differ from the sim's fake world, each made for the
+    real pen:
+    - Spread targets = species already BANKED (>= 1 pure princess). The
+      sim used every graph-reachable species, which on hardware is the
+      whole Forestry tree, and S2 can't imprint onto a species it doesn't
+      own.
+    - Pools = cargo + storage via the slot cache (legacy only ever looked at
+      cargo), and only SPENDABLE bees are bred (same reserve rule as PB).
+    - Seeding: the climb leaves each species ONE pure princess (reserve)
+      and few hybrid carriers, so often no spendable X-carrier princess
+      exists. Then the best spendable princess (normally the perfect one)
+      is crossed with the most-X drone, pure X surplus first, so the
+      offspring carry X plus every good allele. Legacy would fall back to
+      a non-X princess with the trait donor, which never builds the X line.
+    - q1's stage counts ALL bees, so a reserve X-pure bee still shows X's
+      progress; done = Combine.isDone over all bees.
+    Tests: 7 S2 scenarios in `mc/world/robot_world_pb_test.lua` (real legacy
+    genetics, the `perfect` shape). **Not yet run in-game** (the user has
+    the controls); next: `penstate load perfect`, deploy, `mc/run cycle N`.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

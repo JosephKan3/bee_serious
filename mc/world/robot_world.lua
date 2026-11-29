@@ -20,7 +20,9 @@
            logic; c0 = legacy buildSchedulerState over the merged
            storage+cargo census (so core's s1_scheduler_core picks the job);
            fetchJobParents + enqueueBreedingJob talk to the hardware.
-    STUB   rainbow/species modes, S2 (spread loop), discardSurplus:
+    REAL   perfect-bee loop (core/nodes/pb.lua) and spread loop S2
+           (core/nodes/s2.lua), both from cargo + storage-cache pools
+    STUB   rainbow/species modes, discardSurplus:
            returns "mc_todo:<name>", records the call in
            ctx.state.mcTodo, and does NOTHING to the world. A probe run
            therefore can never load an apiary or trash a bee by accident.
@@ -809,8 +811,185 @@ local function enqueueQuality(ctx)
   w.robotLib.select(dSlot)
   if not w.beekeeper.swapDrone(down) then readCargo(ctx); return "swap_drone_failed" end
   readCargo(ctx)
-  return string.format("loaded quality at %s: princess %s%s x drone %s (score %.1f)", tostring(site.name),
-    pSlot and ("s" .. pSlot) or "(apiary's own)", "", job.drone.species, job.score or 0)
+  return string.format("loaded %s at %s: princess %s x drone %s (score %.1f)", job.type, tostring(site.name),
+    pSlot and ("s" .. pSlot) or "(apiary's own)", job.drone.species, job.score or 0)
+end
+
+-- --------------------------------------------------------------------- --
+-- SPREAD loop (core/nodes/s2.lua): imprint the perfect bee's good alleles
+-- onto each banked species X, one trait at a time (legacy runPerfectSite's
+-- INTRODUCE / HOMOZYGIZE selection, core s2_combine_core + s2_pair_select).
+-- Pools come from cargo + storage (storage cache, no I/O). Same genebank
+-- reserve rule as the perfect-bee loop: a species' last pure princesses /
+-- last minD pure drones are never bred away.
+-- --------------------------------------------------------------------- --
+
+local function combineOpts(ctx, target)
+  local w = ctx.world
+  return { target = target, traitOrder = pbTraits(ctx), isGood = w.traitCfg.isGoodValue,
+           speciesKey = w.traitCfg.speciesKey }
+end
+
+-- every analyzed bee as a combine genome { species=, [trait]= raw values,
+-- _princess=, _rec=<pb_core record> }; plus the spendable subset
+local function combinePools(ctx)
+  local w = ctx.world
+  local traits = pbTraits(ctx)
+  local recs = beeRecords(ctx, traits)
+  local minP, minD = reserve(ctx)
+  local sp, sd = PBC.spendable(recs, minP, minD)
+  local spendable = {}
+  for _, r in ipairs(sp) do spendable[r] = true end
+  for _, r in ipairs(sd) do spendable[r] = true end
+  local full, usable = {}, {}
+  for _, r in ipairs(recs) do
+    local stack = r.where == "cargo" and (ctx.state.cargo or {})[r.slot]
+      or (r.where == "storage" and storage(ctx).stores[r.store].slots[r.slot])
+    local ind = stack and w.legacy.readIndividual(stack)
+    if ind then
+      local g = { species = { active = ind.active.species, inactive = ind.inactive.species },
+                  _princess = (r.role == "princess"), _rec = r }
+      for _, t in ipairs(traits) do g[t] = { active = ind.active[t], inactive = ind.inactive[t] } end
+      full[#full + 1] = g
+      if spendable[r] then usable[#usable + 1] = g end
+    end
+  end
+  return full, usable
+end
+
+-- Reach: the spread targets = every species already banked (>= 1 pure
+-- princess, apiary grow queens included). Unowned species need the climb
+-- (rainbow) first; that is not this loop's job.
+function M.getAllReachableSpecies(ctx)
+  bump(ctx, "getAllReachableSpecies")
+  readCargo(ctx)
+  local cen = refreshCensus(ctx)
+  local set, n = {}, 0
+  for sp, rec in pairs(cen.summary or {}) do
+    if (rec.purePrincesses or 0) >= 1 then set[sp] = true; n = n + 1 end
+  end
+  ctx.state.reachable = set
+  return string.format("spread targets: %d banked species", n)
+end
+
+-- Sel2: first target (by name) with no perfect species-pure bee yet
+function M.selectNextTargetSpecies(ctx)
+  bump(ctx, "selectNextTargetSpecies")
+  local Combine = require("core.nodes.s2_combine_core")
+  local targets = {}
+  for sp in pairs(ctx.state.reachable or {}) do targets[#targets + 1] = sp end
+  table.sort(targets)
+  local full, usable = combinePools(ctx)
+  ctx.state.spreadBanked = ctx.state.spreadBanked or {}
+  local pick, left = nil, 0
+  for _, sp in ipairs(targets) do
+    local opts = combineOpts(ctx, sp)
+    if Combine.isDone(full, opts) then
+      ctx.state.spreadBanked[sp] = true
+    else
+      left = left + 1
+      pick = pick or sp
+    end
+  end
+  ctx.state.currentSpreadTarget = pick
+  if not pick then return "spread_complete (" .. #targets .. " species perfected)" end
+  ctx.state.combineOpts = combineOpts(ctx, pick)
+  ctx.state.combinePoolFull = full
+  ctx.state.combinePool = usable -- q2-q5 select ONLY from spendable bees
+  return string.format("spread target: %s (%d remaining, pool %d spendable / %d)", pick, left,
+    #usable, #full)
+end
+
+-- q1: stage over ALL bees (a reserve X-pure bee still shows how far X got)
+function M.computeWorkingTrait(ctx)
+  bump(ctx, "computeWorkingTrait")
+  local Combine = require("core.nodes.s2_combine_core")
+  local trait, working, stage = Combine.workingTrait(ctx.state.combinePoolFull or {}, ctx.state.combineOpts)
+  ctx.state.workingTrait, ctx.state.workingIndex, ctx.state.combineStage = trait, working, stage
+  if not trait then return "combine already done for " .. tostring(ctx.state.currentSpreadTarget) end
+  return string.format("working trait: %s (stage %d/%d)", trait, stage, #ctx.state.combineOpts.traitOrder)
+end
+
+-- q2: prefer an X-carrier princess (xFit); if NONE is spendable, SEED one:
+-- the best-fit spendable princess will be crossed with an X drone (q4/q5
+-- then pick the X drone), so the offspring carry X plus the good alleles
+function M.selectImprintPrincess(ctx)
+  bump(ctx, "selectImprintPrincess")
+  local Select = require("core.nodes.s2_pair_select")
+  local opts = ctx.state.combineOpts
+  local p = Select.selectPrincess(ctx.state.combinePool or {}, opts, ctx.state.workingIndex)
+  ctx.state.imprintPrincess = p
+  ctx.state.imprintSeedX = p ~= nil and Select.xAlleles(p, opts) == 0
+  if not p then return "perfect_need_princess:restock (no spendable princess)" end
+  return string.format("princess: %s %s s%d (xAlleles=%d%s)", tostring(p._rec.species), p._rec.where,
+    p._rec.slot, Select.xAlleles(p, opts), ctx.state.imprintSeedX and ", SEED an X-carrier" or "")
+end
+
+-- best X-carrier drone (most X alleles, then fitness): the seed cross
+local function seedDrone(ctx)
+  local Select = require("core.nodes.s2_pair_select")
+  local opts, best, bs = ctx.state.combineOpts, nil, nil
+  for _, g in ipairs(ctx.state.combinePool or {}) do
+    if not g._princess and Select.xAlleles(g, opts) >= 1 then
+      local s = Select.xAlleles(g, opts) * 1000 + Select.xFit(g, opts, ctx.state.workingIndex)
+      if not best or s > bs then best, bs = g, s end
+    end
+  end
+  return best
+end
+
+local function imprintJob(ctx, drone, kind)
+  local p = ctx.state.imprintPrincess
+  ctx.state.imprintDrone = drone
+  if not (p and drone) then
+    ctx.state.currentJob = { type = "blocked", need = p and ("no " .. kind .. " drone") or "no spendable princess" }
+    return "job = blocked: " .. ctx.state.currentJob.need
+  end
+  ctx.state.currentJob = { type = "imprint", princess = p._rec, drone = drone._rec, score = 0, kind = kind }
+  return string.format("job = imprint %s (%s): princess %s %s s%d x drone %s %s s%d",
+    tostring(ctx.state.currentSpreadTarget), kind, tostring(p._rec.species), p._rec.where, p._rec.slot,
+    tostring(drone._rec.species), drone._rec.where, drone._rec.slot)
+end
+
+-- q4: INTRODUCE -- a donor drone carrying the working trait's good allele
+function M.selectIntroduceDrone(ctx)
+  bump(ctx, "selectIntroduceDrone")
+  if ctx.state.imprintSeedX then return imprintJob(ctx, seedDrone(ctx), "seed X-carrier") end
+  local Select = require("core.nodes.s2_pair_select")
+  local d = Select.selectIntroduceDrone(ctx.state.combinePool or {}, ctx.state.combineOpts,
+    ctx.state.workingIndex, ctx.state.workingTrait)
+  return imprintJob(ctx, d, "introduce " .. tostring(ctx.state.workingTrait))
+end
+
+-- q5: HOMOZYGIZE -- the best X-carrier drone that has the good allele
+function M.selectHomozygizeDrone(ctx)
+  bump(ctx, "selectHomozygizeDrone")
+  if ctx.state.imprintSeedX then return imprintJob(ctx, seedDrone(ctx), "seed X-carrier") end
+  local Select = require("core.nodes.s2_pair_select")
+  local d = Select.selectHomozygizeDrone(ctx.state.combinePool or {}, ctx.state.combineOpts,
+    ctx.state.workingIndex, ctx.state.workingTrait)
+  return imprintJob(ctx, d, "homozygize " .. tostring(ctx.state.workingTrait))
+end
+
+-- Chk2: a perfect species-pure X bee exists (cargo + storage)
+function M.targetSpeciesBanked(ctx)
+  local Combine = require("core.nodes.s2_combine_core")
+  local target = ctx.state.currentSpreadTarget
+  if not target then return false end
+  local full = combinePools(ctx)
+  return Combine.isDone(full, ctx.state.combineOpts or combineOpts(ctx, target))
+end
+
+-- Cross2: X is perfected. Its perfect bee is already in cargo/storage (the
+-- bank lives in storage; cargo pressure offloads it), so nothing moves:
+-- record it so Sel2 rotates on.
+function M.crossbreedPerfectOntoTarget(ctx)
+  bump(ctx, "crossbreedPerfectOntoTarget")
+  local target = ctx.state.currentSpreadTarget
+  if not target then return "cross2_no_target" end
+  ctx.state.spreadBanked = ctx.state.spreadBanked or {}
+  ctx.state.spreadBanked[target] = true
+  return "perfected " .. target .. " (perfect species-pure bee banked)"
 end
 
 function M.enqueueBreedingJob(ctx)
@@ -820,7 +999,7 @@ function M.enqueueBreedingJob(ctx)
   if not job then return "no_job" end
   if job.type == "done" then return "job_done:" .. tostring(ctx.state.currentClimbTarget) end
   if job.type == "blocked" then return "blocked:" .. tostring(job.need) end
-  if job.type == "quality" then
+  if job.type == "quality" or job.type == "imprint" then
     if not site then return "no_site" end
     return enqueueQuality(ctx)
   end
@@ -884,10 +1063,7 @@ end
 
 M.TODO = {
   "discardSurplus",
-  "rainbowCollect", "speciesClimb", "getAllReachableSpecies",
-  "selectNextTargetSpecies", "computeWorkingTrait", "selectImprintPrincess",
-  "selectIntroduceDrone", "selectHomozygizeDrone", "targetSpeciesBanked",
-  "crossbreedPerfectOntoTarget",
+  "rainbowCollect", "speciesClimb",
 }
 
 for _, name in ipairs(M.TODO) do

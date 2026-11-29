@@ -172,7 +172,10 @@ local function main()
       ctx.state.currentSite = site
       for _, k in ipairs({ "currentJob", "currentJobSpec", "currentJobDirection",
                            "currentClimbTarget", "climbSteps", "s1BaseJob", "parentsReady",
-                           "donorsBanked", "pb", "pbGrowSpecies", "pbPrincess", "pbBlocked", "s1" }) do
+                           "donorsBanked", "pb", "pbGrowSpecies", "pbPrincess", "pbBlocked", "s1",
+                           "currentSpreadTarget", "combinePool", "combinePoolFull", "combineOpts",
+                           "workingTrait", "workingIndex", "combineStage", "imprintPrincess",
+                           "imprintDrone", "imprintSeedX" }) do
         ctx.state[k] = nil
       end
       local n, name = 0, "Mode"
@@ -182,7 +185,7 @@ local function main()
         -- Enq1 is the act of this descent (load, or an honest refusal);
         -- Chk1/Bank only matter once a donor is banked, which T7 already
         -- accounts for on the next round
-        if r.node == "Enq1" or r.node == "Enq3" then break end
+        if r.node == "Enq1" or r.node == "Enq2" or r.node == "Enq3" or r.node == "Cross2" then break end
         name = r.next
       end
       -- [s1-diag]: when the scheduler concedes, dump exactly what it saw

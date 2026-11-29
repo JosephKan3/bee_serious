@@ -204,6 +204,13 @@ flowchart TB
   %% NB: same pop logic as the climb loop — "not yet" (Chk2) and the post-Cross2 state
   %% are leaves; the next tick's Mode/T11/Reach naturally redescends into Sel2, which
   %% holds its own round-robin cursor over reachable species.
+  %% HARDWARE (mc/world/robot_world.lua, 2026-11-28): Reach = every species already
+  %% BANKED (>= 1 pure princess; unowned species need the climb first). Pools are
+  %% cargo + storage (storage cache). q2-q5 pick only SPENDABLE bees (genebank
+  %% reserve rule, same as PB). If no spendable X-carrier princess exists, q2 takes
+  %% the best spendable princess and q4/q5 SEED: cross her with the most-X drone
+  %% (pure X surplus first), so the offspring carry X plus the good alleles.
+  %% q1's stage counts ALL bees (a reserve X-pure bee still shows X's progress).
   S2 --> Enq2["enqueueBreedingJob()"]
   Enq2 --> Chk2{"targetSpeciesBanked() — sufficient perfected target bees?"}
   Chk2 -->|yes| Cross2["crossbreedPerfectOntoTarget() → bank perfected species"]
