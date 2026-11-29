@@ -226,6 +226,13 @@ flowchart TB
   %% the best spendable princess and q4/q5 SEED: cross her with the most-X drone
   %% (pure X surplus first), so the offspring carry X plus the good alleles.
   %% q1's stage counts ALL bees (a reserve X-pure bee still shows X's progress).
+  %% 2026-11-29: Sel2 skips drone-less targets and prefers an UPGRADABLE one; a
+  %% species is done only with a pure TRAITMAX princess. q1 first checks UPGRADE:
+  %% the plain pure bank princess x the best pure X drone (perfect first), once
+  %% the pure X drones cover every good allele -- pure x pure, so she returns pure
+  %% (user rule: a pure can always be bred with a pure / pure traitmax drone).
+  q1 -->|"upgradable"| up["UPGRADE: bank princess x best pure X drone"]
+  up --> Enq2
   S2 --> Enq2["enqueueBreedingJob()"]
   Enq2 --> Chk2{"targetSpeciesBanked() — sufficient perfected target bees?"}
   Chk2 -->|yes| Cross2["crossbreedPerfectOntoTarget() → bank perfected species"]
