@@ -107,7 +107,7 @@ check("explainPrincesses names each lock reason",
 -- LINE: one identical, homozygous genome
 local KEYS = { "species", "speed" }
 local function lb(role, n, sa, si, pa, pi)
-  return { role = role, size = n, genotype = GGG, gene = { species = { a = sa, i = si }, speed = { a = pa, i = pi } } }
+  return { role = role, size = n, genotype = GGG, gene = { sa, si, pa, pi } }
 end
 local Tl = PB.lineTarget({
   lb("drone", 10, "Noble", "Noble", "fast", "fast"),
@@ -115,11 +115,11 @@ local Tl = PB.lineTarget({
   lb("drone", 4, "Red", "Red", "slow", "slow"),
 }, perfect, KEYS)
 check("lineTarget: the LARGEST homozygous group wins (Noble/fast x10 over Red/slow x4)",
-  Tl and Tl.species == "Noble" and Tl.speed == "fast")
+  Tl and Tl[1] == "Noble" and Tl[2] == "fast")
 local Tp = PB.lineTarget({ lb("drone", 5, "Noble", "Common", "fast", "slow"),
   lb("drone", 9, "Common", "Common", "slow", "fast") }, perfect, KEYS)
 check("lineTarget: no homozygous group yet -> most common allele per chromosome",
-  Tp and Tp.species == "Common", Tp and Tp.species or "nil")
+  Tp and Tp[1] == "Common", Tp and Tp[1] or "nil")
 check("lineScore / isLine", PB.lineScore(lb("drone", 1, "Noble", "Common", "fast", "fast"), Tl, KEYS) == 3
   and PB.isLine(lb("drone", 1, "Noble", "Noble", "fast", "fast"), Tl, KEYS))
 local ok, lp, ld = PB.lineBanked({ lb("princess", 1, "Noble", "Noble", "fast", "fast"),

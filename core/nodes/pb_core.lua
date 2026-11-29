@@ -106,15 +106,19 @@ end
 -- Drones only stack with byte-identical NBT, so the perfect line must be
 -- HOMOZYGOUS on every chromosome around one target genome T: then line x
 -- line breeds identical offspring (and allele order can't differ when both
--- copies are the same). bee.gene = { [key] = { a = <active>, i = <inactive> } }
--- with plain comparable values; keys = every chromosome incl. species.
+-- copies are the same). bee.gene = a FLAT array, 2 plain values per
+-- chromosome in keys order: { a1, i1, a2, i2, ... } (one table per bee: the
+-- robot ran out of memory with a table per chromosome). T is the same
+-- shape with ONE value per chromosome: T[n] = target value of keys[n].
 
 local function homKey(b, keys)
+  local g = b.gene
+  if not g then return nil end
   local parts = {}
-  for _, k in ipairs(keys) do
-    local g = b.gene and b.gene[k]
-    if not g or g.a ~= g.i then return nil end
-    parts[#parts + 1] = tostring(g.a)
+  for n = 1, #keys do
+    local a, i = g[2 * n - 1], g[2 * n]
+    if a == nil or a ~= i then return nil end
+    parts[n] = tostring(a)
   end
   return table.concat(parts, "|")
 end
@@ -134,12 +138,12 @@ function M.lineTarget(bees, isPerfectFn, keys)
         groups[hk].n = groups[hk].n + b.size
         if groups[hk].n > bestN then best, bestN = groups[hk].bee, groups[hk].n end
       end
-      for _, k in ipairs(keys) do
-        local g = b.gene[k]
-        if g then
-          tally[k] = tally[k] or {}
-          tally[k][g.a] = (tally[k][g.a] or 0) + b.size
-          tally[k][g.i] = (tally[k][g.i] or 0) + b.size
+      for n = 1, #keys do
+        local a, i = b.gene[2 * n - 1], b.gene[2 * n]
+        if a ~= nil then
+          tally[n] = tally[n] or {}
+          tally[n][a] = (tally[n][a] or 0) + b.size
+          tally[n][i] = (tally[n][i] or 0) + b.size
         end
       end
     end
@@ -147,18 +151,18 @@ function M.lineTarget(bees, isPerfectFn, keys)
   if not any then return nil end
   local T = {}
   if best then
-    for _, k in ipairs(keys) do T[k] = best.gene[k].a end
+    for n = 1, #keys do T[n] = best.gene[2 * n - 1] end
     return T
   end
-  for _, k in ipairs(keys) do
+  for n = 1, #keys do
     local top, topN = nil, -1
     local vals = {}
-    for v in pairs(tally[k] or {}) do vals[#vals + 1] = v end
+    for v in pairs(tally[n] or {}) do vals[#vals + 1] = v end
     table.sort(vals, function(x, y) return tostring(x) < tostring(y) end)
     for _, v in ipairs(vals) do
-      if tally[k][v] > topN then top, topN = v, tally[k][v] end
+      if tally[n][v] > topN then top, topN = v, tally[n][v] end
     end
-    T[k] = top
+    T[n] = top
   end
   return T
 end
@@ -166,13 +170,10 @@ end
 -- alleles matching T (0..2 per chromosome)
 function M.lineScore(b, T, keys)
   if not (T and b.gene) then return 0 end
-  local s = 0
-  for _, k in ipairs(keys) do
-    local g = b.gene[k]
-    if g then
-      if g.a == T[k] then s = s + 1 end
-      if g.i == T[k] then s = s + 1 end
-    end
+  local s, g = 0, b.gene
+  for n = 1, #keys do
+    if g[2 * n - 1] == T[n] then s = s + 1 end
+    if g[2 * n] == T[n] then s = s + 1 end
   end
   return s
 end

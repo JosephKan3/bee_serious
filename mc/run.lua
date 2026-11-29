@@ -231,6 +231,11 @@ local function main()
         descend(site)
       end
       print("[cycle] " .. world.consolidateCargo(ctx))
+      do
+        local computer = require("computer")
+        os_.sleep(0)
+        print(string.format("[mem] free %d KiB of %d", computer.freeMemory() // 1024, computer.totalMemory() // 1024))
+      end
       writeBankReport()
       if world.needCharge(ctx) then print("[cycle] " .. world.chargeAtHome(ctx)) end
       if round < rounds then os_.sleep(5) end

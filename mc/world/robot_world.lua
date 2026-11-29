@@ -699,26 +699,43 @@ local function plainValue(w, k, v)
 end
 local function geneOf(w, ind)
   local g = {}
-  for _, k in ipairs(lineKeys(w)) do
-    g[k] = { a = plainValue(w, k, ind.active[k]), i = plainValue(w, k, ind.inactive[k]) }
+  for n, k in ipairs(lineKeys(w)) do
+    g[2 * n - 1] = plainValue(w, k, ind.active[k])
+    g[2 * n] = plainValue(w, k, ind.inactive[k])
   end
   return g
 end
 
 -- one record per analyzed bee stack in cargo + storage
+-- MEMORY (the robot ran out of RAM mid-run): the derived per-stack data
+-- (classification, genotype, gene) is computed once per stack table and
+-- reused (weak keys: it goes away with the stack), and the record list
+-- itself is reused until cargo or storage actually changes.
 local function beeRecords(ctx, traitList)
   local w = ctx.world
-  local classify = (storage(ctx) or {}).classify or legacyClassify(w)
+  local st0 = storage(ctx)
+  local version = tostring(ctx.state.cargo) .. "|" .. (st0 and (st0.stats.drops .. ":" .. st0.stats.sucks
+    .. ":" .. st0.stats.rescans .. ":" .. st0.stats.reads) or "-") .. "|" .. table.concat(traitList, ",")
+  if w._recs and w._recsVersion == version then return w._recs end
+  local classify = (st0 or {}).classify or legacyClassify(w)
+  w._derived = w._derived or setmetatable({}, { __mode = "k" })
   local out = {}
   local function add(stack, where, slot, store)
-    local bee = stack and classify(stack)
-    if not bee then return end
-    local ind = w.legacy.readIndividual(stack)
+    local d = w._derived[stack]
+    if d == nil or d.traits ~= traitList then
+      local bee = stack and classify(stack)
+      if not bee then w._derived[stack] = false; return end
+      local ind = w.legacy.readIndividual(stack)
+      d = { bee = bee, traits = traitList,
+            genotype = w.traitCfg.normalizeGenotype(traitList, ind.active, ind.inactive, nil),
+            gene = geneOf(w, ind) }
+      w._derived[stack] = d
+    end
+    if not d then return end
     out[#out + 1] = {
-      role = bee.role, size = bee.size, species = bee.species, pure = bee.pure,
-      genotype = w.traitCfg.normalizeGenotype(traitList, ind.active, ind.inactive, nil),
-      where = where, slot = slot, store = store, alleles = bee.alleles, stack = stack,
-      gene = geneOf(w, ind),
+      role = d.bee.role, size = d.bee.size, species = d.bee.species, pure = d.bee.pure,
+      genotype = d.genotype, where = where, slot = slot, store = store, alleles = d.bee.alleles,
+      stack = stack, gene = d.gene,
     }
   end
   for slot, stack in pairs(ctx.state.cargo or {}) do add(stack, "cargo", slot) end
@@ -730,6 +747,7 @@ local function beeRecords(ctx, traitList)
       end
     end
   end
+  w._recs, w._recsVersion = out, version
   return out
 end
 
@@ -995,14 +1013,22 @@ local function combinePools(ctx, target)
   for _, r in ipairs(sp) do spendable[r] = true end
   for _, r in ipairs(sd) do spendable[r] = true end
   local full, usable = {}, {}
+  w._combineG = w._combineG or setmetatable({}, { __mode = "k" })
   for _, r in ipairs(recs) do
-    local stack = r.where == "cargo" and (ctx.state.cargo or {})[r.slot]
-      or (r.where == "storage" and storage(ctx).stores[r.store].slots[r.slot])
-    local ind = stack and w.legacy.readIndividual(stack)
-    if ind then
-      local g = { species = { active = ind.active.species, inactive = ind.inactive.species },
-                  _princess = (r.role == "princess"), _rec = r }
-      for _, t in ipairs(traits) do g[t] = { active = ind.active[t], inactive = ind.inactive[t] } end
+    local stack = r.stack
+    -- the combine genome only depends on the stack: build it once and reuse
+    -- it (memory, see beeRecords); _rec is refreshed to this call's record
+    local g = stack and w._combineG[stack]
+    if stack and not g then
+      local ind = w.legacy.readIndividual(stack)
+      if ind then
+        g = { species = { active = ind.active.species, inactive = ind.inactive.species } }
+        for _, t in ipairs(traits) do g[t] = { active = ind.active[t], inactive = ind.inactive[t] } end
+        w._combineG[stack] = g
+      end
+    end
+    if g then
+      g._princess, g._rec = (r.role == "princess"), r
       full[#full + 1] = g
       if spendable[r] then usable[#usable + 1] = g end
     end
@@ -1250,7 +1276,7 @@ function M.bankReport(ctx, emit)
   if haveGenetics then T, keys, isLine = lineOf(ctx, recs, traits) end
   local giga, lineP, lineD = PBC.lineBanked(recs, T, keys, minP, bankD, pendingPerfect(ctx))
   local tDesc = {}
-  for _, k in ipairs(keys) do if T and T[k] then tDesc[#tDesc + 1] = k .. "=" .. T[k] end end
+  for n, k in ipairs(keys) do if T and T[n] then tDesc[#tDesc + 1] = k .. "=" .. T[n] end end
 
   local names = {}
   for name in pairs(sp) do names[#names + 1] = name end
