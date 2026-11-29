@@ -195,8 +195,8 @@ check("fetch pulled one princess and the whole drone stack", (function()
   end
   return p == 0 and d == 63 -- one princess + one drone were loaded, 63 drones left resident
 end)(), "swaps=" .. table.concat(swaps, ","))
-check("enqueue swapped the princess in as queen, then exactly one drone",
-  #swaps == 2 and swaps[1]:sub(1, 2) == "Q:" and swaps[2]:sub(1, 2) == "D:" and apiary[2] and apiary[2].size == 1,
+check("enqueue loaded exactly one drone, then the princess as queen",
+  #swaps == 2 and swaps[1]:sub(1, 2) == "D:" and swaps[2]:sub(1, 2) == "Q:" and apiary[2] and apiary[2].size == 1,
   table.concat(swaps, ","))
 check("directionality: queen is job.princess, drone is job.drone",
   apiary[1] and apiary[1].sp == job.princess and apiary[2] and apiary[2].sp == job.drone)

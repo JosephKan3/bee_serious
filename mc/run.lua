@@ -265,6 +265,11 @@ local function main()
       end
     end
     local os_ = require("os")
+    -- [memtrace] checkpoints (find what eats the 2 MB between rounds)
+    local function memMark(tag)
+      os_.sleep(0)
+      print(string.format("[memtrace] %s: %d KiB free", tag, require("computer").freeMemory() // 1024))
+    end
     -- bank report: /home/bank_report.txt (full, overwritten) + a [bank]
     -- summary line in mc_run.log, every round and at the end
     writeBankReport = function()
@@ -288,12 +293,16 @@ local function main()
         print(string.format("-- %s (%d,%d) mode=%s", tostring(site.name), site.x, site.z,
           tostring(site.mode)))
         descend(site)
+        memMark("after " .. tostring(site.name))
       end
       print("[cycle] " .. world.consolidateCargo(ctx))
+      memMark("after consolidate")
       if config.trashCombs then print("[cycle] " .. world.trashCombs(ctx)) end
       if config.discardJunkDrones then
         print("[cycle] " .. world.discardSurplus(ctx))
+        memMark("after discard")
         print("[cycle] " .. world.purgeStorage(ctx))
+        memMark("after purge")
       end
       do
         local computer = require("computer")

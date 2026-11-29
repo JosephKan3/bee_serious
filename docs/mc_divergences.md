@@ -581,6 +581,25 @@ procedure".
     princess or < minD pure drones; today just Cultivated) or the spread
     target. Hybrids of banked species are junk.
 
+52. **Princess-first loading mated queens with the LEFTOVER drone.** Forestry
+    mates a princess with whatever is in the drone slot the moment she lands
+    in the queen slot, so swapQueen-then-swapDrone bred her with the previous
+    load's leftover drone; the drone we meant ended up as the "lone drone"
+    every apiary kept. The new `[offspring]` log exposed it: "x Diligent"
+    bred Machinist/Cultivated, and a pure x pure Cultivated grow gave
+    Noble/Diligent hybrids (which also cost the first pure Cultivated
+    princess). Both mc load paths now swap the DRONE first. (Legacy's
+    executeJobAtApiary has the same order; legacy no longer loads on the mc
+    path.)
+53. **Record memo fixes.** The bee-record memo was keyed by
+    `tostring(ctx.state.cargo)`, an address Lua reuses after GC; it is now a
+    cargo generation that moves only when slot contents (genome signature +
+    size) change, and the per-stack derived cache compares the trait list by
+    value (a new pbTraits table per call recomputed every genotype and ran
+    Billy out of RAM in round 1). Grow pairing (user rule): a banked pure
+    traitmax princess only takes pure traitmax drones; a plain pure princess
+    is preferred.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

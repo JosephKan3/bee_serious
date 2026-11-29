@@ -215,7 +215,7 @@ check("coverable traits = active minus uncoverable (fertility, lifespan)",
 check("Majestic has 6 drones (<= reserve 8) -> the loop GROWS it first",
   ctx.state.pbGrowSpecies == "Majestic", tostring(ctx.state.pbGrowSpecies))
 check("grow loaded the pure Majestic pair (queen comes back pure)",
-  #swaps == 2 and swaps[1] == "Q:Majestic Princess" and swaps[2] == "D:Majestic Drone", table.concat(swaps, ","))
+  #swaps == 2 and swaps[1] == "D:Majestic Drone" and swaps[2] == "Q:Majestic Princess", table.concat(swaps, ","))
 
 -- ------------------------- 2. donors have surplus: combine, reserve intact
 resetPen()
@@ -232,7 +232,7 @@ check("the drone carries good alleles (Majestic or Cultivated, not the bad Commo
   job.drone and (job.drone.species == "Majestic" or job.drone.species == "Cultivated"),
   job.drone and job.drone.species or "nil")
 check("loaded: hybrid princess as queen + exactly one drone",
-  #swaps == 2 and swaps[1] == "Q:Common Princess" and apiary[2] and apiary[2].size == 1, table.concat(swaps, ","))
+  #swaps == 2 and swaps[2] == "Q:Common Princess" and swaps[1]:sub(1, 2) == "D:" and apiary[2] and apiary[2].size == 1, table.concat(swaps, ","))
 check("both donors' pure princesses still in the chest", chest[1] ~= nil and chest[3] ~= nil)
 
 -- -------------------------------------------- 3. perfect bee banked
@@ -563,6 +563,9 @@ world, ctx = newRun()
 g = growAt()
 check("grow: ...and paired with a traitmax drone once there is one",
   apiary[1] and apiary[2] and apiary[2].individual.active.fertility == 4, g)
+check("load order: the drone goes in BEFORE the princess (Forestry mates on queen insert)",
+  swaps[#swaps - 1] and swaps[#swaps - 1]:sub(1, 2) == "D:" and swaps[#swaps]:sub(1, 2) == "Q:",
+  table.concat(swaps, " "))
 cargo[3], cargo[4], cargo[5] = bee("princess", "Cultivated", "Cultivated", 1, GOOD, GOOD),
   bee("drone", "Cultivated", "Cultivated", 5, BAD, BAD), bee("drone", "Cultivated", "Cultivated", 3, GOOD, GOOD)
 cargo[6] = bee("princess", "Cultivated", "Cultivated", 1, BAD, BAD)     -- a plain pure princess

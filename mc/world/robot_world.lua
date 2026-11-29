@@ -854,17 +854,21 @@ local function beeRecords(ctx, traitList)
   local st0 = storage(ctx)
   local version = tostring(ctx.state.cargoGen or 0) .. "|" .. (st0 and (st0.stats.drops .. ":" .. st0.stats.sucks
     .. ":" .. st0.stats.rescans .. ":" .. st0.stats.reads) or "-") .. "|" .. table.concat(traitList, ",")
+  -- traits compared BY VALUE: pbTraits builds a new table per call, and an
+  -- identity check recomputed every bee's genotype on every rebuild (the
+  -- discard step alone took ~350 KiB in-game and ran the robot out of RAM)
+  local tkey = table.concat(traitList, ",")
   if w._recs and w._recsVersion == version then return w._recs end
   local classify = (st0 or {}).classify or legacyClassify(w)
   w._derived = w._derived or setmetatable({}, { __mode = "k" })
   local out = {}
   local function add(stack, where, slot, store)
     local d = w._derived[stack]
-    if d == nil or (d and d.traits ~= traitList) then
+    if d == nil or (d and d.tkey ~= tkey) then
       local bee = stack and classify(stack)
       if not bee then w._derived[stack] = false; return end
       local ind = w.legacy.readIndividual(stack)
-      d = { bee = bee, traits = traitList,
+      d = { bee = bee, tkey = tkey,
             genotype = w.traitCfg.normalizeGenotype(traitList, ind.active, ind.inactive, nil),
             gene = geneOf(w, ind) }
       w._derived[stack] = d
@@ -1100,13 +1104,15 @@ local function enqueueQuality(ctx)
   local down = w.sides.down
   local guard = w.legacy.apiaryLoadGuard(down, site)
   if guard then readCargo(ctx); return guard end
-  if pSlot then
-    w.robotLib.select(pSlot)
-    if not w.beekeeper.swapQueen(down) then readCargo(ctx); return "swap_queen_failed" end
-  end
+  -- DRONE FIRST, then the princess: Forestry mates a princess with
+  -- whatever sits in the drone slot the moment she lands in the queen
+  -- slot. Princess-first mated her with the previous load's leftover drone
+  -- (in-game: "x Diligent" bred Machinist offspring, grow pairs of pure
+  -- Cultivated gave Noble/Diligent hybrids, and every apiary kept a lone
+  -- unused drone -- the one we meant to load).
   local dStack = w.ic.getStackInInternalSlot(dSlot)
   if dStack and (dStack.size or 1) > 1 then
-    local free = freeCargoSlot(ctx)
+    local free = freeCargoSlot(ctx, pSlot and { [pSlot] = true } or nil)
     if not free then readCargo(ctx); return "cargo_full_cannot_split_drone_stack" end
     w.robotLib.select(dSlot)
     w.robotLib.transferTo(free, 1)
@@ -1114,6 +1120,10 @@ local function enqueueQuality(ctx)
   end
   w.robotLib.select(dSlot)
   if not w.beekeeper.swapDrone(down) then readCargo(ctx); return "swap_drone_failed" end
+  if pSlot then
+    w.robotLib.select(pSlot)
+    if not w.beekeeper.swapQueen(down) then readCargo(ctx); return "swap_queen_failed" end
+  end
   local traits = pbTraits(ctx)
   local T, keys = nil, nil
   if w.breeding and #traits > 0 then T, keys = lineOf(ctx, beeRecords(ctx, traits), traits) end
@@ -1647,12 +1657,16 @@ function M.enqueueBreedingJob(ctx)
   local down = w.sides.down
   local guard = w.legacy.apiaryLoadGuard(down, site)
   if guard then return guard end
-  w.robotLib.select(pe.slot)
-  if not w.beekeeper.swapQueen(down) then readCargo(ctx); return "swap_queen_failed" end
+  -- DRONE FIRST, then the princess: Forestry mates a princess with
+  -- whatever sits in the drone slot the moment she lands in the queen
+  -- slot. Princess-first mated her with the previous load's leftover drone
+  -- (in-game: "x Diligent" bred Machinist offspring, grow pairs of pure
+  -- Cultivated gave Noble/Diligent hybrids, and every apiary kept a lone
+  -- unused drone -- the one we meant to load).
   local dSlot = de.slot
   local dStack = w.ic.getStackInInternalSlot(dSlot)
   if dStack and (dStack.size or 1) > 1 then
-    local free = freeCargoSlot(ctx)
+    local free = freeCargoSlot(ctx, { [pe.slot] = true })
     if not free then readCargo(ctx); return "cargo_full_cannot_split_drone_stack" end
     w.robotLib.select(dSlot)
     w.robotLib.transferTo(free, 1)
@@ -1660,6 +1674,8 @@ function M.enqueueBreedingJob(ctx)
   end
   w.robotLib.select(dSlot)
   if not w.beekeeper.swapDrone(down) then readCargo(ctx); return "swap_drone_failed" end
+  w.robotLib.select(pe.slot)
+  if not w.beekeeper.swapQueen(down) then readCargo(ctx); return "swap_queen_failed" end
   if job.type == "grow" then
     ctx.state.pendingGrowQueens = ctx.state.pendingGrowQueens or {}
     ctx.state.pendingGrowQueens[site.name or (site.x .. ":" .. site.z)] = job.species
