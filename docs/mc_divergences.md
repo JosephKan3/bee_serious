@@ -389,6 +389,22 @@ procedure".
     `robot_world_pb_test.lua` (policy, climb-species filter with the real
     mutation graph, pending perfect queens).
 
+38. **Policy run (`cycle 16`, remote) + first bank report.** Under the new
+    policy the robot went back to giga-banking the perfect bee: perfect
+    drones 18 -> 56 (target 64). Only ONE princess was free (a perfect
+    "Red", Gendustry's species); all others are species reserves, so site1
+    idled 17 of 32 descents ([pb-diag] lists each lock) while site2 cycled
+    her through perfect x perfect crosses. Half throughput, no deadlock.
+    The bank report (`bankreport`, via agentd) then showed: Common TRAITMAX
+    PURE (1 perfect pure princess + 15 perfect pure drones), Cultivated /
+    Diligent / Red perfected, Forest / Majestic / Meadows / Noble pure.
+    **Stackability gap:** the 55 perfect drones are spread over many
+    small stacks with different genomes (Red/Diligent, Red/Red,
+    Diligent/Diligent, Common/Common...); the largest identical run is
+    12. "Perfect" only covers the 2 coverable traits, so species and
+    uncoverable alleles still vary. A one-stack giga bank needs the perfect
+    line to converge on ONE genome, which PB doesn't select for yet.
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:
