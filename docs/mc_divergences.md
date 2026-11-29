@@ -520,6 +520,21 @@ procedure".
     fertility, SPEED, lifespan, and 0 perfect bees (the Diligent "giga
     bank" was never fast), so the next run climbs toward Machinist.
 
+47. **Machinist-target run: a pure Machinist princess was already banked;
+    then a third planner deadlock. FIXED (off-hardware).** After `mc/accept`
+    (the user's typed `yes` never reached mc/run under agentd; mc/accept
+    records it), `cycle 12` climbed toward the last unbanked donor,
+    Cultivated (its pure princess had been lost to the old S2 rule, #41).
+    4 loads (seeding Common carriers from the spare Machinist and Meadows
+    princesses), then 20 descents `blocked: no actionable job`. `[s1-diag]`:
+    Common / Forest / Meadows P=1 each (bank princesses), Cultivated P=0 with
+    15 pure drones and 37 carrier drones, and ONE free hybrid princess
+    carrying Meadows. Rungs 1-2 of replenishJob only seed from a spare
+    PURE princess. New rung 3: cross any free hybrid princess with X's
+    drones (pure surplus first) -> job `seedCarrier` (spec V:<carrier> x
+    D:X / W:X); her offspring princess carries X, then convert makes it
+    pure. Regression: s1_replenish_test scenario 7 (this exact state).
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:

@@ -128,5 +128,35 @@ check("replenish seeds Common carriers with a SURPLUS Meadows princess",
 maj.banks.Meadows.purePrincesses = 1
 check("no species with surplus princesses -> nothing (reserve never spent)", S.replenishJob(maj) == nil)
 
+-- 7. third real deadlock (in-game, 2026-11-29, climbing to Cultivated):
+--    every pure princess is a bank princess (Common/Forest/Meadows P=1),
+--    Cultivated has NO princess, 15 pure drones; one hybrid princess carries
+--    Meadows. Rungs 1-2 find nothing -> seed a Cultivated carrier with her.
+local cult = {
+  banks = {
+    Common = { purePrincesses = 1, pureDrones = 87 }, Cultivated = { purePrincesses = 0, pureDrones = 15 },
+    Forest = { purePrincesses = 1, pureDrones = 83 }, Meadows = { purePrincesses = 1, pureDrones = 63 },
+  },
+  convertible = { Meadows = 1 },
+  convertibleDrones = { Common = 88, Cultivated = 37, Forest = 35, Meadows = 55 },
+  steps = {
+    { result = "Common", princess = "Forest", drone = "Meadows" },
+    { result = "Cultivated", princess = "Common", drone = "Forest" },
+  },
+  baseSpecies = { Forest = true, Meadows = true },
+  target = "Cultivated", minPrincesses = 1, minDrones = 8,
+}
+check("Cultivated state: the ladder concedes (the live robot's block)",
+  S.deepestUnmetStep(cult) == nil and S.basePhaseJob(cult) == nil)
+rep = S.replenishJob(cult)
+check("rung 3: seed a Cultivated carrier from the free hybrid Meadows princess x a PURE Cultivated drone",
+  rep and rep.type == "seedCarrier" and rep.species == "Cultivated" and rep.carrier == "Meadows" and rep.pureDrone,
+  rep and (rep.type .. ":" .. tostring(rep.species) .. "/" .. tostring(rep.carrier)) or "nil")
+local spec = require("core.nodes.s1_parent_spec").jobParentSpec(rep)
+check("...its parents: the V:Meadows hybrid princess and a D:Cultivated drone",
+  spec and spec.pKey == "V:Meadows" and spec.dKey == "D:Cultivated")
+cult.convertible = {}
+check("no free hybrid princess either -> nothing (bank princesses are never used)", S.replenishJob(cult) == nil)
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

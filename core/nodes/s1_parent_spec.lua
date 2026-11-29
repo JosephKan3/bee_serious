@@ -56,6 +56,14 @@ function M.jobParentSpec(job)
       pKey = "V:" .. job.species, pAllele = job.species, pVessel = true,
       dKey = "D:" .. job.drone, dSpecies = job.drone,
     }
+  elseif job.type == "seedCarrier" then
+    -- a free HYBRID princess (carrying some other species) x X's drone:
+    -- her offspring princess carries X (s1_scheduler_core.replenishJob rung 3)
+    return {
+      pKey = "V:" .. job.carrier, pAllele = job.carrier, pVessel = true,
+      dKey = (job.pureDrone and "D:" or "W:") .. job.species, dSpecies = job.species,
+      dVessel = not job.pureDrone, dAllowCarrier = true, dAltKey = "W:" .. job.species,
+    }
   elseif job.type == "seedPrincess" then
     return {
       pKey = "P:" .. job.princess, pSpecies = job.princess, pVessel = false,

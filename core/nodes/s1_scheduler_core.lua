@@ -219,6 +219,29 @@ function M.replenishJob(state)
       end
     end
   end
+  -- Third rung (2026-11-29, in-game toward Cultivated): no species has a
+  -- spare PURE princess (every one is a bank princess, never bred away), but
+  -- a free HYBRID princess exists. Cross her with X's drones (pure X surplus
+  -- first, else X-carrier drones): her offspring princess carries X, and the
+  -- convert rung then makes it pure. Walks the steps in order (deepest needs
+  -- first), then the stuck princess parents.
+  local carriers = {}
+  for sp, n in pairs(state.convertible or {}) do if n >= 1 then carriers[#carriers + 1] = sp end end
+  table.sort(carriers)
+  local candidates = {}
+  for _, step in ipairs(state.steps or {}) do candidates[#candidates + 1] = step.result end
+  for _, b in ipairs(stuck) do candidates[#candidates + 1] = b end
+  for _, X in ipairs(candidates) do
+    local h = M.bankOf(state.banks or {}, X)
+    if h.purePrincesses < minP and not M.hasCarrierPrincess(state, X)
+        and (M.droneSurplus(state, X) or M.hasCarrierDrone(state, X)) then
+      for _, S in ipairs(carriers) do
+        if S ~= X then
+          return { type = "seedCarrier", species = X, carrier = S, pureDrone = M.droneSurplus(state, X) }
+        end
+      end
+    end
+  end
   return nil
 end
 

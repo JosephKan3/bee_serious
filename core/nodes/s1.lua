@@ -166,6 +166,10 @@ Registry.define({
       if rep.type == "convert" then
         return string.format("job = convert (replenish %s princesses: at reserve, carrier available)", rep.to)
       end
+      if rep.type == "seedCarrier" then
+        return string.format("job = seedCarrier (%s carrier princess x %s %s drone: offspring princess carries %s)",
+          rep.carrier, rep.pureDrone and "pure" or "carrier", rep.species, rep.species)
+      end
       return string.format("job = seedPrincess (replenish %s carriers via surplus %s princess)",
         rep.species, rep.princess)
     end
