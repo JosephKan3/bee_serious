@@ -253,19 +253,26 @@ end
 
 -- X's stock over records. pendingP = X's pure princesses queened in grow /
 -- bank crosses (an apiary isn't in the records; they come back pure X).
-function M.speciesBank(bees, X, isPerfectFn, pendingP)
-  local s = { pureP = pendingP or 0, freeP = 0, perfP = 0, pureD = 0, perfD = 0, carrierP = 0, carrierD = 0 }
+-- isLineFn (optional): X's ONE-GENOME traitmax line (M.lineTarget over X's
+-- pure bees); lineP / lineD count bees of it (drones that stack together).
+-- Without it lineP / lineD = perfP / perfD.
+function M.speciesBank(bees, X, isPerfectFn, pendingP, isLineFn)
+  local s = { pureP = pendingP or 0, freeP = 0, perfP = 0, pureD = 0, perfD = 0, carrierP = 0, carrierD = 0,
+              lineP = 0, lineD = 0 }
   for _, b in ipairs(bees) do
     local n = b.size or 1
     if b.pure and b.species == X then
       local perfect = isPerfectFn ~= nil and isPerfectFn(b.genotype)
+      local line = perfect and (isLineFn == nil or isLineFn(b))
       if b.role == "princess" then
         s.pureP = s.pureP + n
         if b.where ~= "apiary" then s.freeP = s.freeP + n end
         if perfect then s.perfP = s.perfP + n end
+        if line then s.lineP = s.lineP + n end
       elseif b.role == "drone" then
         s.pureD = s.pureD + n
         if perfect then s.perfD = s.perfD + n end
+        if line then s.lineD = s.lineD + n end
       end
     elseif not b.pure and (b.alleles or {})[X] then
       if b.role == "princess" then s.carrierP = s.carrierP + n else s.carrierD = s.carrierD + n end
@@ -275,7 +282,9 @@ function M.speciesBank(bees, X, isPerfectFn, pendingP)
 end
 
 -- what the spread does with X next (first match wins):
---   done     traitmax bank complete (minP traitmax princesses + minD traitmax drones)
+--   done     traitmax bank complete: minP princesses + minD drones of X's
+--            one-genome traitmax line (the drones are ONE stack; user: "an
+--            actual set of traitmaxxed bees")
 --   seed     no pure princess at all (the old imprint / seed path)
 --   wait     its pure princess is breeding in an apiary
 --   rebank   a pure princess but NO pure drone: breed X again from its
@@ -286,7 +295,7 @@ end
 --   imprint  full pure bank, an allele missing: bring it in from other species
 function M.spreadClass(s, minP, minD, covered)
   minP, minD = minP or 1, minD or 16
-  if s.perfP >= minP and s.perfD >= minD then return "done" end
+  if (s.lineP or s.perfP) >= minP and (s.lineD or s.perfD) >= minD then return "done" end
   if s.pureP < minP then return "seed" end
   if s.freeP < 1 then return "wait" end
   if s.pureD < 1 then return "rebank" end
@@ -296,18 +305,20 @@ function M.spreadClass(s, minP, minD, covered)
 end
 M.SPREAD_ORDER = { build = 1, rebank = 2, upgrade = 3, imprint = 4, seed = 5 }
 
--- the BANK CROSS for X: a free pure X princess (a traitmax one first) x the
--- best pure X drone by score(b) (callers add a big bonus for traitmax).
+-- the BANK CROSS for X: a free pure X princess (a line one, then a traitmax
+-- one first) x the best pure X drone by score(b) (callers rank traitmax,
+-- then X's line, then closeness to the line genome). isLineFn optional.
 -- Pure x pure: every offspring is pure X, so the bank is never at risk.
 -- A traitmax princess takes a traitmax drone whenever one exists (user:
 -- a banked pure traitmax princess is bred only with pure traitmax).
-function M.bankCross(bees, X, isPerfectFn, score)
-  local princess, pPerfect, drone, best, perfDrone, perfBest
+function M.bankCross(bees, X, isPerfectFn, score, isLineFn)
+  local princess, pPerfect, pRank, drone, best, perfDrone, perfBest
   for _, b in ipairs(bees) do
     if b.pure and b.species == X and b.where ~= "apiary" then
       local perfect = isPerfectFn ~= nil and isPerfectFn(b.genotype)
       if b.role == "princess" then
-        if not princess or (perfect and not pPerfect) then princess, pPerfect = b, perfect end
+        local rank = (perfect and 1 or 0) + ((perfect and isLineFn and isLineFn(b)) and 1 or 0)
+        if not princess or rank > pRank then princess, pPerfect, pRank = b, perfect, rank end
       elseif b.role == "drone" then
         local sc = score(b)
         if not best or sc > best then drone, best = b, sc end

@@ -969,6 +969,26 @@ local function lineOf(ctx, bees, traits)
   return T, keys, function(b) return PBC.isLine(b, T, keys) end
 end
 
+-- X's own one-genome traitmax LINE (user, 11-29: a species' traitmax bank
+-- is "an actual set" = ONE stack of identical drones + its princess): the
+-- line target over X's pure bees only, cached per record-list version.
+local function speciesLine(ctx, recs, traits, X)
+  local w = ctx.world
+  local keys = lineKeys(w)
+  w._spLine = (w._spLineV == w._recsVersion and recs == w._recs) and w._spLine or {}
+  w._spLineV = w._recsVersion
+  local c = w._spLine[X]
+  if c == nil then
+    local sub = {}
+    for _, r in ipairs(recs) do if r.pure and r.species == X then sub[#sub + 1] = r end end
+    c = PBC.lineTarget(sub, function(g) return w.breeding.isPurebred(traits, g) end, keys) or false
+    w._spLine[X] = c
+  end
+  local T = c or nil
+  return T, keys, function(b) return T ~= nil and PBC.isLine(b, T, keys) end
+end
+M._speciesLine = speciesLine
+
 -- T11 / Chk3: enough perfect princesses + drones exist (any species)
 function M.perfectBeeBanked(ctx)
   local w = ctx.world
@@ -1424,10 +1444,12 @@ end
 -- drone quality for the bank cross / rebank: traitmax first, then good
 -- alleles; a LINE drone (the giga bank's one genome) beats other traitmax
 -- drones so line x line stays one identical stack
-local function droneScore(ctx, traits, isLine)
+-- traitmax drones rank by X's line next: a line drone first, then the
+-- closest to the line genome, so the bank converges on ONE stack
+local function droneScore(ctx, traits, isLine, T, keys)
   return function(b)
-    return goodCount(b, traits) + (w_isPerfect(ctx, traits, b.genotype) and 100 or 0)
-      + ((isLine and b.gene and isLine(b)) and 50 or 0)
+    if not w_isPerfect(ctx, traits, b.genotype) then return goodCount(b, traits) end
+    return 100 + ((isLine and b.gene and isLine(b)) and 100 or 0) + (T and PBC.lineScore(b, T, keys) or 0)
   end
 end
 
@@ -1440,7 +1462,8 @@ function M._spreadStatus(ctx, X)
   local isPerfect = function(g) return w_isPerfect(ctx, traits, g) end
   local pending = 0
   for _, sp in pairs(ctx.state.pendingGrowQueens or {}) do if sp == X then pending = pending + 1 end end
-  local s = PBC.speciesBank(recs, X, isPerfect, pending)
+  local _, _, isLineX = speciesLine(ctx, recs, traits, X)
+  local s = PBC.speciesBank(recs, X, isPerfect, pending, isLineX)
   local minP, minD = reserve(ctx)
   -- covered: X's free pure bees (drones + a free princess) together carry a
   -- good allele on every trait, so pure x pure crosses can reach traitmax
@@ -1493,9 +1516,10 @@ function M._spreadJob(ctx, X)
   local recs = beeRecords(ctx, traits)
   local isPerfect = function(g) return w_isPerfect(ctx, traits, g) end
   local _, _, isLine = lineOf(ctx, recs, traits)
-  local score = droneScore(ctx, traits, isLine)
+  local TX, keysX, isLineX = speciesLine(ctx, recs, traits, X)
+  local score = droneScore(ctx, traits, isLineX, TX, keysX)
   if class ~= "rebank" then
-    local pair = PBC.bankCross(recs, X, isPerfect, score)
+    local pair = PBC.bankCross(recs, X, isPerfect, score, isLineX)
     if not pair then return { type = "blocked", need = class .. " " .. X .. ": no pair" }, class, s end
     return { type = "imprint", princess = pair.princess, drone = pair.drone, score = 0,
              kind = class, upgrade = X }, class, s
@@ -1514,7 +1538,8 @@ function M._spreadJob(ctx, X)
     -- REFILL the parent (user: "as the bank dips below 16 ... refill them by
     -- breeding traitmaxxed drones with their traitmaxxed princess"): its own
     -- bank cross, pure x pure (for the giga line: line x line)
-    local pair = PBC.bankCross(recs, refill, isPerfect, score)
+    local TR, keysR, isLineR = speciesLine(ctx, recs, traits, refill)
+    local pair = PBC.bankCross(recs, refill, isPerfect, droneScore(ctx, traits, isLineR, TR, keysR), isLineR)
     if pair then
       return { type = "imprint", princess = pair.princess, drone = pair.drone, score = 0,
                kind = "rebank refill " .. refill .. " drones", upgrade = refill }, class, s
@@ -1740,7 +1765,7 @@ function M.bankReport(ctx, emit)
   for _, name in ipairs(names) do
     local x = sp[name]
     local status
-    if x.tP >= minP and x.tD >= minD then status = "TRAITMAX BANK"
+    if haveGenetics and M._spreadStatus(ctx, name) == "done" then status = "TRAITMAX BANK"
     elseif x.tP + x.tD >= 1 then status = "traitmaxing"
     elseif x.pP >= minP and x.pD >= minD then status = "pure bank"
     elseif x.pP >= 1 then status = "building"
@@ -1810,14 +1835,20 @@ local function triageInfo(ctx, traits, recs)
   local pureJunk
   if w.config.pureDroneKeep ~= false and M.perfectBeeBanked(ctx) then
     local keepN = tonumber(w.config.pureDroneKeep) or (2 * minD)
-    local by = {}
+    local by, lineFn = {}, {}
     for _, r in ipairs(recs) do
       if r.role == "drone" and r.pure then
+        if not lineFn[r.species] then
+          local _, _, f = speciesLine(ctx, recs, traits, r.species)
+          lineFn[r.species] = f
+        end
+        local perfect = w_isPerfect(ctx, traits, r.genotype)
         by[r.species] = by[r.species] or {}
-        table.insert(by[r.species], { r = r, perfect = w_isPerfect(ctx, traits, r.genotype),
-                                      good = goodCount(r, traits) })
+        table.insert(by[r.species], { r = r, perfect = perfect, good = goodCount(r, traits),
+                                      line = perfect and lineFn[r.species](r) })
       end
     end
+    lineFn = nil
     -- perfect first, then most good alleles, then the biggest stack; the
     -- cap applies to perfect drones too (in-game ~20 single perfect
     -- Cultivated drones that don't stack kept cargo full). Junk is keyed by
@@ -1825,6 +1856,7 @@ local function triageInfo(ctx, traits, recs)
     pureJunk = {}
     for _, list in pairs(by) do
       table.sort(list, function(a, b)
+        if a.line ~= b.line then return a.line end
         if a.perfect ~= b.perfect then return a.perfect end
         if a.good ~= b.good then return a.good > b.good end
         return (a.r.size or 1) > (b.r.size or 1)

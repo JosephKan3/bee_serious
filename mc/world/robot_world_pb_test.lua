@@ -423,7 +423,14 @@ check("traitmax princess + 2 traitmax drones: NOT done (needs minD traitmax dron
 local tp = world._upgradePair(ctx, "Cultivated")
 check("...the traitmax princess takes a traitmax drone (not the plain stack)",
   tp and tp.princess.slot == 3 and tp.drone.slot == 4)
-chest[4].size = 8                                                        -- 8 traitmax drones = minD
+chest[4].size = 4
+chest[13] = bee("drone", "Cultivated", "Cultivated", 4, GOOD, GOOD)
+chest[13].individual.active.flowering, chest[13].individual.inactive.flowering = 10, 10 -- other genome
+world, ctx = newRun()
+check("8 traitmax drones in TWO genomes (4 + 4, no single stack) -> not done yet",
+  world._spreadStatus(ctx, "Cultivated") ~= "done", tostring(world._spreadStatus(ctx, "Cultivated")))
+chest[13] = nil
+chest[4].size = 8                                                        -- 8 identical traitmax drones = minD
 world, ctx = newRun()
 world.getAllReachableSpecies(ctx)
 world.selectNextTargetSpecies(ctx)

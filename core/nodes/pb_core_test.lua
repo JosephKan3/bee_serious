@@ -129,8 +129,10 @@ check("lineBanked counts only identical line bees (64, not 84)", ok and lp == 1 
 
 -- spread bank policy (user, 2026-11-29): bank = 1 pure princess + 16 pure drones
 local function st(t) return setmetatable(t, { __index = function() return 0 end }) end
-check("spreadClass: 1 traitmax princess + 16 traitmax drones -> done",
-  PB.spreadClass(st({ pureP = 1, freeP = 1, perfP = 1, pureD = 16, perfD = 16 }), 1, 16) == "done")
+check("spreadClass: 1 line princess + 16 line drones (one stack) -> done",
+  PB.spreadClass(st({ pureP = 1, freeP = 1, perfP = 1, pureD = 16, perfD = 16, lineP = 1, lineD = 16 }), 1, 16) == "done")
+check("spreadClass: 16 traitmax drones in mixed genomes (not one stack) -> not done",
+  PB.spreadClass(st({ pureP = 1, freeP = 1, perfP = 1, pureD = 16, perfD = 16, lineP = 1, lineD = 5 }), 1, 16, true) == "upgrade")
 check("spreadClass: a traitmax princess alone is not done (fills via upgrade)",
   PB.spreadClass(st({ pureP = 1, freeP = 1, perfP = 1, pureD = 16, perfD = 2 }), 1, 16, true) == "upgrade")
 check("spreadClass: pure drones below 16 -> build first",

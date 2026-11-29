@@ -329,6 +329,14 @@ local function main()
       end
       writeBankReport()
       if world.needCharge(ctx) then print("[cycle] " .. world.chargeAtHome(ctx)) end
+      -- STOP between rounds: create /home/mc_stop (e.g. from the host) to end
+      -- the run cleanly after this round; the file is removed
+      local fs = require("filesystem")
+      if fs.exists("/home/mc_stop") then
+        fs.remove("/home/mc_stop")
+        print(string.format("[cycle] mc_stop found: stopping after round %d/%d", round, rounds))
+        break
+      end
       if round < rounds then os_.sleep(5) end
     end
   else
