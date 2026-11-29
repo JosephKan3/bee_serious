@@ -170,10 +170,17 @@ local function main()
       print("")
       print("==== ACTION REQUIRED ====")
       print(TS.KNOWN.gt_machine.prompt)
-      io.write("Type 'yes' once that is in place (anything else aborts): ")
-      local answer = io.read() or ""
-      if answer:lower() ~= "yes" then
-        print("not accepted: aborting (set config.traitmax.prioritizeProduction = false to run without it)")
+      -- re-ask on an empty / unclear line (a stray Enter used to abort the run)
+      local ok = false
+      for attempt = 1, 3 do
+        io.write("Type 'yes' once that is in place ('no' aborts; also: mc/accept): ")
+        local answer = ((io.read() or ""):gsub("^%s+", ""):gsub("%s+$", "")):lower()
+        print(string.format("  received: %q", answer))
+        if answer == "yes" or answer == "y" then ok = true; break end
+        if answer == "no" or answer == "n" then break end
+      end
+      if not ok then
+        print("not accepted: aborting (run mc/accept, or set config.traitmax.prioritizeProduction = false)")
         error("special condition not accepted by the user", 0)
       end
       local af = io.open("/home/mc_accepted.txt", "a")
