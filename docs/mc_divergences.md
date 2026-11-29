@@ -535,6 +535,18 @@ procedure".
     D:X / W:X); her offspring princess carries X, then convert makes it
     pure. Regression: s1_replenish_test scenario 7 (this exact state).
 
+48. **Rung 3 fires; the real blocker is STORAGE FULL (discard never ported).**
+    Next `cycle 12`: every descent chose `seedCarrier (Majestic carrier
+    princess x pure Cultivated drone)`, but all 24 fetches failed with
+    `cargo_full`: both Apiarist's Chests are full (250 slots), so the offload
+    kept all 12 stacks it tried (`[storage full] ... had no room in any
+    store`), and cargo (31/31: 7 comb stacks + bees) has no slot for the
+    parents. Combs can't go into Apiarist's Chests at all. `discardSurplus`
+    is still a stub (the robot never trashes anything), and hybrids have
+    accumulated over every run since 11-28. Needs a discard policy (user
+    decision). Also: free RAM dipped to 19 KB once (the bank report skipped
+    itself).
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:
