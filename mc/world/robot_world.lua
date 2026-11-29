@@ -379,6 +379,17 @@ function M.extractInputOutputBees(ctx)
   if not site then return "no_current_site" end
   -- fresh read first (ctx.state.cargo can be stale after trash/fetch steps)
   readCargo(ctx)
+  -- make room first: a harvest into a full cargo leaves the offspring (the
+  -- PRINCESS included) in the apiary (in-game two pure Cultivated princesses
+  -- sat in the outputs for a whole run while cargo was full)
+  local used = 0
+  for _ in pairs(ctx.state.cargo or {}) do used = used + 1 end
+  if (ctx.state.cargoSize or 0) - used < 4 then
+    if w.config.discardJunkDrones then print("[harvest] making room: " .. M.discardSurplus(ctx)) end
+    print("[harvest] making room: " .. M.depositToStorage(ctx))
+    if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
+    readCargo(ctx)
+  end
   local before = {}
   for slot, st in pairs(ctx.state.cargo or {}) do before[slot] = st end
   local n = harvestFully(w, site)
@@ -1698,9 +1709,39 @@ local function triageInfo(ctx, traits, recs)
   end
   if ctx.state.currentSpreadTarget then working[ctx.state.currentSpreadTarget] = true end
   local _, _, isLine = lineOf(ctx, recs, traits)
+  -- SURPLUS PURE DRONES (config.pureDroneKeep, default 2 x minD; false =
+  -- keep every pure drone): once the giga bank exists, a species' bank is
+  -- its perfect pure drones plus its best pureDroneKeep others; the rest
+  -- aren't part of a bank (user: those are discarded). In-game 220 stacks of
+  -- pure drones filled both chests, so harvests couldn't collect the
+  -- princesses waiting in the apiaries.
+  local pureKeep
+  if w.config.pureDroneKeep ~= false and M.perfectBeeBanked(ctx) then
+    local keepN = tonumber(w.config.pureDroneKeep) or (2 * minD)
+    local by = {}
+    for _, r in ipairs(recs) do
+      if r.role == "drone" and r.pure then
+        by[r.species] = by[r.species] or {}
+        table.insert(by[r.species], { r = r, perfect = w_isPerfect(ctx, traits, r.genotype),
+                                      good = goodCount(r, traits) })
+      end
+    end
+    pureKeep = {}
+    for _, list in pairs(by) do
+      table.sort(list, function(a, b)
+        if a.perfect ~= b.perfect then return a.perfect end
+        if a.good ~= b.good then return a.good > b.good end
+        return (a.r.size or 1) > (b.r.size or 1)
+      end)
+      local n = 0
+      for _, e in ipairs(list) do
+        if e.perfect or n < keepN then pureKeep[e.r] = true; n = n + (e.r.size or 1) end
+      end
+    end
+  end
   return {
     isLine = isLine, working = working, keepWorking = w.config.keepWorkingDrones ~= false,
-    isPerfect = function(g) return w_isPerfect(ctx, traits, g) end,
+    isPerfect = function(g) return w_isPerfect(ctx, traits, g) end, pureKeep = pureKeep,
   }
 end
 

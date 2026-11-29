@@ -210,6 +210,10 @@ return {
   discardJunkDrones = true,
   keepWorkingDrones = true,
   purgeStacksPerRound = 24,
+  -- once the giga bank exists: per species keep the perfect pure drones plus
+  -- the best pureDroneKeep other pure drones; surplus pure drones are
+  -- discarded too (nil = 2 x minDrones; false = keep every pure drone)
+  pureDroneKeep = nil,
 
   -- TRAITMAX settings (read by mc/run via mc/traitmax_settings.lua):
   --   prioritizeProduction  make production SPEED a traitmax target

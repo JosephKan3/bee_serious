@@ -222,8 +222,13 @@ end
 --            keepWorking = bool }
 function M.droneTriage(b, info)
   if b.role ~= "drone" then return nil end
-  if b.pure then return "bank" end
   if info.isLine and info.isLine(b) then return "line" end
+  if b.pure then
+    -- info.pureKeep (set once the giga bank exists): only the pure drones
+    -- picked as the species bank survive; surplus pure drones are junk
+    if info.pureKeep and not info.pureKeep[b] then return "junk" end
+    return "bank"
+  end
   if info.keepWorking ~= false then
     if info.isPerfect and info.isPerfect(b.genotype) then return "working" end
     for a in pairs(b.alleles or { [b.species] = true }) do

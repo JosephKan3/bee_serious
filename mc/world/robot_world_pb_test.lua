@@ -689,6 +689,29 @@ do
   check("harvestFully: an empty apiary takes one pass", RW._harvestFully(fake, SITE) == 0 and passes == 1)
 end
 
+-- surplus PURE drones go once the giga bank exists: keep the perfect ones
+-- plus the best pureDroneKeep others per species
+perfectPen()
+config.trashPos = TRASH
+config.discardJunkDrones = true
+config.pureDroneKeep = 8
+trash.voided = 0
+chest[20] = bee("drone", "Common", "Common", 10, BAD, BAD)               -- surplus: worst
+chest[21] = bee("drone", "Common", "Common", 10, { 4, 40 }, { 2, 40 })   -- best 8+ (fertility good)
+chest[22] = bee("drone", "Common", "Common", 1, GOOD, GOOD)              -- perfect: always kept
+world, ctx = newRun()
+check("(setup) giga bank met", world.perfectBeeBanked(ctx) == true)
+local ppm = world.purgeStorage(ctx)
+check("surplus pure drones: the worst Common stack is purged, the best + the perfect stay",
+  chest[20] == nil and chest[21] ~= nil and chest[22] ~= nil, ppm)
+check("...and the giga bank line stays", chest[8] ~= nil)
+config.pureDroneKeep = false
+chest[20] = bee("drone", "Common", "Common", 10, BAD, BAD)
+world, ctx = newRun()
+world.purgeStorage(ctx)
+check("pureDroneKeep = false keeps every pure drone", chest[20] ~= nil)
+config.pureDroneKeep, config.discardJunkDrones = nil, nil
+
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
 perfectPen()
 world, ctx = newRun()
