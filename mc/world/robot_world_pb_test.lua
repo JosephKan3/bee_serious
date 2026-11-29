@@ -386,6 +386,20 @@ check("upgrade: Cultivated bank princess x the perfect Cultivated drone",
   uj.kind == "upgrade" and uj.princess and uj.princess.slot == 3 and uj.drone and uj.drone.slot == 11
   and ctx.state.workingTrait == nil, umsg)
 
+-- upgrade continues with the best pure drone once the perfect one is spent
+perfectPen()
+chest[3] = bee("princess", "Cultivated", "Cultivated", 1, GOOD, { 4, 40 })  -- fertility homozygous good, lifespan half
+chest[4] = bee("drone", "Cultivated", "Cultivated", 9, { 2, 10 }, { 4, 40 }) -- carries good lifespan + fertility
+world, ctx = newRun()
+local up2 = world._upgradePair(ctx, "Cultivated")
+check("upgrade: no perfect drone left -> the best pure drone (all good alleles covered)",
+  up2 and up2.princess.slot == 3 and up2.drone.slot == 4)
+chest[4] = bee("drone", "Cultivated", "Cultivated", 9, { 2, 40 }, { 2, 40 }) -- nothing good
+chest[3] = bee("princess", "Cultivated", "Cultivated", 1, { 4, 40 }, { 4, 40 }) -- no good lifespan anywhere
+world, ctx = newRun()
+check("upgrade: a good allele missing from every pure bee -> no upgrade (imprint's job)",
+  world._upgradePair(ctx, "Cultivated") == nil)
+
 -- a species with a pure TRAITMAX princess is done and skipped
 perfectPen()
 chest[3] = bee("princess", "Cultivated", "Cultivated", 1, GOOD, GOOD)    -- traitmax Cultivated princess

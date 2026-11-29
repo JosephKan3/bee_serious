@@ -1367,29 +1367,49 @@ end
 
 -- q1: stage over ALL bees (a reserve X-pure bee still shows how far X got)
 -- the upgrade pair for species X: a plain pure X princess (not in an
--- apiary) and the perfect pure X drone with the most good alleles, or nil
+-- apiary) and the pure X drone with the most good alleles (a perfect one
+-- first). Only starts once X has a perfect pure bee (drone or princess
+-- offspring of an earlier upgrade); after that the best pure X drone keeps
+-- it going (in-game the one perfect drone was spent on the first cross and
+-- the loop stalled with half-good offspring). nil = nothing to upgrade.
+local function goodCount(r, traits)
+  local score = 0
+  for _, t in ipairs(traits) do
+    local gt = r.genotype[t]
+    if gt and gt.active == "good" then score = score + 1 end
+    if gt and gt.inactive == "good" then score = score + 1 end
+  end
+  return score
+end
 function M._upgradePair(ctx, X)
   if not X then return nil end
   local traits = pbTraits(ctx)
   if #traits == 0 then return nil end
-  local princess, drone, best
+  local princess, drone, best = nil, nil, nil
+  local covered = {} -- trait -> some pure X DRONE has a good allele
   for _, r in ipairs(beeRecords(ctx, traits)) do
     if r.pure and r.species == X and r.where ~= "apiary" then
       local perfect = w_isPerfect(ctx, traits, r.genotype)
+      if r.role == "drone" then
+        for _, t in ipairs(traits) do
+          local gt = r.genotype[t]
+          if gt and (gt.active == "good" or gt.inactive == "good") then covered[t] = true end
+        end
+      end
       if r.role == "princess" then
         if perfect then return nil end -- already traitmax: nothing to upgrade
         princess = princess or r
-      elseif perfect then
-        local score = 0
-        for _, t in ipairs(traits) do
-          local gt = r.genotype[t]
-          if gt and gt.active == "good" then score = score + 1 end
-          if gt and gt.inactive == "good" then score = score + 1 end
-        end
-        if not best or score > best then drone, best = r, score end
+      else
+        local score = goodCount(r, traits) + (perfect and 100 or 0)
+        if score > 0 and (not best or score > best) then drone, best = r, score end
       end
     end
   end
+  -- start only when the pure X DRONES together carry every good allele (a
+  -- homozygous good princess needs a good copy from the drone side): pure x
+  -- pure can then combine them; anything missing is the imprint path's job
+  -- (it introduces alleles from other species)
+  for _, t in ipairs(traits) do if not covered[t] then return nil end end
   if princess and drone then return { princess = princess, drone = drone } end
   return nil
 end
