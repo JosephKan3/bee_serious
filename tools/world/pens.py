@@ -1,0 +1,42 @@
+"""The test pens: one robot each, plus the Debug Card computer.
+
+Pen 2 (2026-11-29) is pen 1 shifted DZ = -10 blocks (tools/world/pen2clone.lua),
+so its chests / apiaries / charger sit at pen 1's coordinates with Z - 10.
+Machine names are what tools/world/agent.py takes ("robot" = Billy, kept as
+the old alias).
+"""
+import os
+
+SAVES = (r"C:\Users\Joseph Kan\AppData\Roaming\PrismLauncher\instances"
+         r"\GT_New_Horizons_2.8.4_Java_17-25\.minecraft\saves\minecraft_slice\opencomputers")
+
+
+def _home(uuid, sub="home"):
+    return os.path.join(SAVES, uuid, *sub.split("/"))
+
+
+# machine name -> agentd home (where agent_cmd.txt / agent_out.log live)
+MACHINES = {
+    "billy": _home("b92dcee9-d7db-4d6f-9529-6a449bef81cc"),
+    "debug": _home("54bf8083-5f90-43ed-9c43-dc2260ca6bf1", "home/manhat"),
+}
+MACHINES["robot"] = MACHINES["billy"]
+
+# pen name -> robot machine name + world coordinates of its storage chests
+PENS = {
+    "pen1": {"robot": "billy", "chests": [(-221, 78, -11), (-221, 78, -12)]},
+    "pen2": {"robot": "bob", "chests": [(-221, 78, -21), (-221, 78, -22)]},
+}
+
+# Bob (pen 2): set his drive's filesystem uuid here once he is assembled
+BOB_UUID = None
+if BOB_UUID:
+    MACHINES["bob"] = _home(BOB_UUID)
+
+
+def robot_home(pen_or_machine):
+    """Home folder for a pen name ('pen2') or machine name ('bob')."""
+    name = PENS.get(pen_or_machine, {}).get("robot", pen_or_machine)
+    if name not in MACHINES:
+        raise SystemExit(f"unknown robot/pen {pen_or_machine!r} (known: {sorted(MACHINES)})")
+    return MACHINES[name]

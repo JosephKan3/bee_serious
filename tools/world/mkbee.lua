@@ -4,11 +4,13 @@
 -- real bee item from the chests (for the item/tag shape) and rewrites every
 -- chromosome to the species' template below.
 --
---   mkbee Rocky <princesses> <drones> [dry]
+--   mkbee Rocky <princesses> <drones> [dry] [pen2]
 --   mkbee analyze <chest 1|2> <slot> ...   mark those slots analyzed
 --   mkbee remove <chest 1|2> <slot> ...    remove those stacks (undo a bad spawn)
 local w = require("component").debug.getWorld()
-local args = { ... }
+-- a trailing "pen2" works on pen 2's chests (pen 1 shifted Z - 10)
+local args, DZ = {}, 0
+for _, v in ipairs({ ... }) do if v == "pen2" then DZ = -10 else args[#args + 1] = v end end
 local name, nP, nD = args[1], tonumber(args[2]) or 1, tonumber(args[3]) or 0
 local DRY = args[4] == "dry"
 
@@ -17,6 +19,14 @@ local DRY = args[4] == "dry"
 -- 8 tolerantFlyer, 9 caveDwelling, 10 flower, 11 flowering, 12 territory,
 -- 13 effect). Unlisted traits use Forestry's default template.
 local TEMPLATES = {
+  -- Forestry default + fertility high, flowering slower (bee_templates.dat FOREST)
+  Forest = {
+    [0] = "forestry.speciesForest", [1] = "forestry.speedSlowest", [2] = "forestry.lifespanShorter",
+    [3] = "forestry.fertilityHigh", [4] = "forestry.toleranceNone", [5] = "forestry.boolFalse",
+    [7] = "forestry.toleranceNone", [8] = "forestry.boolFalse", [9] = "forestry.boolFalse",
+    [10] = "forestry.flowersVanilla", [11] = "forestry.floweringSlower", [12] = "forestry.territoryAverage",
+    [13] = "forestry.effectNone",
+  },
   -- Forestry's default template + flowering slower (bee_templates.dat
   -- MEADOWS): the plain spare princesses the BFS climb mutates onto
   Meadows = {
@@ -35,7 +45,7 @@ local TEMPLATES = {
   },
 }
 if name == "remove" then
-  local CH = { { -221, 78, -11 }, { -221, 78, -12 } }
+  local CH = { { -221, 78, -11 + DZ }, { -221, 78, -12 + DZ } }
   local c = CH[tonumber(args[2])]
   for i = 3, #args do
     local slot, n = tonumber(args[i]), 0
@@ -46,7 +56,7 @@ if name == "remove" then
   return
 end
 if name == "analyze" then
-  local CH = { { -221, 78, -11 }, { -221, 78, -12 } }
+  local CH = { { -221, 78, -11 + DZ }, { -221, 78, -12 + DZ } }
   local c = CH[tonumber(args[2])]
   local slots = {}
   for i = 3, #args do slots[tonumber(args[i]) - 1] = true end
@@ -61,13 +71,27 @@ if name == "analyze" then
 end
 local T = assert(TEMPLATES[name], "no template for " .. tostring(name))
 local IDS = { princess = 5011, drone = 5010 }
-local CHESTS = { { -221, 78, -11 }, { -221, 78, -12 } }
+local CHESTS = { { -221, 78, -11 + DZ }, { -221, 78, -12 + DZ } }
 
 local function copy(node)
   if type(node) ~= "table" then return node end
   local o = {}
   for k, v in pairs(node) do o[k] = copy(v) end
   return o
+end
+
+-- pen 2's chests may hold no bee yet: borrow one item from pen 1's chest 1
+-- (its NBT is dropped before pen 2's chest is read: two full chest NBTs at
+-- once ran the Debug Card computer out of memory)
+local BORROWED
+if DZ ~= 0 then
+  local nbt = w.getTileNBT(-221, 78, -11)
+  for _, item in ipairs(nbt.value.Items.value) do
+    local tag = item.value.tag
+    if tag and tag.value.Genome then BORROWED = copy(item); break end
+  end
+  nbt = nil
+  for _ = 1, 3 do os.sleep(0.05) end
 end
 
 -- ONE chest NBT in memory at a time (two full Apiarist's Chest NBTs ran the
@@ -87,6 +111,7 @@ for _, c in ipairs(CHESTS) do
     local tag = item.value.tag
     if not proto and tag and tag.value.Genome then proto = item end
   end
+  proto = proto or BORROWED
   assert(proto, "no bee in this chest to clone")
   local function make(role, count)
     local it = copy(proto)

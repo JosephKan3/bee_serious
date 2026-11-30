@@ -2,7 +2,8 @@
 machines without the Minecraft GUI.
 
 usage:
-  python -I tools/world/agent.py robot "mc/run cycle 8"        # Billy, /home
+  python -I tools/world/agent.py robot "mc/run cycle 8"        # Billy (= billy), /home
+  python -I tools/world/agent.py bob "mc/run cycle 8"          # Bob, pen 2
   python -I tools/world/agent.py debug "penstate load perfect"  # Debug Card PC
   python -I tools/world/agent.py robot --tail                   # show the output log
   options: --no-wait (queue and return), --timeout SECONDS (default 3600)
@@ -13,13 +14,8 @@ machine (start it once from its terminal: `agentd`).
 """
 import os, sys, time
 
-SAVES = (r"C:\Users\Joseph Kan\AppData\Roaming\PrismLauncher\instances"
-         r"\GT_New_Horizons_2.8.4_Java_17-25\.minecraft\saves\minecraft_slice\opencomputers")
-HOMES = {
-    "robot": os.path.join(SAVES, "b92dcee9-d7db-4d6f-9529-6a449bef81cc", "home"),
-    "debug": os.path.join(SAVES, "54bf8083-5f90-43ed-9c43-dc2260ca6bf1", "home", "manhat"),
-}
-
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pens import MACHINES as HOMES  # robot / billy / bob / debug
 
 def read(path):
     try:

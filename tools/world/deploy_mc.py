@@ -1,7 +1,8 @@
 """Deploy the rewrite (core/ + mc/) onto the in-game robot's disk.
 
 usage: python -I deploy_mc.py          (dry run: lists what would be copied)
-       python -I deploy_mc.py --go     (copy)
+       python -I deploy_mc.py --go     (copy to Billy, pen 1)
+       python -I deploy_mc.py --go --pen pen2   (or --pen bob: pen 2's robot)
 
 Copies every non-test .lua under core/ and mc/ into the robot's home,
 keeping the same relative paths, so `require("core.engine.engine")` resolves
@@ -13,9 +14,8 @@ rebooted / the program restarted to pick up new code.
 import os, shutil, sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ROBOT_HOME = (r"C:\Users\Joseph Kan\AppData\Roaming\PrismLauncher\instances"
-              r"\GT_New_Horizons_2.8.4_Java_17-25\.minecraft\saves\minecraft_slice"
-              r"\opencomputers\b92dcee9-d7db-4d6f-9529-6a449bef81cc\home")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pens import robot_home
 TREES = ["core", "mc"]
 
 
@@ -30,7 +30,8 @@ def files():
 
 def main():
     go = "--go" in sys.argv
-    home = ROBOT_HOME
+    pen = sys.argv[sys.argv.index("--pen") + 1] if "--pen" in sys.argv else "pen1"
+    home = robot_home(pen)
     if not os.path.isdir(home):
         print("robot home not found:", home)
         return 1
