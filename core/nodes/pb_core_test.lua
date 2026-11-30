@@ -238,6 +238,27 @@ HAVE.Blue = true
 f = PB.bfsFrontier(BY, HAVE, { skip = { Tolerant = true } })
 check("bfsFrontier: the next layer opens once its parent is had (Deep); skip honoured",
   f[1] and f[1].species == "Deep" and #f == 1, f[1] and f[1].species)
+HAVE.Blue = nil
+-- FIXED climb list (mc/plains_targets): only listed species, by their listed
+-- recipe, in list order (not best chance)
+BY.Lapis = { { princess = "Rocky", drone = "Meadows", chance = 5 },
+             { princess = "Diligent", drone = "Forest", chance = 10, conditions = { "Requires Lapis Lazuli Block as a foundation." } } }
+local allow, order = PB.climbListOpts({ steps = {
+  { result = "Blue", princess = "Forest", drone = "Diligent" },
+  { result = "Lapis", princess = "Diligent", drone = "Forest" },
+  { result = "Rural", princess = "Meadows", drone = "Diligent" },
+} })
+f = PB.bfsFrontier(BY, HAVE, { allow = allow, order = order, gate = function() return true end })
+names = {}
+for _, e in ipairs(f) do names[#names + 1] = e.species .. ":" .. e.recipe.princess end
+check("bfsFrontier + climb list: listed species only (no Tolerant), list order, the listed recipe",
+  table.concat(names, ",") == "Blue:Forest,Lapis:Diligent,Rural:Meadows", table.concat(names, ","))
+f = PB.bfsFrontier(BY, HAVE, { allow = allow, order = order })
+names = {}
+for _, e in ipairs(f) do names[#names + 1] = e.species end
+check("bfsFrontier + climb list: a gated listed recipe is not swapped for an unlisted one",
+  table.concat(names, ",") == "Blue", table.concat(names, ","))
+check("climbListOpts: no list -> nil", PB.climbListOpts(nil) == nil)
 
 -- princessScore (the user's rule, 2026-11-30)
 local GG, Gb, bb = { active = "good", inactive = "good" }, { active = "good", inactive = "bad" },

@@ -566,14 +566,20 @@ end
 --   opts.gate(conds, X) -> bool   special-condition check (nil: conditions block)
 --   opts.progress[X]  -> number   X carriers already in stock
 --   opts.skip[X]      -> true     species not to climb (already targets)
+--   opts.allow[X]     -> { princess=, drone= }  a FIXED climb list (mc/plains_targets):
+--                        only these species, each by its one listed recipe
+--   opts.order[X]     -> number   list position, the tiebreak after progress
 function M.bfsFrontier(byResult, have, opts)
   opts = opts or {}
   local out = {}
   for X, list in pairs(byResult or {}) do
-    if not have[X] and not (opts.skip or {})[X] then
+    local fixed = opts.allow and opts.allow[X]
+    if not have[X] and not (opts.skip or {})[X] and (not opts.allow or fixed) then
       local best, bs
       for _, m in ipairs(list) do
-        if have[m.princess] and have[m.drone] then
+        if fixed and (m.princess ~= fixed.princess or m.drone ~= fixed.drone) then
+          -- not the listed recipe (e.g. ExtraBees' Lapis for GT's Lapis)
+        elseif have[m.princess] and have[m.drone] then
           local conds = m.conditions or {}
           local ok = #conds == 0 or (opts.gate ~= nil and opts.gate(conds, X))
           if ok then
@@ -587,12 +593,27 @@ function M.bfsFrontier(byResult, have, opts)
       end
     end
   end
+  local order = opts.order or {}
   table.sort(out, function(a, b)
     if a.progress ~= b.progress then return a.progress > b.progress end
+    local oa, ob = order[a.species] or math.huge, order[b.species] or math.huge
+    if oa ~= ob then return oa < ob end
     if a.score ~= b.score then return a.score > b.score end
     return a.species < b.species
   end)
   return out
+end
+
+-- a fixed climb list (mc/plains_targets.lua: { steps = { {result, princess,
+-- drone, conditions}, ... } }) -> bfsFrontier's opts.allow / opts.order
+function M.climbListOpts(list)
+  if not (list and list.steps) then return nil, nil end
+  local allow, order = {}, {}
+  for i, st in ipairs(list.steps) do
+    allow[st.result] = st
+    order[st.result] = i
+  end
+  return allow, order
 end
 
 -- one line per princess saying why she is or isn't spendable, for the log

@@ -74,6 +74,10 @@ end
 -- world (e.g. "a running GT machine under every apiary"). Accepted ones are
 -- treated as met; anything else is deferred (logged), as before.
 M.KNOWN = {
+  plains_biome = {
+    pattern = "Occurs within a plains biome",
+    prompt = "The pen's apiaries stand in a Plains biome (Rural needs it to mutate).",
+  },
   gt_machine = {
     pattern = "running GT Machine",
     prompt = "Machinist (the production-speed donor) only mutates with a RUNNING GregTech machine\n"

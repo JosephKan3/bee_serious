@@ -233,8 +233,27 @@ flowchart TB
   %% a round. Deposits never target the bank. CLEANUP: once X's line bank is
   %% done, its off-line pure drones and traitmax hybrids carrying only done
   %% species are junk (purged), unless they carry a species still being worked.
-  Sel2 -->|"nothing unblocked left"| bfs["BFS CLIMB: next frontier species X -> REBANK path (spare princess -> parent A -> A x B -> fix carriers)"]
+  %% 2026-11-30 FIXED CLIMB LIST (Watson; user: "targetting the A-S tier plains
+  %% bees instead of a BFS"). config.climbList = "plains" loads
+  %% mc/plains_targets.lua (tools/plains_targets.py): every species to breed for
+  %% the S/A Plains targets, each with ONE recipe. The climb then takes only
+  %% listed species, by the listed recipe (GT Lapis = Demonic x Imperial, never
+  %% ExtraBees' Imperial x Resilient), in list order after progress; the rebank
+  %% recipe for X is the listed one too.
+  %% FOUNDATIONS (world.foundation, when foundation/dislocate_config.lua is on
+  %% the robot): a "Requires <block> as a foundation." recipe passes the gate
+  %% ONLY at the foundation apiary (on the dislocator's cell) and only for a
+  %% block in the array; its other conditions still go to the mc/accept list.
+  %% At LOAD (enqueueQuality / s1 enqueue) of that apiary, a cross that is the
+  %% listed recipe for the target swaps the block in first (Nav home ->
+  %% dislocator.ensure -> home). The queen mutates when she dies, so the block
+  %% only changes at a load. A failed swap blocks the load.
+  Sel2 -->|"nothing unblocked left"| clist{"config.climbList?"}
+  clist -->|no| bfs["BFS CLIMB: next frontier species X -> REBANK path (spare princess -> parent A -> A x B -> fix carriers)"]
+  clist -->|"yes (plains)"| lst["LIST CLIMB: next LISTED species whose listed parents are had; foundation recipe only at the dislocator apiary"]
   bfs --> rb
+  lst --> rb
+  rb -.->|"A x B load at the foundation apiary"| fswap["dislocator.ensure(block): swap the needed foundation in, then load"]
   Sel2 --> Visit2["current site in this cycle's sweep → visitApiary(onNewBees = ChooseParentsImprint)"]
   Visit2 --> S2
 

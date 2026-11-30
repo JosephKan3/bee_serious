@@ -1,28 +1,51 @@
--- dislocate_config.lua: Watson's foundation pen (world coordinates).
--- Watson starts on his charger facing WEST; every position below is a world
--- block coordinate (x, y, z) as the F3 screen / Debug Card shows it.
+-- dislocate_config.lua: Watson's foundation pen (world coordinates, x y z as
+-- the F3 screen / Debug Card shows them).
+--
+-- USER SETTING: put the dislocator's position and the way it faces here (or
+-- run `dislocate setpos <x> <y> <z> <north|south|east|west>` on Watson, which
+-- saves /home/dislocator_pos.txt and overrides these two lines). The
+-- foundation cell (in front of it), the apiary (on that cell) and the lever
+-- (on the floor behind it) are worked out from them; set foundation /
+-- apiary / lever below only if your build differs.
 return {
-  home = { -192, 79, -11 },     -- Watson's cell, on top of the charger
-  cruiseY = 79,                 -- clear flight level (walls are one block high at y78)
+  dislocator = { -185, 77, 4 },
+  facing = "south",
 
-  dislocator = { -193, 77, -16 },  -- Transvector Dislocator, facing south
-  foundation = { -193, 77, -15 },  -- the block it swaps: under the apiary
-  apiary = { -193, 78, -15 },      -- the designated apiary
-  lever = { -193, 78, -17 },       -- floor lever that powers the dislocator
+  home = { -183, 79, 7 },       -- Watson's cell, on top of the charger
+  homeFacing = "west",          -- the way he faces there (mc/run's Nav frame)
+  cruiseY = 79,                 -- clear flight level (pen walls are at y78)
 
-  -- where foundation blocks are kept (Watson works on each from above).
-  -- After a swap the old foundation block sits where the new one was, so
-  -- blocks move between these cells and the foundation over time.
+  -- the foundation-block array (spawned by tools/world/foundations.lua).
+  -- Watson reads each cell from the cell above it. A swap puts the old
+  -- foundation where the new one was, so blocks move around over time.
+  -- x = -186 is skipped: the terraformer focus sits at (-186, 79, 1).
   storage = {
-    { -189, 78, -14 },
-    { -188, 78, -14 },
-    { -187, 78, -14 },
+    { -192, 78, 0 }, { -191, 78, 0 }, { -190, 78, 0 }, { -189, 78, 0 },
+    { -188, 78, 0 }, { -187, 78, 0 }, { -185, 78, 0 }, { -184, 78, 0 },
+    { -192, 78, -1 }, { -191, 78, -1 }, { -190, 78, -1 }, { -189, 78, -1 },
+    { -188, 78, -1 }, { -187, 78, -1 }, { -185, 78, -1 }, { -184, 78, -1 },
   },
 
-  -- block name (geolyzer) [+ metadata] for each foundation the bees need
+  -- foundation blocks: label = the block name in the mutation's condition
+  -- ("Requires <label> as a foundation."), name/meta = the world block.
+  -- GT checks most of these by ore dictionary (blockCopper ...), so GT's own
+  -- metal blocks qualify. Sources: gregtech GTBeeDefinition + LoaderGTBlockFluid.
   blocks = {
-    clay = { name = "minecraft:clay" },
-    aluminium = { name = "gregtech:gt.blockmetal1", meta = 1 },
-    lapis = { name = "thaumicbases:genericSlab_full", meta = 7 },  -- the "lapis" block in the pen
+    clay      = { label = "Clay", name = "minecraft:clay" },
+    coal      = { label = "Block of Coal", name = "minecraft:coal_block" },
+    redstone  = { label = "Block of Redstone", name = "minecraft:redstone_block" },
+    lapis     = { label = "Lapis Lazuli Block", name = "minecraft:lapis_block" },
+    iron      = { label = "Block of Iron", name = "minecraft:iron_block" },
+    copper    = { label = "Copper Block", name = "gregtech:gt.blockmetal2", meta = 7 },
+    tin       = { label = "Tin Block", name = "gregtech:gt.blockmetal7", meta = 7 },
+    nickel    = { label = "Block of Nickel", name = "gregtech:gt.blockmetal5", meta = 4 },
+    zinc      = { label = "Block of Zinc", name = "gregtech:gt.blockmetal8", meta = 6 },
+    aluminium = { label = "Block of Aluminum", name = "gregtech:gt.blockmetal1", meta = 1 },
+    titanium  = { label = "Block of Titanium", name = "gregtech:gt.blockmetal7", meta = 9 },
+    salt      = { label = "Block of Salt", name = "harvestcraft:spamcompressedsaltBlockalt" },
+    slime     = { label = "Congealed Green Slime", name = "TConstruct:slime.gel", meta = 1 },
+    rubber    = { label = "Rubber Wood", name = "IC2:blockRubWood" },
+    order     = { label = "Order Crystal Cluster", name = "Thaumcraft:blockCrystal", meta = 4 },
+    entropy   = { label = "Entropy Crystal Cluster", name = "Thaumcraft:blockCrystal", meta = 5 },
   },
 }

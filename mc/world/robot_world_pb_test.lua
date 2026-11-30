@@ -582,6 +582,57 @@ check("BFS climb: Blue is bred like a rebank, never with a bank princess",
   bj.type == "imprint" and tostring(bj.kind):find("rebank") ~= nil and not (bj.princess and bj.princess.pure),
   tostring(bj.kind) .. " " .. tostring(bj.need))
 
+-- FIXED CLIMB LIST (Watson, config.climbList = "plains"): only listed species,
+-- by their listed recipe; a foundation recipe only at the dislocator's apiary
+perfectPen()
+config.mutationGraph = { byResult = {
+  Blue = { { princess = "Noble", drone = "Majestic", chance = 40, conditions = {} } },
+  Green = { { princess = "Majestic", drone = "Noble", chance = 5, conditions = {} },
+            { princess = "Noble", drone = "Majestic", chance = 9, conditions = { "Requires Clay as a foundation." } } },
+} }
+config.climbListData = { steps = {
+  { result = "Green", princess = "Noble", drone = "Majestic", chance = 9,
+    conditions = { "Requires Clay as a foundation." } } } }
+local DC = require("foundation.dislocator_core")
+local ensured = {}
+local function withFoundation(w, site)
+  w.foundation = { cfg = { blocks = { clay = { label = "Clay", name = "minecraft:clay" } } }, core = DC,
+                   site = site, ensure = function(key) ensured[#ensured + 1] = key; return true, "swapped" end }
+end
+config.confirmCondition = function() return false end -- mc/run's unattended "defer"
+world, ctx = newRun()
+ctx.state.reachable = {}
+local cmsg = world.selectNextTargetSpecies(ctx)
+check("climb list, no dislocator: Green's listed recipe needs Clay -> deferred; Blue (not listed) never climbed",
+  not tostring(cmsg):find("BFS climb %-> Blue") and not tostring(cmsg):find("BFS climb %-> Green"), cmsg)
+world, ctx = newRun()
+withFoundation(world, { x = SITE.x, z = SITE.z })
+ctx.state.reachable = {}
+cmsg = world.selectNextTargetSpecies(ctx)
+check("climb list + dislocator at THIS apiary: Green is climbed (by the listed recipe)",
+  ctx.state.currentSpreadTarget == "Green" and tostring(cmsg):find("BFS climb %-> Green") ~= nil, cmsg)
+world, ctx = newRun()
+withFoundation(world, { x = 9, z = 9 })
+ctx.state.reachable = {}
+cmsg = world.selectNextTargetSpecies(ctx)
+check("climb list + dislocator at ANOTHER apiary: Green is not climbed here",
+  not tostring(cmsg):find("BFS climb %-> Green"), cmsg)
+world, ctx = newRun()
+withFoundation(world, { x = SITE.x, z = SITE.z })
+check("load: the listed Noble x Majestic cross for Green swaps Clay in first",
+  world._ensureFoundation(ctx, SITE, "Noble", "Majestic", "Green") == nil and ensured[#ensured] == "clay",
+  tostring(ensured[#ensured]))
+local before = #ensured
+check("load: a fix cross (Green x Green) or another apiary swaps nothing",
+  world._ensureFoundation(ctx, SITE, "Green", "Green", "Green") == nil
+  and world._ensureFoundation(ctx, { x = 9, z = 9 }, "Noble", "Majestic", "Green") == nil and #ensured == before)
+world.foundation.ensure = function() return false, "no clay in any array cell" end
+check("load: a failed swap blocks the load",
+  tostring(world._ensureFoundation(ctx, SITE, "Noble", "Majestic", "Green")):find("foundation_swap_failed") ~= nil)
+config.climbListData = nil
+config.mutationGraph = nil
+config.confirmCondition = nil
+
 -- REBANK (pure princess, no pure drone): never breed the bank princess out
 local function rebankPen(graphParents)
   perfectPen()

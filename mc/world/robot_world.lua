@@ -842,6 +842,85 @@ local function pullParent(ctx, keys, wholeStack, allowBank)
   return nil, "no " .. table.concat(keys, "/")
 end
 
+-- ---------------------------------------------------------------------------
+-- FIXED CLIMB LIST + FOUNDATIONS (Watson, user 2026-11-30: "targetting the A-S
+-- tier plains bees instead of a BFS" + the transvector dislocator).
+-- config.climbListData (mc/run loads mc/<climbList>_targets.lua) names every
+-- species to breed with its ONE recipe; world.foundation (mc/run, when
+-- /home/foundation/dislocate_config.lua exists) = { cfg, core, site, ensure }.
+
+-- the listed step for X, or nil (no list / X not on it)
+local function climbStep(ctx, X)
+  local list = ctx.world.config.climbListData
+  if not (list and X) then return nil end
+  for _, st in ipairs(list.steps or {}) do
+    if st.result == X then return st end
+  end
+  return nil
+end
+M._climbStep = climbStep
+
+local function isFoundationSite(ctx, site)
+  local fd = ctx.world.foundation
+  return fd ~= nil and site ~= nil and site.x == fd.site.x and site.z == fd.site.z
+end
+
+-- special conditions, site-aware: a foundation condition is met only at the
+-- foundation apiary (the dislocator swaps the block in at load) and only for a
+-- block the array has; every other condition goes to legacy's gate (the user's
+-- mc/accept list). Without a dislocator this is legacy's gate unchanged.
+local function specialGate(ctx, conds, X)
+  local w = ctx.world
+  if not conds or #conds == 0 then return true end
+  local rest = conds
+  local fd = w.foundation
+  if fd then
+    local want, missing = fd.core.needs(fd.cfg.blocks, conds)
+    if #missing > 0 or #want > 1 then return false end
+    if #want == 1 then
+      if not isFoundationSite(ctx, ctx.state.currentSite) then return false end
+      rest = {}
+      for _, c in ipairs(conds) do
+        if not fd.core.foundationOf(c) then rest[#rest + 1] = c end
+      end
+      if #rest == 0 then return true end
+    end
+  end
+  return w.legacy.gateSpecialConditions and w.legacy.gateSpecialConditions(w.config, rest, X) and true or false
+end
+M._specialGate = specialGate
+
+-- the foundation block a P x D load at `site` needs for result X (nil = none)
+local function foundationFor(ctx, site, P, D, X, conds)
+  local fd = ctx.world.foundation
+  if not isFoundationSite(ctx, site) then return nil end
+  if conds then return (fd.core.needs(fd.cfg.blocks, conds))[1] end
+  local graph = ctx.world.config.mutationGraph
+  local st = climbStep(ctx, X)
+  for _, m in ipairs(st and { st } or (graph and graph.byResult and graph.byResult[X]) or {}) do
+    if m.princess == P and m.drone == D then
+      local key = (fd.core.needs(fd.cfg.blocks, m.conditions))[1]
+      if key then return key end
+    end
+  end
+  return nil
+end
+M._foundationFor = foundationFor
+
+-- swap the needed block in before loading the foundation apiary. The queen
+-- mutates when she dies, so the block must stay until her young are
+-- harvested: it only ever changes here, at a load. nil = go ahead.
+local function ensureFoundation(ctx, site, P, D, X, conds)
+  local key = foundationFor(ctx, site, P, D, X, conds)
+  if not key then return nil end
+  local ok, why = ctx.world.foundation.ensure(key)
+  print(string.format("[foundation] %s for %s x %s -> %s: %s", key, tostring(P), tostring(D), tostring(X),
+    tostring(why)))
+  if not ok then return "foundation_swap_failed:" .. tostring(why) end
+  return nil
+end
+M._ensureFoundation = ensureFoundation
+
 -- Special-condition gate for mutate jobs (legacy runGenebankSchedule:1846):
 -- the mutation needs something the robot can't provide (foundation block,
 -- biome, climate, time window). Delegates to legacy gateSpecialConditions,
@@ -856,7 +935,7 @@ local function conditionGate(ctx)
   for _, st in ipairs(plan and plan.steps or {}) do
     if st.result == job.result then conds = st.conditions end
   end
-  if conds and #conds > 0 and not w.legacy.gateSpecialConditions(w.config, conds, job.result) then
+  if conds and #conds > 0 and not specialGate(ctx, conds, job.result) then
     return "awaiting_special_condition:" .. table.concat(conds, "; ")
   end
   return nil
@@ -1282,6 +1361,8 @@ local function enqueueQuality(ctx)
     dSlot, why = intoCargo(ctx, job.drone, true)
   end
   if not dSlot then readCargo(ctx); return "quality_fetch_drone_failed:" .. tostring(why) end
+  local fwait = ensureFoundation(ctx, site, job.princess.species, job.drone.species, ctx.state.currentSpreadTarget)
+  if fwait then readCargo(ctx); return fwait end
   if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
   local down = w.sides.down
   local guard = w.legacy.apiaryLoadGuard(down, site)
@@ -1658,6 +1739,9 @@ local function rebankRecipe(ctx, X, recs)
   local w = ctx.world
   local graph = w.config.mutationGraph
   local list = graph and graph.byResult and graph.byResult[X]
+  -- a fixed climb list breeds X by its listed recipe only
+  local st = climbStep(ctx, X)
+  if st then list = { st } end
   if not list then return nil end
   local pureD = {}
   for _, r in ipairs(recs) do
@@ -1666,7 +1750,7 @@ local function rebankRecipe(ctx, X, recs)
   local best, bs
   for _, m in ipairs(list) do
     local conds = m.conditions or {}
-    local ok = #conds == 0 or (w.legacy.gateSpecialConditions and w.legacy.gateSpecialConditions(w.config, conds, X))
+    local ok = #conds == 0 or specialGate(ctx, conds, X)
     if ok then
       local sc = ((pureD[m.princess] or 0) > 1 and 1000 or 0) + ((pureD[m.drone] or 0) > 1 and 1000 or 0)
         + (#conds == 0 and 100 or 0) + (m.chance or 0)
@@ -1696,11 +1780,12 @@ function M.bfsClimbTarget(ctx)
       for a in pairs(r.alleles or {}) do progress[a] = (progress[a] or 0) + (r.size or 1) end
     end
   end
-  local gate = w.legacy.gateSpecialConditions and function(conds, X)
-    return w.legacy.gateSpecialConditions(w.config, conds, X) and true or false
-  end
+  local gate = function(conds, X) return specialGate(ctx, conds, X) end
+  -- config.climbList (Watson: "plains"): the listed species only, by their
+  -- listed recipe, in list order -- not every species one layer out
+  local allow, order = PBC.climbListOpts(w.config.climbListData)
   local f = PBC.bfsFrontier(graph.byResult, have, { progress = progress, gate = gate,
-    skip = ctx.state.reachable or {} })
+    skip = ctx.state.reachable or {}, allow = allow, order = order })
   ctx.state.bfsFrontier = f
   return f[1] and f[1].species or nil, f
 end
@@ -2502,6 +2587,14 @@ function M.enqueueBreedingJob(ctx)
     end
   end
   if not pe or not de then return "job_parents_missing_in_cargo" end
+  if job.type == "mutate" then
+    local conds
+    for _, st in ipairs(ctx.state.climbPlan and ctx.state.climbPlan.steps or {}) do
+      if st.result == job.result then conds = st.conditions end
+    end
+    local fwait = ensureFoundation(ctx, site, nil, nil, job.result, conds or {})
+    if fwait then return fwait end
+  end
   if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
   local down = w.sides.down
   local guard = w.legacy.apiaryLoadGuard(down, site)
@@ -2603,6 +2696,7 @@ function M.new(opts)
     storageCache = opts.storageCache, -- route storage through mc/world/storage_cache
     breeding = opts.breeding,         -- legacy bee_breeding (perfect-bee loop)
     classify = opts.classify,         -- optional override of legacy classifyBee
+    foundation = opts.foundation,     -- Watson's dislocator (mc/run; see specialGate)
     backend = "mc",
   }
   for k, v in pairs(M) do

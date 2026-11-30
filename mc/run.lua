@@ -193,6 +193,14 @@ local function main()
     end
     local g, gerr = L.loadMutationGraph(config)
     print("mutation graph: " .. (g and "loaded" or ("MISSING " .. tostring(gerr))))
+    -- config.climbList = "plains": climb a FIXED list (mc/plains_targets.lua,
+    -- tools/plains_targets.py) instead of the BFS frontier
+    if config.climbList then
+      local okL, list = pcall(require, "mc." .. config.climbList .. "_targets")
+      config.climbListData = okL and list or nil
+      print("climb list: " .. (okL and (config.climbList .. " (" .. #list.steps .. " steps, "
+        .. #list.targets .. " targets)") or ("MISSING " .. tostring(list))))
+    end
     local t, terr = L.loadTemplates(config)
     print("templates: " .. (t and "loaded" or ("MISSING " .. tostring(terr))))
     -- traitmax settings (config.traitmax): GT speed templates, the speed
@@ -228,7 +236,31 @@ local function main()
     end
   end
 
+  -- Watson's transvector dislocator (foundation/dislocator.lua): present when
+  -- /home/foundation/dislocate_config.lua is. Foundation mutations then run
+  -- only at the apiary on the dislocator's cell, with the block swapped in
+  -- right before the load.
+  local foundation
+  if mode == "cycle" and require("filesystem").exists("/home/foundation/dislocate_config.lua")
+      and component.isAvailable("geolyzer") then
+    local D = require("foundation.dislocator")
+    local dcfg = D.config()
+    foundation = {
+      cfg = dcfg, core = require("foundation.dislocator_core"), site = D.siteOf(dcfg),
+      ensure = function(key)
+        if D.current() == key then return true, "already" end
+        if not Nav.gotoHome() then return false, "nav: could not get home" end
+        local ops = D.new(dcfg, { robot = robotLib, geo = component.geolyzer, sides = require("sides"),
+                                  facing = D.worldFacing(dcfg, Nav.getFacing()) })
+        return ops.ensure(key)
+      end,
+    }
+    print(string.format("foundation: dislocator %s, apiary site (%d,%d), now %s", table.concat(dcfg.dislocator, " "),
+      foundation.site.x, foundation.site.z, tostring(D.current() or "unknown")))
+  end
+
   local world = RobotWorld.new({
+    foundation = foundation,
     legacy = L, nav = Nav, config = config,
     ic = component.inventory_controller, robotLib = robotLib,
     beekeeper = component.beekeeper, sides = require("sides"),

@@ -1,0 +1,97 @@
+-- dislocator_core.lua: the pure (no hardware) half of Watson's foundation
+-- swaps. Works out the pen layout from the dislocator's position and facing,
+-- maps a mutation's "Requires X as a foundation." condition to a block in
+-- the storage array, and picks the storage cell to swap in.
+--
+-- Layout (the old pen and Watson's new pen are built the same way):
+--   dislocator           the Transvector Dislocator, at the user's position
+--   foundation = dislocator + facing      the cell it swaps (under the apiary)
+--   apiary     = foundation + up          the foundation apiary
+--   lever      = dislocator + up - facing the floor lever behind it; it powers
+--                                         the block under it, next to the dislocator
+-- Any of foundation / apiary / lever given in the config wins over the
+-- derived value.
+local M = {}
+
+-- facing name -> {dx, dz}; also accepts the dislocator's NBT orientation
+-- number (ForgeDirection: 2 = north, 3 = south, 4 = west, 5 = east)
+M.FACING = {
+  north = { 0, -1 }, south = { 0, 1 }, west = { -1, 0 }, east = { 1, 0 },
+  [2] = { 0, -1 }, [3] = { 0, 1 }, [4] = { -1, 0 }, [5] = { 1, 0 },
+}
+
+local function add(p, dx, dy, dz) return { p[1] + dx, p[2] + dy, p[3] + dz } end
+
+-- cfg.dislocator = {x, y, z}, cfg.facing = "south" (or 2..5). An override
+-- table (from `dislocate setpos`) replaces both. Returns a new table with
+-- foundation / apiary / lever filled in.
+function M.resolve(cfg, override)
+  local out = {}
+  for k, v in pairs(cfg) do out[k] = v end
+  if override and override.dislocator then
+    out.dislocator, out.facing = override.dislocator, override.facing or out.facing
+    out.foundation, out.apiary, out.lever = nil, nil, nil  -- re-derive for the new spot
+  end
+  local d = out.dislocator
+  assert(type(d) == "table" and #d == 3, "dislocator position {x, y, z} missing from the config")
+  local f = M.FACING[out.facing or "south"]
+  assert(f, "unknown dislocator facing: " .. tostring(out.facing))
+  out.foundation = out.foundation or add(d, f[1], 0, f[2])
+  out.apiary = out.apiary or add(out.foundation, 0, 1, 0)
+  out.lever = out.lever or add(d, -f[1], 1, -f[2])
+  return out
+end
+
+-- every storage cell must be in the dislocator's reach (16 on each axis)
+function M.inReach(d, p)
+  for i = 1, 3 do
+    if math.abs(p[i] - d[i]) > 16 then return false end
+  end
+  return true
+end
+
+-- "Requires Block of Zinc as a foundation." -> "Block of Zinc"
+function M.foundationOf(cond)
+  return tostring(cond):match("^Requires (.+) as a foundation%.$")
+end
+
+-- the block key in cfg.blocks whose label is the condition's block, or nil
+function M.blockFor(blocks, cond)
+  local label = M.foundationOf(cond)
+  if not label then return nil end
+  for key, b in pairs(blocks) do
+    if b.label == label then return key end
+  end
+  return nil, label
+end
+
+-- the foundation block keys a mutation's conditions need ({} = none)
+-- and any foundation the array has no block for
+function M.needs(blocks, conds)
+  local want, missing = {}, {}
+  for _, c in ipairs(conds or {}) do
+    local key, label = M.blockFor(blocks, c)
+    if key then want[#want + 1] = key elseif label then missing[#missing + 1] = label end
+  end
+  return want, missing
+end
+
+-- which key a world block (geolyzer name + metadata) is; nil = not ours
+function M.keyOf(blocks, name, meta)
+  for key, b in pairs(blocks) do
+    if b.name == name and (b.meta == nil or b.meta == meta) then return key end
+  end
+  return nil
+end
+
+-- cells = { {pos=, name=, meta=}, ... } as Watson saw them. The cell
+-- holding block `key`, or nil.
+function M.cellWith(blocks, cells, key)
+  local b = blocks[key]
+  for _, c in ipairs(cells) do
+    if c.name == b.name and (b.meta == nil or c.meta == b.meta) then return c end
+  end
+  return nil
+end
+
+return M
