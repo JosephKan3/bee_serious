@@ -519,6 +519,25 @@ rk = ctx.state.currentJob or {}
 check("...a fertile pure Rocky princess -> plain bank cross with HER (the bank can grow now)",
   rk.type == "imprint" and rk.upgrade == "Rocky" and rk.princess.slot == 32, tostring(rk.kind))
 
+-- BFS CLIMB: nothing left to spread onto -> one layer out to a new species,
+-- bred like a rebank (spare princess -> parent -> mutate)
+perfectPen()
+config.mutationGraph = { byResult = {
+  Blue = { { princess = "Noble", drone = "Majestic", chance = 10, conditions = {} } },
+  Deep = { { princess = "Blue", drone = "Noble", chance = 40, conditions = {} } },
+} }
+world, ctx = newRun()
+ctx.state.reachable = {}
+local bmsg = world.selectNextTargetSpecies(ctx)
+local bw = world.computeWorkingTrait(ctx)
+local bj = ctx.state.currentJob or {}
+print("   " .. bmsg .. " | " .. tostring(bw))
+check("BFS climb: the frontier species (Blue, not the 2-layer Deep) is picked when nothing is left",
+  ctx.state.currentSpreadTarget == "Blue" and bmsg:find("BFS climb %-> Blue") ~= nil, bmsg)
+check("BFS climb: Blue is bred like a rebank, never with a bank princess",
+  bj.type == "imprint" and tostring(bj.kind):find("rebank") ~= nil and not (bj.princess and bj.princess.pure),
+  tostring(bj.kind) .. " " .. tostring(bj.need))
+
 -- REBANK (pure princess, no pure drone): never breed the bank princess out
 local function rebankPen(graphParents)
   perfectPen()
@@ -637,7 +656,13 @@ print("   " .. msg)
 local r = ctx.state.reachable or {}
 check("climb species are targets (Forest, Meadows, Noble, Majestic, Cultivated)",
   r.Forest and r.Meadows and r.Noble and r.Majestic and r.Cultivated, msg)
-check("a species the climb never needed (Diligent) waits for the next climb", not r.Diligent, msg)
+check("BFS climb: a species the climb never needed (Diligent) is a target too", r.Diligent, msg)
+chest[16] = bee("princess", "Nosuchbee", "Nosuchbee", 1, BAD, BAD)
+world, ctx = newRun()
+msg = world.getAllReachableSpecies(ctx)
+check("BFS climb: a spawned princess with no recipe and no drone (Nosuchbee) is not",
+  not (ctx.state.reachable or {}).Nosuchbee and msg:find("Nosuchbee") ~= nil, msg)
+chest[16] = nil
 -- a climbed species whose pure princess was bred away (only drones left) stays a target
 chest[3] = nil                                                           -- Cultivated's pure princess gone
 world, ctx = newRun()

@@ -17,6 +17,15 @@ local DRY = args[4] == "dry"
 -- 8 tolerantFlyer, 9 caveDwelling, 10 flower, 11 flowering, 12 territory,
 -- 13 effect). Unlisted traits use Forestry's default template.
 local TEMPLATES = {
+  -- Forestry's default template + flowering slower (bee_templates.dat
+  -- MEADOWS): the plain spare princesses the BFS climb mutates onto
+  Meadows = {
+    [0] = "forestry.speciesMeadows", [1] = "forestry.speedSlowest", [2] = "forestry.lifespanShorter",
+    [3] = "forestry.fertilityNormal", [4] = "forestry.toleranceNone", [5] = "forestry.boolFalse",
+    [7] = "forestry.toleranceNone", [8] = "forestry.boolFalse", [9] = "forestry.boolFalse",
+    [10] = "forestry.flowersVanilla", [11] = "forestry.floweringSlower", [12] = "forestry.territoryAverage",
+    [13] = "forestry.effectNone",
+  },
   Rocky = {
     [0] = "extrabees.species.rock", [1] = "forestry.speedSlowest", [2] = "forestry.lifespanShort",
     [3] = "forestry.fertilityLow", [4] = "forestry.toleranceBoth1", [5] = "forestry.boolTrue",

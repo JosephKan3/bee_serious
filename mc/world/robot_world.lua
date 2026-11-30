@@ -1383,8 +1383,21 @@ function M.getAllReachableSpecies(ctx)
         + ((cen.convertible or {})[sp] or 0) + ((cen.convertibleDrones or {})[sp] or 0)
       if present > 0 then set[sp] = true; n = n + 1 else gone[#gone + 1] = sp end
     end
+    -- BFS CLIMB (user, 2026-11-29): every other species with a pure bee
+    -- (banked by the BFS climb, or turned up by chance) is a target too, so
+    -- its 1/16 traitmax bank is built like the climbed ones. Species with no
+    -- recipe and no drone (a spawned princess) are kept off the list.
+    local graph = ctx.world.config.mutationGraph or {}
+    ctx.state.bfsSpecies = {}
     for sp, rec in pairs(cen.summary or {}) do
-      if (rec.purePrincesses or 0) >= 1 and not climbed[sp] then skipped[#skipped + 1] = sp end
+      local pP, pD = rec.purePrincesses or 0, rec.pureDrones or 0
+      if not climbed[sp] and (pP + pD) > 0 then
+        if pD > 0 or (graph.byResult or {})[sp] then
+          set[sp] = true; n = n + 1; ctx.state.bfsSpecies[sp] = true
+        else
+          skipped[#skipped + 1] = sp
+        end
+      end
     end
   else
     for sp, rec in pairs(cen.summary or {}) do
@@ -1394,8 +1407,10 @@ function M.getAllReachableSpecies(ctx)
   table.sort(skipped)
   table.sort(gone)
   ctx.state.reachable = set
-  return string.format("spread targets: %d species banked by the climb%s%s", n,
-    #skipped > 0 and (" (not yet: " .. table.concat(skipped, ",") .. ")") or "",
+  local nb = 0
+  for _ in pairs(ctx.state.bfsSpecies or {}) do nb = nb + 1 end
+  return string.format("spread targets: %d species (%d by the BFS climb)%s%s", n, nb,
+    #skipped > 0 and (" (no recipe, no drone: " .. table.concat(skipped, ",") .. ")") or "",
     #gone > 0 and (" (NO bees left of: " .. table.concat(gone, ",") .. ")") or "")
 end
 
@@ -1431,7 +1446,8 @@ function M.selectNextTargetSpecies(ctx)
       left = left + 1
       local rank = PBC.SPREAD_ORDER[class] or 9
       local blocked
-      if class == "rebank" or class == "build" then -- build: a fertility-1 princess blocks (Rocky)
+      local bfsSeed = class == "seed" and (ctx.state.bfsSpecies or {})[sp]
+      if class == "rebank" or class == "build" or bfsSeed then -- build: a fertility-1 princess blocks (Rocky)
         local job = M._spreadJob(ctx, sp)
         if not job or job.type == "blocked" then blocked = job and job.need or "blocked" end
       elseif class == "seed" and not hasDrone[sp] then
@@ -1442,9 +1458,28 @@ function M.selectNextTargetSpecies(ctx)
       if not pickRank or rank < pickRank then pick, pickRank = sp, rank end
     end
   end
+  -- BFS CLIMB: nothing left to spread onto (all done, breeding, or blocked)
+  -- -> climb one layer out to a new species. It joins the targets and is
+  -- bred like a rebank: spare princess -> parent A -> A x B -> fix carriers.
+  local climbNote
+  if not pick or pickRank >= 10 then
+    local X = M.bfsClimbTarget(ctx)
+    if X then
+      ctx.state.bfsSpecies = ctx.state.bfsSpecies or {}
+      ctx.state.bfsSpecies[X] = true
+      local job = M._spreadJob(ctx, X)
+      if job and job.type ~= "blocked" or not pick then
+        pick, pickRank = X, 0
+        ctx.state.reachable = ctx.state.reachable or {}
+        ctx.state.reachable[X] = true
+        left = left + 1
+        climbNote = " BFS climb -> " .. X .. (job and job.type == "blocked" and (" (" .. tostring(job.need) .. ")") or "")
+      end
+    end
+  end
   ctx.state.currentSpreadTarget = pick
   local tail = (#notes > 0 and (" [" .. table.concat(notes, ", ") .. "]") or "")
-    .. (#waits > 0 and (" waiting: " .. table.concat(waits, ",")) or "")
+    .. (#waits > 0 and (" waiting: " .. table.concat(waits, ",")) or "") .. (climbNote or "")
   if not pick then
     if left > 0 then return "spread: every remaining target is breeding" .. tail end
     return "spread_complete (" .. #targets .. " species have a 1/16 traitmax bank)"
@@ -1537,6 +1572,35 @@ local function rebankRecipe(ctx, X, recs)
     end
   end
   return best
+end
+
+-- the BFS climb's next species (PBC.bfsFrontier): one layer out from the
+-- species that can parent a mutation (a pure princess + 2 pure drones, so
+-- rebankJob may spend one and keep one), not already a spread target.
+-- Special conditions go through legacy gateSpecialConditions (the pen's
+-- biome / foundation; per-site foundation routing is still to do).
+function M.bfsClimbTarget(ctx)
+  local w = ctx.world
+  local graph = w.config.mutationGraph
+  if not (graph and graph.byResult) then return nil end
+  local cen = ctx.state.census or refreshCensus(ctx)
+  local have = {}
+  for sp, rec in pairs(cen.summary or {}) do
+    if (rec.purePrincesses or 0) >= 1 and (rec.pureDrones or 0) >= 2 then have[sp] = true end
+  end
+  local progress = {}
+  for _, r in ipairs(beeRecords(ctx, pbTraits(ctx))) do
+    if not r.pure then
+      for a in pairs(r.alleles or {}) do progress[a] = (progress[a] or 0) + (r.size or 1) end
+    end
+  end
+  local gate = w.legacy.gateSpecialConditions and function(conds, X)
+    return w.legacy.gateSpecialConditions(w.config, conds, X) and true or false
+  end
+  local f = PBC.bfsFrontier(graph.byResult, have, { progress = progress, gate = gate,
+    skip = ctx.state.reachable or {} })
+  ctx.state.bfsFrontier = f
+  return f[1] and f[1].species or nil, f
 end
 
 -- every free pure X princess has active fertility 1 (in-game: Rocky). A
@@ -1664,6 +1728,9 @@ function M._spreadJob(ctx, X)
       return M._xTraitmaxJob(ctx, X, recs, traits), class, s
     end
   end
+  -- a BFS-climb species with no pure princess yet is bred like a rebank
+  -- (spare princess -> parent A -> A x B -> fix the X carriers)
+  if class == "seed" and (ctx.state.bfsSpecies or {})[X] then class = "rebank" end
   if class ~= "build" and class ~= "upgrade" and class ~= "rebank" then return nil, class, s end
   local recs = beeRecords(ctx, traits)
   local isPerfect = function(g) return w_isPerfect(ctx, traits, g) end

@@ -404,7 +404,12 @@ function M.rebankJob(bees, X, opts)
   end
   -- 1. X carriers
   local xP = princessWith(X, 1)
-  local xD = bestDrone(function(b) return not b.pure and (b.alleles or {})[X] end)
+  -- X's own pure drones count too (beyond `keep`): a species with drones
+  -- and no princess (in-game: Red) is fixed straight onto them
+  local xD = bestDrone(function(b)
+    if b.pure then return b.species == X and (pureD[X] or 0) > keep and canSpend(b) end
+    return (b.alleles or {})[X]
+  end)
   if xP and xD then return job(xP, xD, "rebank fix " .. X .. " carriers") end
   if xP then
     -- more X carriers on the drone side: her offspring drones carry X
@@ -435,6 +440,47 @@ function M.rebankJob(bees, X, opts)
   local d = pureDroneOf(A)
   if not d then return nil, "no spendable pure " .. A .. " drone (keeps " .. keep .. ")", A end
   return job(p, d, "rebank seed a " .. A .. " princess")
+end
+
+-- BFS CLIMB (user, 2026-11-29: "the climb should just kind of BFS through
+-- the available nodes until we have a better business logic based priority
+-- system"). The frontier = every species NOT yet had that some recipe makes
+-- from two had parents (one BFS layer out from what is banked). Ordered:
+-- most progress first (carriers already bred keep the in-progress species
+-- first, so the pick is stable round to round), then a recipe without
+-- special conditions, then the best chance, then the name.
+--   byResult[X] = { { princess=A, drone=B, chance=, conditions={...} }, ... }
+--   have[sp]    = true when sp can parent (a pure princess + spendable drones)
+--   opts.gate(conds, X) -> bool   special-condition check (nil: conditions block)
+--   opts.progress[X]  -> number   X carriers already in stock
+--   opts.skip[X]      -> true     species not to climb (already targets)
+function M.bfsFrontier(byResult, have, opts)
+  opts = opts or {}
+  local out = {}
+  for X, list in pairs(byResult or {}) do
+    if not have[X] and not (opts.skip or {})[X] then
+      local best, bs
+      for _, m in ipairs(list) do
+        if have[m.princess] and have[m.drone] then
+          local conds = m.conditions or {}
+          local ok = #conds == 0 or (opts.gate ~= nil and opts.gate(conds, X))
+          if ok then
+            local sc = (#conds == 0 and 1000 or 0) + (m.chance or 0)
+            if not best or sc > bs then best, bs = m, sc end
+          end
+        end
+      end
+      if best then
+        out[#out + 1] = { species = X, recipe = best, score = bs, progress = (opts.progress or {})[X] or 0 }
+      end
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.progress ~= b.progress then return a.progress > b.progress end
+    if a.score ~= b.score then return a.score > b.score end
+    return a.species < b.species
+  end)
+  return out
 end
 
 -- one line per princess saying why she is or isn't spendable, for the log

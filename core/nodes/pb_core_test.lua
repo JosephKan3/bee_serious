@@ -165,5 +165,41 @@ check("rebankJob: pure A princess x pure B drone (mutate)", j and j.princess == 
 j, why = PB.rebankJob(pool, "X", { spare = { aP } })
 check("rebankJob: no recipe -> nil", j == nil and why:find("recipe"), why)
 
+-- pure X drones and no X princess (in-game: Red): spare x a pure X drone
+local redPool = { rb("drone", "Red", "Red", 9), rb("drone", "A", "A", 3) }
+local sp2 = rb("princess", "S", "T")
+redPool[#redPool + 1] = sp2
+j = PB.rebankJob(redPool, "Red", { A = "A", B = "B", spare = { sp2 } })
+check("rebankJob: pure X drones, no X princess -> spare x pure X drone",
+  j and j.princess == sp2 and j.drone.species == "Red" and j.drone.pure, j and j.kind)
+redPool[1].size = 1
+j = PB.rebankJob(redPool, "Red", { A = "A", B = "B", spare = { sp2 } })
+check("rebankJob: the LAST pure X drone is kept (falls back to seeding parent A)",
+  j and j.drone.species == "A", j and j.kind)
+
+-- BFS climb frontier
+local BY = {
+  Blue = { { princess = "Forest", drone = "Diligent", chance = 10 } },
+  Tolerant = { { princess = "Diligent", drone = "Rocky", chance = 12 } },
+  Rural = { { princess = "Meadows", drone = "Diligent", chance = 12, conditions = { "plains" } } },
+  Deep = { { princess = "Blue", drone = "Rocky", chance = 30 } },
+  Forest = { { princess = "Meadows", drone = "Common", chance = 15 } },
+}
+local HAVE = { Forest = true, Diligent = true, Rocky = true, Meadows = true, Common = true }
+local f = PB.bfsFrontier(BY, HAVE)
+local names = {}
+for _, e in ipairs(f) do names[#names + 1] = e.species end
+check("bfsFrontier: one layer out, conditions blocked, had species skipped, best chance first",
+  table.concat(names, ",") == "Tolerant,Blue", table.concat(names, ","))
+f = PB.bfsFrontier(BY, HAVE, { progress = { Blue = 3 }, gate = function() return true end })
+names = {}
+for _, e in ipairs(f) do names[#names + 1] = e.species end
+check("bfsFrontier: an in-progress species stays first; a passing gate admits Rural",
+  table.concat(names, ",") == "Blue,Tolerant,Rural", table.concat(names, ","))
+HAVE.Blue = true
+f = PB.bfsFrontier(BY, HAVE, { skip = { Tolerant = true } })
+check("bfsFrontier: the next layer opens once its parent is had (Deep); skip honoured",
+  f[1] and f[1].species == "Deep" and #f == 1, f[1] and f[1].species)
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

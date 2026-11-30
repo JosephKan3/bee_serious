@@ -131,7 +131,7 @@ flowchart TB
   %%     X is worked from carriers / seeded princesses
   %%  4. a pure TRAITMAXXED princess of X REPLACES X's bank princess; the old
   %%     pure princess is then free. Once every climbed species is perfected,
-  %%     free princesses climb further (rainbow; not ported yet)
+  %%     free princesses climb further: the BFS CLIMB (below, at Sel2)
   Mode -->|Rainbow TraitMaxxing| T11{"perfectBeeBanked()? (>= minP perfect princesses incl. queened ones + perfectBankDrones perfect drones, any species)"}
   T11 -->|No banked perfect bee| T7["shortestMutatePathToPerfectAlleles() — plan donor set + breeding steps"]
   T7 -->|donor still unbanked| Climb["selectNextParentSpecies() — pop the deepest unmet step"]
@@ -204,6 +204,20 @@ flowchart TB
 
   %% ----- SPREAD LOOP (combine / imprint perfect traits onto every species) -----
   Reach --> Sel2["selectNextTargetSpecies() — pop next reachable species"]
+  %% 2026-11-29 BFS CLIMB (user: "just kind of BFS through the available nodes
+  %% until we have a better business logic based priority system"). Reach's
+  %% targets = the climbed species + every other species with a pure bee
+  %% (not a pure-princess-only species without a recipe: a spawned one). When
+  %% Sel2 has nothing unblocked left (all done, breeding or blocked) it climbs
+  %% ONE BFS layer out (pb_core.bfsFrontier): a species not yet had that a
+  %% recipe makes from two had parents (pure princess + >= 2 pure drones);
+  %% order = most carriers already bred (stable pick), no special conditions,
+  %% best chance, name. Conditions go through gateSpecialConditions. The new
+  %% species is bred like a REBANK (rb) and joins the targets once it has a
+  %% pure bee, so it gets its own 1/16 traitmax bank. A species with pure
+  %% drones and no princess (Red) is fixed straight onto its surplus drones.
+  Sel2 -->|"nothing unblocked left"| bfs["BFS CLIMB: next frontier species X -> REBANK path (spare princess -> parent A -> A x B -> fix carriers)"]
+  bfs --> rb
   Sel2 --> Visit2["current site in this cycle's sweep → visitApiary(onNewBees = ChooseParentsImprint)"]
   Visit2 --> S2
 
