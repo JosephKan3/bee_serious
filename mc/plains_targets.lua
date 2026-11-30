@@ -33,9 +33,9 @@ return {
     { species = "Salt", tier = "A", mod = "GT" },
   },
   steps = {
-    { result = "Common", princess = "Forest", drone = "Wintry", chance = 15.0, mod = "Forestry",
+    { result = "Common", princess = "Forest", drone = "Meadows", chance = 15.0, mod = "Forestry",
       conditions = {  } },
-    { result = "Cultivated", princess = "Common", drone = "Forest", chance = 12.0, mod = "Forestry",
+    { result = "Cultivated", princess = "Common", drone = "Meadows", chance = 12.0, mod = "Forestry",
       conditions = {  } },
     { result = "Eldritch", princess = "Unusual", drone = "Cultivated", chance = 12.0, mod = "MagicBees",
       conditions = {  } },

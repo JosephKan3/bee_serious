@@ -4,7 +4,7 @@
 -- real bee item from the chests (for the item/tag shape) and rewrites every
 -- chromosome to the species' template below.
 --
---   mkbee Rocky <princesses> <drones> [dry] [pen2|pen3]
+--   mkbee Rocky <princesses> <drones> [dry] [pen2|pen3|watson]
 --   mkbee analyze <chest 1|2> <slot> ...   mark those slots analyzed
 --   mkbee remove <chest 1|2> <slot> ...    remove those stacks (undo a bad spawn)
 local w = require("component").debug.getWorld()
@@ -14,6 +14,7 @@ local PEN_CHESTS = {
   pen1 = { { -221, 78, -11 }, { -221, 78, -12 } },
   pen2 = { { -225, 78, -21 }, { -225, 78, -22 } },
   pen3 = { { -225, 78, -31 }, { -225, 78, -32 } },
+  watson = { { -190, 78, 6 }, { -190, 78, 7 } },   -- Watson's Plains pen
 }
 local args, PEN = {}, "pen1"
 for _, v in ipairs({ ... }) do if PEN_CHESTS[v] then PEN = v else args[#args + 1] = v end end
@@ -41,6 +42,24 @@ local TEMPLATES = {
     [3] = "forestry.fertilityNormal", [4] = "forestry.toleranceNone", [5] = "forestry.boolFalse",
     [7] = "forestry.toleranceNone", [8] = "forestry.boolFalse", [9] = "forestry.boolFalse",
     [10] = "forestry.flowersVanilla", [11] = "forestry.floweringSlower", [12] = "forestry.territoryAverage",
+    [13] = "forestry.effectNone",
+  },
+  -- the Plains trees' other base parents (Watson): Marshy (Slimeball's
+  -- princess) and MagicBees' Unusual (Eldritch's princess). Stand-ins for hive
+  -- bees: Marshy (Damp) gets humidity tolerance both 1 so her queen works in a
+  -- Normal-humidity Plains apiary.
+  Marshy = {
+    [0] = "forestry.speciesMarshy", [1] = "forestry.speedSlowest", [2] = "forestry.lifespanShorter",
+    [3] = "forestry.fertilityNormal", [4] = "forestry.toleranceNone", [5] = "forestry.boolFalse",
+    [7] = "forestry.toleranceBoth1", [8] = "forestry.boolFalse", [9] = "forestry.boolFalse",
+    [10] = "forestry.flowersMushrooms", [11] = "forestry.floweringSlowest", [12] = "forestry.territoryAverage",
+    [13] = "forestry.effectNone",
+  },
+  Unusual = {
+    [0] = "magicbees.speciesUnusual", [1] = "forestry.speedSlowest", [2] = "forestry.lifespanShorter",
+    [3] = "forestry.fertilityNormal", [4] = "forestry.toleranceBoth2", [5] = "forestry.boolFalse",
+    [7] = "forestry.toleranceNone", [8] = "forestry.boolFalse", [9] = "forestry.boolFalse",
+    [10] = "forestry.flowersVanilla", [11] = "forestry.floweringSlowest", [12] = "forestry.territoryAverage",
     [13] = "forestry.effectNone",
   },
   Rocky = {

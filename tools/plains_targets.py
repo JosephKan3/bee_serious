@@ -31,6 +31,11 @@ import bee_graph as G  # noqa: E402
 REPO = G.REPO
 SITE = {"plains"}                       # BiomeDictionary types of the Plains biome
 IMPORTS = ["Sinister", "Fiendish", "Demonic"]
+# the pen's starting stock (Meadows princesses + the imports): on equal cost a
+# recipe whose base parents are in stock wins (Common = Forest x Meadows, not
+# Forest x Wintry -- an Icy bee nobody has)
+STOCK = {"Meadows"} | set(IMPORTS)
+OFF_STOCK = 0.01
 TEMPS = ["Icy", "Cold", "Normal", "Warm", "Hot", "Hellish"]
 HUMS = ["Arid", "Normal", "Damp"]
 COST = {"foundation": 1000, "biome": 0, "climate": 0, "time": 100, "unknown": 300, "dimension": 0}
@@ -96,7 +101,7 @@ def usable(c):
 
 def plan():
     imports = [s for s in G.species if s[0] in IMPORTS]
-    cost = {s: 0 for s in G.leaves}
+    cost = {s: (0 if s[0] in STOCK else OFF_STOCK) for s in G.leaves}
     for s in imports:
         cost[s] = 0
     recipe = {}
