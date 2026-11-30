@@ -447,6 +447,131 @@ for _, a, _ in calls(gti, "addCentrifugeToMaterial"):
         cnt = sz // 9 if sz % 9 == 0 else sz // 4 if sz % 4 == 0 else sz
         outs.append((camel(mat) + " Dust", c / 10000, cnt))
     add_recipe(k, outs)  # the wax (last output) is dropped
+# Refined Rare Earth comb: centrifuge recipe in GT++ RecipesRareEarthProcessing
+RECIPES[("GT", "REFINEDRAREEARTH")] = [("Rare Earth (I) Dust", 0.33, 1), ("Rare Earth (II) Dust", 0.33, 1),
+                                       ("Rare Earth (III) Dust", 0.33, 1)]
+
+# ---------------------------------------------- other machines (no centrifuge)
+# OTHER[comb key] = [{"route": text, "short": tag, "per": [(item, amount per comb)]}]
+# "per" feeds the per-bee column; routes without it are listed in the comb
+# section only (multi-input late-game recipes).
+TIERS = ["ULV", "LV", "MV", "HV", "EV", "IV", "LuV", "ZPM", "UV", "UHV", "UEV", "UIV", "UMV", "UXV", "MAX"]
+VOLTS = [8, 32, 128, 512, 2048, 8192, 32768, 131072, 524288, 2097152, 8388608, 33554432, 134217728,
+         536870912, 2147483640]
+OTHER = {}
+
+
+def log4(a):
+    return 0 if a <= 1 else (a.bit_length() - 1) >> 1
+
+
+def comb_acid(tier):
+    """ItemComb.Voltage.getFluidAccordingToCombTier + getFluidAmount"""
+    o = TIERS.index(tier)
+    t = max(log4(2 * VOLTS[o]) - 1, 0)
+    name = {0: "Water", 1: "Sulfuric Acid", 2: "Hydrochloric Acid", 3: "Phosphoric Acid",
+            4: "Hydrofluoric Acid"}.get(t, "Phthalic Acid")
+    return "{} mB {}".format(3 * 128 * max(1, o), name)
+
+
+def other(key, route, short=None, per=None):
+    OTHER.setdefault(key, []).append({"route": route, "short": short, "per": per or []})
+
+
+SPECIAL_CHEM = {"NEUTRONIUM": (576, "IV"), "OSMIUM": (288, "IV"), "PLATINUM": (288, "HV"), "IRIDIUM": (288, "EV")}
+for _, a, _ in calls(gti, "addProcessGT"):
+    comb = re.search(r"CombType\.(\w+)", a[0]).group(1)
+    tier = re.search(r"Voltage\.(\w+)", a[2]).group(1)
+    o = TIERS.index(tier)
+    for mat in [re.sub(r"^Materials\.", "", x.strip()) for x in array_items(a[1])]:
+        m = camel(mat)
+        if comb in SPECIAL_CHEM:
+            mb, cr = SPECIAL_CHEM[comb]
+            clean = ", cleanroom" if o > TIERS.index(cr) else ""
+            other(("GT", comb), "Chemical reactor ({}{}): 4 combs + {} -> 1 {} Nugget + {} mB Molten {}".format(
+                tier, clean, comb_acid(tier), m, mb, m), "chem", [(m + " Nugget", 0.25), ("mB Molten " + m, mb / 4)])
+        else:
+            clean = ", cleanroom" if o > TIERS.index("IV") else ""
+            other(("GT", comb), "Chemical reactor ({}{}): 4 combs + {} -> 4 Purified Crushed {} Ore".format(
+                tier, clean, comb_acid(tier), m), "chem", [("Purified Crushed {} Ore".format(m), 1.0)])
+for _, a, _ in calls(gti, "addAutoclaveProcess"):
+    comb = re.search(r"CombType\.(\w+)", a[0]).group(1)
+    m = camel(re.sub(r"^Materials\.", "", a[1].strip()))
+    tier = re.search(r"Voltage\.(\w+)", a[2]).group(1)
+    clean = ", cleanroom" if TIERS.index(tier) > TIERS.index("HV") else ""
+    other(("GT", comb), "Autoclave ({}{}): 9 combs + circuit {} + UU-Matter -> 4 Purified Crushed {} Ore".format(
+        tier, clean, a[3].strip(), m), "autoclave", [("Purified Crushed {} Ore".format(m), 4 / 9)])
+for _, a, _ in calls(gti, "addFluidExtractorProcess"):
+    comb = re.search(r"CombType\.(\w+)", a[0]).group(1)
+    tier = re.search(r"Voltage\.(\w+)", a[2]).group(1)
+    m = re.search(r"Materials\.(\w+)\.get\w+\((\d+)", a[1]) or re.search(r'"(\w+)",\s*(\d+)', a[1])
+    fl, mb = camel(m.group(1)), int(m.group(2))
+    other(("GT", comb), "Fluid extractor ({}): 1 comb -> {} mB {}".format(tier, mb, fl), "extractor",
+          [("mB " + fl, mb)])
+# hand-read from GT5-Unofficial 5.09.51.482 (ChemicalRecipes, RecipeLoaderChemicalSkips,
+# NetheriteRecipes, kubatech DEFCRecipes, GT++ GTPPComb)
+for comb, steps in (("AMERICIUM", [("ZPM", "8175 mB Helium Plasma", 1), ("UV", "1211 mB Nitrogen Plasma", 2),
+                                   ("UHV", "310 mB Silver Plasma", 4), ("UEV", "29 mB Bromine Plasma", 8),
+                                   ("UIV", "68 mB Thorium Plasma", 16)]),
+                    ("EUROPIUM", [("LuV", "606 mB Helium Plasma", 1), ("ZPM", "180 mB Nitrogen Plasma", 2),
+                                  ("UV", "54 mB Silver Plasma", 4), ("UHV", "6 mB Bromine Plasma", 8),
+                                  ("UEV", "18 mB Thorium Plasma", 16)])):
+    m = title(comb)
+    for tier, fl, n in steps:
+        other(("GT", comb), "Chemical reactor ({}): 4 combs + {} -> {} Purified Crushed {} Ore".format(tier, fl, n, m),
+              "chem " + tier if n == 1 else None, [("Purified Crushed {} Ore".format(m), n / 4)] if n == 1 else None)
+other(("GT", "KEVLAR"), "Quantum Force Transformer (UIV, Ultimate Plastic Catalyst, focus 4): 24 combs + 64 Carbon Dust"
+      " + 16000 mB Nitrogen + 16000 mB Hydrogen -> 32000 mB Polyurethane Resin + 4608 mB Liquid Crystal Kevlar"
+      " + 9216 mB Molten Kevlar")
+for c in ("PLATINUM", "PALLADIUM", "OSMIUM", "IRIDIUM"):
+    other(("GT", c), "Quantum Force Transformer (UV, Platinum Group Catalyst): 32 each of Platinum, Palladium, Osmium"
+          " and Iridium combs -> 36864 mB each of Molten Osmium, Palladium, Iridium, Platinum")
+other(("GT", "PRISMATIC"), "Autoclave (LuV): 32 combs + 32 Red Algae Biomass + 8000 mB Grade 1 Purified Water"
+      " -> 16 Prismarine Shards")
+other(("GT", "NETHERITE"), "Electric Blast Furnace (ZPM, 7500 K): 32 combs + 1 Netherite Nanoparticles + circuit 2"
+      " + 144 mB Molten Hellish Metal -> 2 Intensely Bonded Netherite Nanoparticles + 32 mB Molten Thaumium")
+other(("GTPP", "DRAGONBLOOD"), "Chemical Plant (GT++): comb -> 30% Refractory Wax, 15% Dragonblood Propolis,"
+      " 5% Dragonblood Drop", "chem plant", [("Dragonblood Propolis", 0.15), ("Dragonblood Drop", 0.05)])
+other(("GTPP", "DRAGONBLOOD"), "Draconic Evolution Fusion Crafter (UHV, casing 3): 1 comb + 64 Awakened Draconium"
+      " Dust + Dragon Egg (kept) + 216 mB Radon Plasma -> 432 mB Molten Dragonblood")
+other(("GTPP", "FORCE"), "Chemical Plant (GT++): comb -> 50% Beeswax, 30% Force Propolis, 10% Force Drop",
+      "chem plant", [("Force Propolis", 0.30), ("Force Drop", 0.10)])
+# hand-read from GT5-Unofficial 5.09.51.482 loaders/postload/recipes (combs by meta id):
+# CentrifugeRecipes (GT centrifuge, circuit 1) and FluidExtractorRecipes
+for comb, gem in (("INFUSEDAER", "Air Shard"), ("INFUSEDIGNIS", "Fire Shard"), ("INFUSEDAQUA", "Water Shard"),
+                  ("INFUSEDTERRA", "Earth Shard"), ("INFUSEDORDO", "Order Shard"), ("INFUSEDPERDITIO", "Entropy Shard"),
+                  ("NETHERSHARD", "Nether Shard (Thaumic Tinkerer)"), ("ENDERSHARD", "Ender Shard (Thaumic Tinkerer)")):
+    RECIPES[("GT", comb)] = [(gem, 1.0, 1)]
+for comb, n in (("CAELESTISRED", 6), ("CAELESTISGREEN", 5), ("CAELESTISBLUE", 5)):
+    RECIPES[("GT", comb)] = [("Lapis Caelestis (mixed colours)", 1.0, n)]
+for comb in ("XENON", "NEON", "KRYPTON"):
+    other(("GT", comb), "Fluid extractor (IV): 1 comb -> 250 mB {}".format(title(comb)), "extractor",
+          [("mB " + title(comb), 250)])
+
+# hand-read from NewHorizonsCoreMod 2.7.268 (CentrifugeRecipes, ChemicalReactorRecipes,
+# VacuumFurnaceRecipes, DTPFRecipes)
+RECIPES[("FO", "IRRADIATED")] = [("Iridium Dust", 0.0011, 1)]  # GT centrifuge (IV), + 100% beeswax
+other(("GT", "INDIUM"), "Centrifuge (EV, circuit 2): 8 combs + 1000 mB Depleted Thorium Based Liquid Fuel -> 64 + 80%"
+      " 16 Thorium 232 Dust, 64 + 80% 32 Praseodymium Dust, 30% 2 Boron Dust, 50% 12 Indium Dust")
+other(("GT", "INDIUM"), "Large Chemical Reactor (HV, circuit 3): 4 combs + 36 Aluminium Dust + 72000 mB Indium"
+      " Concentrate -> 3 Indium Dust + 72000 mB Lead-Zinc Solution")
+other(("GT", "INDIUM"), "Large Chemical Reactor (LV, circuit 2): 8 combs + 12 Indium Phosphate + 3 Calcium Dust"
+      " -> 6 Indium Dust + 5 Tricalcium Phosphate Dust")
+other(("GT", "INDIUM"), "Chemical reactor (IV): 16 combs + 4 Crushed Indium Ore + 2688 mB Phthalic Acid"
+      " -> 12 Purified Crushed Indium Ore")
+other(("GT", "INDIUM"), "Large Chemical Reactor (HV): 4 combs + 4 Roquesite Dust + 90 mB Phthalic Acid -> 1 Copper"
+      " + 3 Indium + 2 Sulfur Dust")
+other(("GT", "INDIUM"), "Vacuum Furnace (LuV, 5500 K, circuit 2): 256 combs + 4000 mB Sphalerite Flotation Froth"
+      " -> 180 Zinc + 120 Iron + 192 Indium + 15 Germanium Dust + 2000 mB Red Mud + 2000 mB Water")
+for t, (cat, heat, ingots) in enumerate((("Crude", "10800 K", 512), ("Prosaic", "11700 K", 1024),
+                                          ("Resplendent", "12600 K", 2048), ("Exotic", "13500 K", 4096)), 1):
+    other(("GT", "COSMICNEUTRONIUM"), "Plasma Forge ({}, tier {} catalyst, circuit 1): 1 comb + {} mB Molten Copper"
+          " -> {} mB Molten Cosmic Neutronium".format(heat, cat, ingots * 144, ingots * 144))
+for cat, n, circ, heat, ingots in (("Resplendent", "1/64 catalyst", 3, "10800 K", 1),
+                                   ("Resplendent", 1, 2, "12600 K", 64), ("Exotic", 2, 3, "13500 K", 128),
+                                   ("Stellar", 4, 3, "13500 K", 256)):
+    other(("GT", "INFINITY"), "Plasma Forge ({}, {} catalyst, circuit {}): 1 comb + {} Infinity Catalyst -> {} mB"
+          " Molten Infinity".format(heat, cat, circ, n, ingots * 144))
 # GT combs with no centrifuge recipe: listed so they read "no recipe"
 GT_NO_CENTRIFUGE = set(GT_COMB_NAME) - {k[1] for k in RECIPES if k[0] == "GT"}
 
@@ -553,8 +678,8 @@ def uid_key(uid):
 
 
 def yields(prods):
-    """-> rows [(item, pct, special)], notes"""
-    agg, notes = {}, []
+    """-> rows [(item, pct, special)], notes, other-machine rows"""
+    agg, notes, oth = {}, [], {}
     for expr, ch, sp in prods:
         if ch is None:
             continue
@@ -564,8 +689,17 @@ def yields(prods):
         if nm[0] == "COMB":
             k = nm[1]
             lab = comb_label(k)
+            star = "★ " if sp else ""
             if k not in RECIPES:
-                notes.append("{:g}% {} (no centrifuge recipe)".format(round(ch * 100, 3), lab))
+                routes = [r for r in OTHER.get(k, []) if r["per"]]
+                notes.append("{}{:g}% {} (no centrifuge recipe{})".format(
+                    star, round(ch * 100, 3), lab, "" if OTHER.get(k) else "; no other recipe found"))
+                for r in routes:
+                    if r["short"] != routes[0]["short"]:
+                        continue
+                    for item, amt in r["per"]:
+                        key = (item, sp, r["short"])
+                        oth[key] = oth.get(key, 0) + ch * amt
                 continue
             got = False
             for it, c, cnt in RECIPES[k]:
@@ -575,14 +709,21 @@ def yields(prods):
                 agg[(it, sp)] += ch * c * cnt
                 got = True
             if not got:
-                notes.append("{:g}% {} -> nothing".format(round(ch * 100, 3), lab))
+                notes.append("{}{:g}% {} -> nothing".format(star, round(ch * 100, 3), lab))
             continue
         if nm[0].startswith("?"):
             UNRESOLVED.add(nm[0])
         agg.setdefault((nm[0], sp), 0)
         agg[(nm[0], sp)] += ch * nm[1]
     rows = sorted(((it, v * 100, sp) for (it, sp), v in agg.items()), key=lambda r: (r[2], -r[1]))
-    return rows, notes
+    orows = []
+    for (it, sp, short), v in sorted(oth.items(), key=lambda kv: (kv[0][1], -kv[1])):
+        star = "★ " if sp else ""
+        if it.startswith("mB "):
+            orows.append("{}{:g} mB {} ({})".format(star, round(v, 2), it[3:], short))
+        else:
+            orows.append("{}{} {} ({})".format(star, pct(v * 100), it, short))
+    return rows, notes, orows
 
 
 def pct(v):
@@ -612,15 +753,26 @@ P("Beeswax, refractory/magic/soul/amnesic wax, honey drops and honeydew are left
 P("gives only those are listed as `-> nothing`. Speciality (★) products only drop while the bee is in its")
 P("ideal climate/conditions. Products are before any production modifiers (frames, apiary upgrades, Speed).")
 P("")
-P("**GT combs without a centrifuge recipe** (chemical reactor / autoclave / fluid extractor only) show as")
-P("`no centrifuge recipe`; GT++ combs are chemical-plant only.")
+P("**Combs without a centrifuge recipe** (most GT metal/gem combs, GT++ combs) show as `no centrifuge recipe`.")
+P("Their main other route is worked into the **Other machines** column with the same per-cycle maths")
+P("(chem = chemical reactor, 4 combs -> 4 purified crushed ore, so 1 per comb; ItemComb's 9-comb autoclave")
+P("route is never registered in this GT version, the only comb autoclave recipe is Prismatic's;")
+P("extractor = fluid extractor, mB per comb). Every route for every such comb, with its inputs, tier and")
+P("cleanroom needs, is in [Other processing](#other-processing-for-combs-without-a-centrifuge-recipe) below.")
+P("The chemical-reactor acid follows ItemComb's tier formula (LV -> 384 mB Hydrochloric Acid, MV -> 768 mB")
+P("Phosphoric, HV -> 1152 mB Hydrofluoric, EV+ -> Phthalic): check one in NEI before trusting it. That")
+P("recipe only exists when the material has a purified crushed ore.")
 P("")
-P("**Not checked:** recipe changes other GTNH mods or scripts make at runtime (NewHorizonsCoreMod etc.).")
+P("Also covered: comb recipes outside ItemComb, hand-read from GT5-Unofficial's recipe loaders, GT++ and")
+P("NewHorizonsCoreMod 2.7.268 (Infused/Shard/Caelestis centrifuging, noble-gas extraction, Indium, Kevlar,")
+P("platline QFT, Netherite, Cosmic Neutronium and Infinity plasma forge, Irradiated comb).")
+P("")
+P("**Not checked:** recipes other GTNH mods add without naming the comb in their source.")
 P("Spot-check any surprising row in NEI. Several names (Diamond, Emerald, Ruby, Certus, Essentia, ...)")
 P("are two different species from two mods: the Mod column tells them apart.")
 P("")
-P("| Bee | Mod | Yields | Combs with nothing useful |")
-P("|---|---|---|---|")
+P("| Bee | Mod | Centrifuge yields | Other machines | Combs with no centrifuge use |")
+P("|---|---|---|---|---|")
 missing = []
 for name, uid in sorted(live, key=lambda x: x[0].lower()):
     k = uid_key(uid)
@@ -628,9 +780,20 @@ for name, uid in sorted(live, key=lambda x: x[0].lower()):
         missing.append((name, uid))
         continue
     mod, prods = SPECIES[k]
-    rows, notes = yields(prods)
+    rows, notes, orows = yields(prods)
     ys = ", ".join(("★ " if sp else "") + pct(v) + " " + it for it, v, sp in rows) or "nothing"
-    P("| {} | {} | {} | {} |".format(name, mod, ys, "; ".join(notes)))
+    P("| {} | {} | {} | {} | {} |".format(name, mod, ys, ", ".join(orows), "; ".join(notes)))
+P("")
+P("## Other processing for combs without a centrifuge recipe")
+P("")
+P("| Comb | Recipes |")
+P("|---|---|")
+_nocent = sorted({k for k in OTHER if k not in RECIPES}
+                 | {("GT", c) for c in GT_NO_CENTRIFUGE if c not in ("_NULL", "INVALIDCOMB")},
+                 key=lambda k: comb_label(k))
+for k in _nocent:
+    rs = OTHER.get(k, [])
+    P("| {} | {} |".format(comb_label(k), "<br>".join(r["route"] for r in rs) or "none found"))
 P("")
 if missing:
     P("## Not found in the sources (" + str(len(missing)) + ")")
