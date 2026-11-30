@@ -257,6 +257,20 @@ do
   check("buildPrincessJob: a surplus drone -> convert", job.type == "convert" and job.to == "Common", job.type)
 end
 
+do
+  -- Bobby's Majestic: bank princess, no pure drones, carrier drones only,
+  -- no surplus princess of the parent -> seed carriers from a FREE hybrid
+  -- princess (the richest carrier species, never X itself)
+  local st = stateD(withReady({ Common = b(1, 9), Cultivated = b(1, 9), Noble = b(1, 0) }),
+    { Common = 1, Cultivated = 3 }, { Noble = 5 })
+  local job = S.buildDroneJob(st, "Noble", "Common", "Cultivated")
+  check("buildDroneJob: W only, no surplus parent princess -> seedCarrier from a free hybrid princess",
+    job and job.type == "seedCarrier" and job.species == "Noble" and job.carrier == "Cultivated",
+    job and (job.type .. " " .. tostring(job.carrier)))
+  st.convertible = {}
+  check("buildDroneJob: no free hybrid princess -> nothing", S.buildDroneJob(st, "Noble", "Common", "Cultivated") == nil)
+end
+
 -- ============================================================
 -- APIARY CLAIMS (2026-11-30, Bobby: all 5 apiaries picked "grow Diligent",
 -- one took the only bank princess, the other four idled on missing parents)

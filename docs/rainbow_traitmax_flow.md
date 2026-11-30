@@ -181,7 +181,7 @@ flowchart TB
     c3 -->|"3: no"| c4{"deepest step X = A♀ × B♂ (X not busy): which tier unmet?"}
     c4 -->|"none open: every unmet species busy"| cIdle["job = blocked: idle, no parallel job (apiary stays empty)"]
     c4 -->|"1: princess<reserve"| bpj["buildPrincessJob(X,A,B)"]
-    c4 -->|"2: drones<reserve+surplus"| bdj["buildDroneJob(X,A,B)"]
+    c4 -->|"2: drones<reserve+surplus"| bdj["buildDroneJob(X,A,B)<br/>last rung: free hybrid princess x X drone (seedCarrier)"]
     c4 -->|"3: princess<surplus owed"| bpj
     bpj --> spec["jobParentSpec(job) → {princess spec, drone spec}"]
     bdj --> spec

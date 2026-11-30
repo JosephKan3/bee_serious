@@ -165,6 +165,14 @@ perfect-bee loop claim the same way (`robot_world._busyElsewhere`); the perfect 
 counts as one tree (`"@perfect"`). A job whose parents can't be fetched marks its species taken for the rest of the
 round (`ctx.state.failedThisRound`), so the other apiaries don't retry the same fetch.
 
+**Free hybrid princesses seed drone carriers:** when a species X needs pure drones and
+has carrier drones (W:X) but no carrier princess, and its parent has no surplus pure
+princess, `buildDroneJob` crosses a FREE hybrid princess (the richest carrier species,
+never X) with an X drone (`seedCarrier`); `fix` (V x W) then breeds pure X drones. The
+bank princess is never used. (Bobby: Majestic sat at P1 D0 W24 waiting on a surplus Noble
+princess.) Princess needs stay with `replenishJob` rung 3, which serves a species with no
+princess first.
+
 **Surplus drones in the bank chest:** the bank-chest sync stacks a species' surplus pure
 drones in with its reserve. A climb job's pure `D:X` drone may therefore come out of the
 bank chest, **one bee**, but only while X is above its drone reserve

@@ -113,6 +113,32 @@ function M.reachedTarget(state)
   return M.bankOf(state.banks or {}, state.target).purePrincesses >= 1
 end
 
+-- a FREE hybrid princess to seed X carriers with (user rule, 2026-11-30:
+-- free princesses and drones are what different trees share; a banked
+-- princess only restocks her own bank). The carrier species with the most
+-- free carrier princesses, not X itself (ties by name).
+local function spareCarrier(state, X)
+  local best, bn = nil, 0
+  for _, sp in ipairs(sortedKeys(state.convertible or {})) do
+    local n = state.convertible[sp] or 0
+    if sp ~= X and n > bn then best, bn = sp, n end
+  end
+  return best
+end
+M._spareCarrier = spareCarrier
+
+-- X has carrier DRONES but no carrier princess, and no surplus pure
+-- princess of its parent to seed one: cross a free hybrid princess with an
+-- X drone (pure surplus first, else a carrier). Her daughter carries X
+-- ~50% of the time; fix (V x W) then breeds pure X. (Bobby, 2026-11-30:
+-- Majestic P1 D0 W24 waited on a surplus Noble princess while 2 of 5
+-- apiaries idled.)
+local function carrierSeedJob(state, X)
+  local S = spareCarrier(state, X)
+  if not S then return nil end
+  return { type = "seedCarrier", species = X, carrier = S, pureDrone = M.droneSurplus(state, X) }
+end
+
 -- bpj: one job that raises X's pure PRINCESS count.
 function M.buildPrincessJob(state, X, A, B)
   local h = M.bankOf(state.banks or {}, X)
@@ -142,6 +168,8 @@ function M.buildPrincessJob(state, X, A, B)
   if not haveV and not haveW and M.canSupplyPrincess(state, A) and M.canSupplyDrone(state, B) then
     return { type = "mutate", princess = A, drone = B, result = X }
   end
+  -- (no free-hybrid rung here: a princess need is replenishJob rung 3's,
+  -- which serves the species with NO princess first)
   return nil
 end
 
@@ -187,6 +215,7 @@ function M.buildDroneJob(state, X, A, B)
   if not haveV and not haveW and M.canSupplyPrincess(state, A) and M.canSupplyDrone(state, B) then
     return { type = "mutate", princess = A, drone = B, result = X }
   end
+  if haveW and not haveV then return carrierSeedJob(state, X) end
   return nil
 end
 
