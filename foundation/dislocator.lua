@@ -181,12 +181,20 @@ function M.new(cfg, hw)
   -- look at the foundation from cfg.view (an air cell beside it): name, meta
   function ops.viewFoundation()
     if not cfg.view then return nil end
+    local from = { x = pos.x, y = pos.y, z = pos.z }
     moveTo(cfg.view[1], cfg.view[2], cfg.view[3])
     face(C.viewFacing(cfg.view, cfg.foundation))
     local r = geo.analyze(sides.front)
     local n, m = (r and r.name ~= "minecraft:air") and r.name or "air", r and r.metadata or 0
-    -- back up to cruise height the way we came (straight up)
+    -- RETRACE the way in (up, z, then x; moveTo went x then z): only cells
+    -- Watson has just stood in. The plain x-first path out is not always
+    -- open (tested 2026-11-30: (-185,79,6) -> east "impossible move").
     vert(cfg.cruiseY)
+    while pos.z < from.z do step(2) end
+    while pos.z > from.z do step(0) end
+    while pos.x < from.x do step(1) end
+    while pos.x > from.x do step(3) end
+    vert(from.y)
     return n, m
   end
 

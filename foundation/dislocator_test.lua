@@ -48,7 +48,10 @@ local r = { x = cfg.home[1], y = cfg.home[2], z = cfg.home[3], f = 3 }
 local DX = { [0] = 0, 1, 0, -1 }
 local DZ = { [0] = -1, 0, 1, 0 }
 local moves = 0
-local function free(x, y, z) return get(x, y, z) == nil end
+-- the real pen refuses (-185,79,6) -> (-184,79,6) ("impossible move"):
+-- Watson must leave the view column the way he came in
+local NOFLY = { [k(-184, 79, 6)] = true }
+local function free(x, y, z) return get(x, y, z) == nil and not NOFLY[k(x, y, z)] end
 local robot = {
   turnRight = function() r.f = (r.f + 1) % 4 end,
   turnLeft = function() r.f = (r.f + 3) % 4 end,

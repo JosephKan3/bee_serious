@@ -33,7 +33,7 @@ package.path = "/home/?.lua;" .. package.path
 -- ("node 'Start' is already registered") and reuses legacy's config table
 -- with a STALE cached census (_bankCensus). Start every run clean.
 for name in pairs(package.loaded) do
-  if name:match("^core%.") or name:match("^mc%.") or name:match("^bee_") then
+  if name:match("^core%.") or name:match("^mc%.") or name:match("^bee_") or name:match("^foundation%.") then
     package.loaded[name] = nil
   end
 end

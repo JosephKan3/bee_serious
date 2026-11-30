@@ -14,6 +14,8 @@
 --   dislocate check          look at the foundation from the view cell
 --   dislocate clear [key]    after fixing the slot by hand: clear the stop
 --                            flag (and say which block is the foundation now)
+-- OpenOS keeps required modules loaded between runs: always load the copy on disk
+package.loaded["foundation.dislocator"], package.loaded["foundation.dislocator_core"] = nil, nil
 local D = require("foundation.dislocator")
 local C = require("foundation.dislocator_core")
 
