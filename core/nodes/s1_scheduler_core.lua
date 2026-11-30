@@ -123,7 +123,15 @@ function M.buildPrincessJob(state, X, A, B)
   -- carriers existed; on hardware that burned 20 fix loads toward Noble/
   -- Majestic while 6-17 pure drones of that species sat banked. fix stays the
   -- bootstrap for when no pure drone exists yet.
-  if haveV and h.pureDrones >= 1 then return { type = "convert", to = X } end
+  -- the convert's pure drone must be SURPLUS once X has its reserve princess
+  -- (2026-11-30, Bobby: "convert Diligent" at exactly 16 reserve drones
+  -- looped on "no D:Diligent"): grow the surplus drone first
+  if haveV and h.pureDrones >= 1 then
+    if h.purePrincesses < (state.minPrincesses or 1) or M.droneSurplus(state, X) then
+      return { type = "convert", to = X }
+    end
+    return { type = "grow", species = X }
+  end
   if h.purePrincesses < 1 and haveV and haveW then return { type = "fix", species = X } end
   if haveW and not haveV and M.princessSurplus(state, A) then
     return { type = "seedPrincess", species = X, princess = A }

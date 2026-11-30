@@ -245,6 +245,18 @@ do
     job.type == "convert" and job.to == "Majestic", job.type)
 end
 
+do
+  -- princess SURPLUS owed, a carrier princess on hand, but X's pure drones
+  -- are exactly its reserve: grow a surplus drone, don't convert on reserve
+  local st = stateD(withReady({ Common = b(1, 8) }), { Common = 1 }, {})
+  local job = S.buildPrincessJob(st, "Common", "Forest", "Wintry")
+  check("buildPrincessJob: drones at reserve -> grow first, not convert",
+    job.type == "grow" and job.species == "Common", job.type)
+  st = stateD(withReady({ Common = b(1, 9) }), { Common = 1 }, {})
+  job = S.buildPrincessJob(st, "Common", "Forest", "Wintry")
+  check("buildPrincessJob: a surplus drone -> convert", job.type == "convert" and job.to == "Common", job.type)
+end
+
 -- ============================================================
 -- APIARY CLAIMS (2026-11-30, Bobby: all 5 apiaries picked "grow Diligent",
 -- one took the only bank princess, the other four idled on missing parents)
