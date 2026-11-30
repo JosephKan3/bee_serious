@@ -153,7 +153,11 @@ function M.basePhaseJob(state)
   for _, b in ipairs(sortedKeys(usedBase)) do
     local have = M.bankOf(state.banks or {}, b)
     local minP = state.minPrincesses or 1
-    local _, bd = M.buildTarget(state, b)
+    local bp, bd = M.buildTarget(state, b)
+    -- a princess parent still short of its extra (step) princess mints it
+    -- from a spare princess with TWO surplus pure drones (seedPrincess, then
+    -- convert): grow them first, else the convert stalls at the bank
+    if have.purePrincesses < bp and not M.hasCarrierPrincess(state, b) then bd = bd + 2 end
     if have.purePrincesses < minP then
       if M.hasCarrierPrincess(state, b) and have.pureDrones >= 1 then
         return { type = "convert", to = b }
@@ -213,9 +217,13 @@ function M.replenishJob(state)
   end
   if donor then
     for _, b in ipairs(stuck) do
+      -- a SURPLUS PURE b drone works too (2026-11-30, Bobby from scratch:
+      -- Forest P=1 at reserve, 17 pure Forest drones, no Forest hybrid ->
+      -- blocked for 20 rounds) and is preferred: the daughter then ALWAYS
+      -- carries b (a hybrid W:b drone passes b only half the time)
       if b ~= donor and not M.princessSurplus(state, b) and not M.hasCarrierPrincess(state, b)
-          and M.hasCarrierDrone(state, b) then
-        return { type = "seedPrincess", species = b, princess = donor }
+          and (M.droneSurplus(state, b) or M.hasCarrierDrone(state, b)) then
+        return { type = "seedPrincess", species = b, princess = donor, pureDrone = M.droneSurplus(state, b) }
       end
     end
   end

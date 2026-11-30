@@ -65,9 +65,12 @@ function M.jobParentSpec(job)
       dVessel = not job.pureDrone, dAllowCarrier = true, dAltKey = "W:" .. job.species,
     }
   elseif job.type == "seedPrincess" then
+    -- pureDrone: a surplus PURE X drone (replenishJob rung 2), else a W:X carrier
     return {
       pKey = "P:" .. job.princess, pSpecies = job.princess, pVessel = false,
-      dKey = "W:" .. job.species, dSpecies = job.species, dVessel = true,
+      dKey = (job.pureDrone and "D:" or "W:") .. job.species, dSpecies = job.species,
+      dVessel = not job.pureDrone, dAllowCarrier = job.pureDrone or nil,
+      dAltKey = job.pureDrone and ("W:" .. job.species) or nil,
     }
   end
   return nil

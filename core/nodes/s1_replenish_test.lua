@@ -158,5 +158,34 @@ check("...its parents: the V:Meadows hybrid princess and a D:Cultivated drone",
 cult.convertible = {}
 check("no free hybrid princess either -> nothing (bank princesses are never used)", S.replenishJob(cult) == nil)
 
+-- 2026-11-30, Bobby (pen 2) from scratch, blocked 20 rounds: Forest P=1 (its
+-- bank princess) D=17, Meadows P=9 D=25, no hybrids at all
+local bob = {
+  banks = { Forest = { purePrincesses = 1, pureDrones = 17 }, Meadows = { purePrincesses = 9, pureDrones = 25 } },
+  convertible = {}, convertibleDrones = {},
+  steps = {
+    { result = "Common", princess = "Forest", drone = "Meadows" },
+    { result = "Cultivated", princess = "Common", drone = "Forest" },
+  },
+  baseSpecies = { Forest = true, Meadows = true },
+  target = "Cultivated", minPrincesses = 1, minDrones = 16,
+}
+local g = S.basePhaseJob(bob)
+check("Bobby: base phase first grows Forest 2 drones past its bank (seed + convert)",
+  g and g.type == "grow" and g.species == "Forest", g and (g.type .. ":" .. tostring(g.species)) or "nil")
+bob.banks.Forest.pureDrones = 19 -- bank 16 + 1 (Cultivated drone parent) + 2
+check("Bobby: ... then has nothing to do", S.basePhaseJob(bob) == nil)
+rep = S.replenishJob(bob)
+check("Bobby: seed a Forest carrier: spare Meadows princess x a SURPLUS PURE Forest drone",
+  rep and rep.type == "seedPrincess" and rep.species == "Forest" and rep.princess == "Meadows" and rep.pureDrone,
+  rep and (rep.type .. ":" .. tostring(rep.species)) or "nil")
+spec = require("core.nodes.s1_parent_spec").jobParentSpec(rep)
+check("Bobby: ...its parents: a P:Meadows princess and a D:Forest drone",
+  spec and spec.pKey == "P:Meadows" and spec.dKey == "D:Forest")
+check("Bobby: the seed never spends the bank", spendsNoReserve(bob, rep))
+bob.banks.Forest.pureDrones = 16
+rep = S.replenishJob(bob)
+check("Bobby: no surplus Forest drone and no hybrid -> no seed", not (rep and rep.type == "seedPrincess"))
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)
