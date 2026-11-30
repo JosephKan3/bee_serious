@@ -1265,7 +1265,7 @@ function M.donorBreedJob(ctx)
   bump(ctx, "donorBreedJob")
   local sp, dt = ctx.state.pbDonorSpecies, ctx.state.pbDonorTraits or {}
   local recs = (ctx.state.pb or {}).bees or beeRecords(ctx, pbTraits(ctx))
-  local job = M._xTraitmaxJob(ctx, sp, recs, dt, { pureInPool = true })
+  local job = M._xTraitmaxJob(ctx, sp, recs, dt, { pureInPool = true, carrierOnly = true })
   if job.type == "imprint" then
     job.donor = sp
     -- the pair's alleles on what the breed scores (species + donated
@@ -1950,6 +1950,13 @@ function M._xTraitmaxJob(ctx, X, recs, traits, opts)
   for _, r in ipairs(sp) do
     if r.role == "princess" and r.where ~= "apiary" then
       local g, ind = geno(r)
+      -- DONOR BREED (opts.carrierOnly): only a princess carrying X. Else a
+      -- non-X princess GG on a donated trait ties a one-copy X princess on
+      -- the score and wins the allele tiebreak (in-game: Cultivated's breed
+      -- took a Machinist/Industrious princess, spending Machinist's carrier
+      -- on a cross that cannot keep either species)
+      local sx = g and g.species or {}
+      if g and opts and opts.carrierOnly and sx.active ~= "good" and sx.inactive ~= "good" then g = nil end
       if g then
         local n = PBC.princessScore(g, TL, PBC.fert1Alleles(ind))
         for _, t in ipairs(TL) do

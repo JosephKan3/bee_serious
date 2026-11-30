@@ -1135,6 +1135,19 @@ do
     job.drone and job.drone.species == "Cultivated" and job.drone.pure,
     job.drone and (job.drone.species .. tostring(job.drone.pure)) or "nil")
 
+  -- a NON-Cultivated princess GG on fertility ties a one-copy Cultivated
+  -- princess on the score: the donor breed still takes the carrier
+  resetPen()
+  chest[4] = bee("drone", "Cultivated", "Cultivated", 9, { 2, 40 }, { 2, 40 })
+  chest[7] = bee("princess", "Cultivated", "Common", 1, { 2, 40 }, { 2, 40 })
+  chest[9] = bee("princess", "Majestic", "Common", 1, { 4, 40 }, { 4, 40 })
+  world, ctx = newRun()
+  descendFromVisit3(ctx)
+  job = ctx.state.currentJob or {}
+  check("donor breed takes a Cultivated carrier princess, never another species' GG-trait princess",
+    job.princess and job.princess.species == "Cultivated",
+    job.princess and tostring(job.princess.species) or tostring(job.need))
+
   -- both donors' pure banks carry their alleles (Cultivated fertility GG,
   -- Majestic lifespan GG): no donor breed, the normal loop runs
   resetPen()

@@ -147,7 +147,7 @@ flowchart TB
     direction TB
     p1["traitList = coverable traits; census of every bee in cargo + storage (storage cache, no I/O)"]
     p1 --> pD{"a donor whose pure bank lacks its DONATED alleles (no pure princess + pure drone GG on every trait it donates)?"}
-    pD -->|yes| pbDonor["job = DONOR BREED: X traitmax breed over species + the donor's donated traits (spare carrier princess, rescue with a pure donor drone)"]
+    pD -->|yes| pbDonor["job = DONOR BREED: X traitmax breed over species + the donor's donated traits (spare princess CARRYING the donor species only, rescue with a pure donor drone)"]
     pbDonor -->|"no spendable princess / drone"| p2
     pD -->|no| p0{"a donor with a pure pair but NO drone surplus (pure drones <= minD)?"}
     p0 -->|yes| pbGrow["job = grow donor (pure × pure of its own species, GG-on-donated parents first: the princess comes back pure)"]
@@ -177,6 +177,9 @@ flowchart TB
   %% donor's own pure drones (species GG, donated allele missing) compete in the
   %% donor breed's drone pool above the rescue floor, as in the sim's winning
   %% rule (without them a one-copy princess got a junk drone and lost the species).
+  %% Its princess must CARRY the donor species (else a non-donor princess GG on a
+  %% donated trait tied a one-copy carrier: in-game Cultivated's breed took a
+  %% Machinist/Industrious princess).
   PB --> Enq3["enqueueBreedingJob() — load princess + ONE drone"]
   Enq3 --> Chk3{"perfectBeeBanked()?"}
   %% Chk3 "not yet" is a leaf (same pop logic): next tick redescends T11 -> T7 -> Visit3.
