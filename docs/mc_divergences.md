@@ -650,6 +650,42 @@ procedure".
     Industrious drone -> BUILD (bank princess x it). Memory ~490-500 KiB
     free per round.
 
+## 2026-11-30 (world restart)
+
+### TODO (required before mc/run ships): survive a world restart
+
+**Seen:** the user restarted the world at about 07:38. Both robots froze.
+Billy's and Bobby's `mc_run.log` and `agent_out.log` stopped at
+07:38:24–26, mid-round, with no error or traceback. The Debug Card PC's
+agentd still answered right away. The **legacy program never stopped on a
+world restart** (user, 2026-11-30), so this is a regression, and an
+important feature to restore.
+
+**Not root-caused yet.** Candidates: a file handle held open across the
+reload (`mc/run.lua`'s `logFile` tee), the run going through agentd's
+file-polling loop rather than straight from the shell, or a component call
+in flight at save time.
+
+**Work needed** (none of it done):
+1. **Find out why it hangs.** Reproduce on Bobby: start `mc/run`, then
+   save-and-quit at a known step. Compare with legacy
+   `bee_keeper_manager_run` started the same way, both from the shell and
+   through agentd.
+2. **Resume on boot.** Add an autorun (e.g. `/home/.shrc` or
+   `/autorun.lua`) that starts agentd and the run.
+3. **Self-home at start.** The run assumes the robot is on its charger
+   facing west. If it stopped mid-trip, it must walk home and re-orient
+   first (fold in `tools/world/gohome.lua` and `orient.lua`).
+4. **Supervisor.** Restart the run if it errors, or if its log stops
+   growing (like the scratchpad `watch.sh` STALL check).
+5. **Ship it.** Add `mc/` and `core/` to `legacy/installer.lua`, which
+   still ships only `bee_keeper_manager_run`.
+
+Restarting is already safe: mc/run keeps no breeding state between runs.
+Every start rebuilds the census from the chests and apiaries.
+
+*Status: open (TODO, deferred by the user 2026-11-30).*
+
 ### Environment / tooling
 
 - OC robot NBT stores cargo under `oc:items` with **internal** slot numbers:
