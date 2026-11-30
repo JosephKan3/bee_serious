@@ -309,7 +309,7 @@ flowchart TB
     fbroke -->|"3: no"| fcur["current foundation unknown (no state file)? look at it from the view cell"]
     fcur --> fplan["plan the swaps: current crystal -> its home cell first; wanted crystal from its home cell, else any array cell holding the block"]
     fplan --> fdo["each swap: fly to the cell, lever on+off, compare the cell before/after (no change = error)"]
-    fdo --> fview{"viewFoundation(): from the view cell beside the foundation, is the slot the block swapped in?"}
+    fdo --> fview{"viewFoundation(): from the view cell beside the foundation, is the slot the block swapped in? (leaves the view column by retracing its way in)"}
     fview -->|yes| fok
     fview -->|"no (a crystal broke in transit, slot empty)"| fset["write the stop flag; error: load blocked"]
   end
