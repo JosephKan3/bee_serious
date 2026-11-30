@@ -260,6 +260,11 @@ legacy.harvestSite = function() return 2 end
 world.extractInputOutputBees(ctx)
 legacy.harvestSite = fakeHarvest
 check("claims: harvesting site1 releases its claim", ctx.state.siteJobs.site1 == nil)
+-- a job whose fetch failed this round is skipped by the next apiary too
+ctx.state.failedThisRound = { Diligent = true }
+world.buildSchedulerState(ctx)
+check("claims: a species whose fetch failed this round is busy", ctx.state.s1.busy.Diligent == true)
+ctx.state.failedThisRound = nil
 
 if CACHE then
   local st = RW._storage(ctx)

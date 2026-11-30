@@ -752,7 +752,12 @@ function M.buildSchedulerState(ctx)
   -- APIARY CLAIMS: species another apiary's loaded climb job is raising.
   -- Parallel apiaries only for a parallel use case (another bank's restock,
   -- a separate tree), never two on the same species / bank princess.
-  if state then state.busy = M._busyElsewhere(ctx) end
+  if state then
+    state.busy = M._busyElsewhere(ctx)
+    -- a job whose parents couldn't be fetched this round: don't send the
+    -- next apiary after the same parents (cleared at each round start)
+    for sp in pairs(ctx.state.failedThisRound or {}) do state.busy[sp] = true end
+  end
   -- fertility-1 species among the plan's (s1_scheduler_core.buildDroneJob
   -- breeds their drones from fertile carriers instead of a no-gain grow)
   if state and M._fert1Map then
@@ -782,6 +787,9 @@ end
 
 -- Pull ONE parent (princess: 1 bee; drone: the whole stack, like legacy, so
 -- probabilistic retries stay resident) from storage into a free cargo slot.
+-- allowBank: true = any bank slot (grow); "one" = ONE bee from a bank
+-- slot (a species' SURPLUS pure drone that the bank-chest sync stacked in
+-- with its reserve: the stack stays put, the bank keeps its 16)
 local function pullParent(ctx, keys, wholeStack, allowBank)
   local w = ctx.world
   local cen = ctx.state.census
@@ -795,7 +803,8 @@ local function pullParent(ctx, keys, wholeStack, allowBank)
         if allowBank or not e.bank then
           local free = freeCargoSlot(ctx)
           if not free then return nil, "cargo_full" end
-          local moved = st:withdraw(e.pos, e.slot, (not wholeStack) and 1 or nil, free)
+          local one = (not wholeStack) or (e.bank and allowBank == "one")
+          local moved = st:withdraw(e.pos, e.slot, one and 1 or nil, free)
           if moved and moved > 0 then
             syncFromCache(ctx, st)
             return "fetched:" .. key .. "x" .. moved
@@ -871,11 +880,22 @@ function M.fetchJobParents(ctx)
   if spec.dAltKey then dKeys[2] = spec.dAltKey end
   local pr, pWhy = pullParent(ctx, pKeys, false, isGrow)
   refreshCensus(ctx)
-  local dr, dWhy = pullParent(ctx, dKeys, true, isGrow)
+  -- a pure X drone above X's reserve may come out of the bank chest, one
+  -- bee (the bank sync stacks surplus in with the reserve; in-game Bobby
+  -- looped "convert Diligent: no D:Diligent" on all 5 apiaries)
+  local dBank = isGrow or ((spec.dKey or ""):sub(1, 2) == "D:" and spec.dSpecies
+    and ctx.state.s1 and S1C.droneSurplus(ctx.state.s1, spec.dSpecies) and "one") or false
+  local dr, dWhy = pullParent(ctx, dKeys, true, dBank)
   refreshCensus(ctx)
   readCargo(ctx)
   ctx.state.parentsReady = (pr ~= nil and dr ~= nil)
   if not ctx.state.parentsReady then
+    -- the other apiaries try something else this round (APIARY CLAIMS)
+    local sp = S1C.jobSpecies(job)
+    if sp then
+      ctx.state.failedThisRound = ctx.state.failedThisRound or {}
+      ctx.state.failedThisRound[sp] = true
+    end
     return "fetch_failed:" .. tostring(pWhy or pr) .. "," .. tostring(dWhy or dr)
   end
   return "parents " .. pr .. " + " .. dr

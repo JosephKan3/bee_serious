@@ -179,7 +179,7 @@ Registry.define({
     for sp in pairs(ctx.state.s1.busy or {}) do busy[#busy + 1] = sp end
     if #busy > 0 then
       table.sort(busy)
-      local need = "idle: no parallel job (other apiaries on " .. table.concat(busy, ", ") .. ")"
+      local need = "idle: no parallel job (taken this round: " .. table.concat(busy, ", ") .. ")"
       ctx.state.currentJob = { type = "blocked", need = need }
       return "job = blocked: " .. need
     end

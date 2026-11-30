@@ -162,7 +162,14 @@ since a banked princess is only ever used for her own bank's `grow`; free prince
 drones are shared between trees. With nothing parallel left the apiary idles
 (`blocked: idle, no parallel job`). The spread (Sel2, incl. its BFS climb pick) and the
 perfect-bee loop claim the same way (`robot_world._busyElsewhere`); the perfect line
-counts as one tree (`"@perfect"`).
+counts as one tree (`"@perfect"`). A job whose parents can't be fetched marks its species taken for the rest of the
+round (`ctx.state.failedThisRound`), so the other apiaries don't retry the same fetch.
+
+**Surplus drones in the bank chest:** the bank-chest sync stacks a species' surplus pure
+drones in with its reserve. A climb job's pure `D:X` drone may therefore come out of the
+bank chest, **one bee**, but only while X is above its drone reserve
+(`s1_scheduler_core.droneSurplus`). The reserve itself is never fetched (only `grow`
+reads the bank freely).
 
 #### THE RESERVE INVARIANT (the bank is capital — spend only surplus)
 
