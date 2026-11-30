@@ -684,6 +684,21 @@ in flight at save time.
 Restarting is already safe: mc/run keeps no breeding state between runs.
 Every start rebuilds the census from the chests and apiaries.
 
+**What happened on 2026-11-30:** after the user power-cycled both robots,
+the first `mc/run` treated each robot's mid-trip spot as home. Both
+scanned `storage_scanned:0_species`, and Billy reported
+`trash_not_an_inventory`. Manual recovery (Debug Card + agentd):
+1. Stop the runs with `mc_stop` and find the robots (`findbot`, or
+   `botbox x0 x1 y0 y1 z0 z1`).
+2. `robid x y z` shows the name and drive. Pen 1 also holds an empty
+   spare "Billy the Bee" at (-214,78,-11).
+3. `moverobot x y z 0 0 0` (dry run) prints `oc:yaw` (2=N 3=S 4=W 5=E).
+4. On the robot, `walk <dx> <dz> <N|E|S|W>` walks it to the home cell
+   and turns it west.
+5. Then `mc/run cycle 200`.
+
+Each robot's `/home/whoami.txt` names it.
+
 *Status: open (TODO, deferred by the user 2026-11-30).*
 
 ### Environment / tooling
