@@ -62,3 +62,29 @@ Command: RESCUE=2 lua tools/traitmax_sim.lua <scenario> 10000 "<names|...>" 300 
   alleles +line+rescue         100.00%     14    19    23     315     28  
 
 ```
+
+## Stress tests (10,000 trials, RESCUE=2)
+
+apiaries=5 (Bobby's pen) and mut=0.02 (a Line x X mutation firing in 2% of offspring).
+
+```
+## a5_rockyFR.txt
+  speciesFirst                  99.84%     19    28    88     480     38  lost species cross x10, no stack x6
+  user/het +line+rescue         99.95%     15    20    25     375     30  lost species cross x5
+## a5_rockyPR.txt
+  speciesFirst                  99.99%     17    44    86     525     85  lost species cross x1
+  user/het +line+rescue        100.00%     11    14    16     345     55  
+## a5_spreadXR.txt
+  speciesFirst                 100.00%     16    38    79     375     80  
+  user/het +line+rescue        100.00%     11    14    16     285     55  
+## mut_rockyFR.txt
+  speciesFirst                  99.55%     20    33   135     525     40  lost species cross x22, no stack x23
+  user/het +line+rescue         99.94%     16    22    28     405     32  lost species cross x6
+## mut_rockyPR.txt
+  speciesFirst                  99.71%     21    36   145     615     42  lost species cross x1, no stack x28
+  user/het +line+rescue         99.96%     15    21    27     420     30  lost species cross x4
+## mut_spreadXR.txt
+  speciesFirst                  99.72%     21    36   134     465     42  no stack x28
+  user/het +line+rescue        100.00%     15    21    27     330     30  
+
+```
