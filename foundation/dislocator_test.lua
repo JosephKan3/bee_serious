@@ -35,6 +35,9 @@ local function place(key, cell)
   set(cfg.storage[cell], b.name, b.meta)
 end
 place("zinc", 3); place("clay", 5)
+local function home(key) local b = cfg.blocks[key]; set(b.homeCell, b.name, b.meta) end
+home("order"); home("entropy")
+local dropCrystal = false   -- the next swap breaks a crystal cluster in transit
 set(cfg.foundation, "gregtech:accelerator", 0)
 set(cfg.dislocator, "ttinkerer:dislocator", 0)
 set(cfg.apiary, "forestry:apiary", 0)
@@ -78,6 +81,7 @@ local robot = {
       local fb, tb = get(table.unpack(cfg.foundation)), get(table.unpack(bound))
       set(cfg.foundation, tb and tb.name, tb and tb.meta)
       set(bound, fb and fb.name, fb and fb.meta)
+      if dropCrystal and tb and tb.name == "Thaumcraft:blockCrystal" then set(cfg.foundation, nil) end
     end
     return true
   end,
@@ -126,6 +130,43 @@ r.f = 0
 local ops2 = D.new(cfg, { robot = robot, geo = geo, sides = sides, facing = 0 })
 ok = ops2.ensure("zinc")
 check("ends facing the way it started", ok and r.f == 0, r.f)
+
+-- crystals: in from their home cell, and home again before anything else
+r.f = 3                           -- back to west for `ops`
+local OH = cfg.blocks.order.homeCell
+ok, why = ops.ensure("order")
+check("ensure order", ok, why)
+check("order under the apiary", get(table.unpack(cfg.foundation)).meta == 4)
+check("order's home cell holds the old foundation (zinc)", get(table.unpack(OH)).name == "gregtech:gt.blockmetal8")
+ok, why = ops.ensure("clay")
+check("order -> clay", ok, why)
+check("order is back in its home cell", get(table.unpack(OH)).name == "Thaumcraft:blockCrystal"
+  and get(table.unpack(OH)).meta == 4)
+check("clay under the apiary", get(table.unpack(cfg.foundation)).name == "minecraft:clay")
+ok = ops.ensure("order")
+local m1 = moves
+ok, why = ops.ensure("entropy")
+check("order -> entropy goes via order's home cell", ok and get(table.unpack(OH)).meta == 4
+  and get(table.unpack(cfg.foundation)).meta == 5, why)
+-- state lost: Watson looks, sees a crystal, and still sends it home
+os.remove(tmp)
+ok, why = ops.ensure("zinc")
+check("unknown state: entropy still goes home", ok and get(table.unpack(cfg.blocks.entropy.homeCell)).meta == 5, why)
+
+-- a cluster breaks in transit: Watson stops foundation work
+dropCrystal = true
+ok, why = ops.ensure("order")
+check("a broken crystal fails the ensure", not ok and tostring(why):find("foundation check"), why)
+check("the stop flag is set", D.broken() and D.current() == nil)
+check("Watson is home after the failure", r.x == cfg.home[1] and r.z == cfg.home[3])
+dropCrystal = false
+local m2 = moves
+ok, why = ops.ensure("clay")
+check("stopped: no more foundation work", not ok and tostring(why):find("STOPPED") and moves == m2, why)
+os.remove(tmp)                    -- `dislocate clear`
+ok, why = ops.ensure("clay")
+check("after clear it works again", ok, why)
+check("moves were made", moves > m1)
 
 os.remove(tmp)
 print("dislocator_test: " .. n .. " checks passed")

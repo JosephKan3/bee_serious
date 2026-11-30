@@ -11,6 +11,9 @@
 --                            the dislocator moved: save its position
 --                            (/home/dislocator_pos.txt overrides the config)
 --   dislocate flick | rest   lever on+off / just turn it off
+--   dislocate check          look at the foundation from the view cell
+--   dislocate clear [key]    after fixing the slot by hand: clear the stop
+--                            flag (and say which block is the foundation now)
 local D = require("foundation.dislocator")
 local C = require("foundation.dislocator_core")
 
@@ -44,6 +47,19 @@ local ok, err = pcall(function()
     local done, why = ops.ensure(args[2])
     print(done and (args[2] .. " is the foundation (" .. why .. ")") or ("ERROR: " .. tostring(why)))
     return
+  elseif a1 == "clear" then
+    if args[2] then
+      assert(cfg.blocks[args[2]], "unknown block " .. args[2])
+      D.writeTable(D.STATE_FILE, { key = args[2] })
+    else
+      os.remove(D.STATE_FILE)
+    end
+    print("cleared; foundation = " .. tostring(args[2] or "unknown"))
+    return
+  elseif a1 == "check" then
+    local n, m = ops.viewFoundation()
+    print("foundation: " .. tostring(C.keyOf(cfg.blocks, n, m) or (tostring(n) .. ":" .. tostring(m))) ..
+      "  (remembered: " .. tostring(D.current() or D.broken() or "unknown") .. ")")
   elseif a1 == "flick" then
     ops.flick()
   elseif a1 == "rest" then
@@ -55,8 +71,8 @@ local ok, err = pcall(function()
   elseif cfg.blocks[a1 or ""] then
     ops.swapIn(a1)
   else
-    print("usage: dislocate ensure <block> | <block> | <x> <y> <z> | look | where |")
-    print("       setpos <x> <y> <z> [facing] | flick | rest")
+    print("usage: dislocate ensure <block> | <block> | <x> <y> <z> | look | where | check |")
+    print("       clear [block] | setpos <x> <y> <z> [facing] | flick | rest")
     return
   end
   ops.home()

@@ -39,6 +39,16 @@ function M.resolve(cfg, override)
   out.foundation = out.foundation or add(d, f[1], 0, f[2])
   out.apiary = out.apiary or add(out.foundation, 0, 1, 0)
   out.lever = out.lever or add(d, -f[1], 1, -f[2])
+  -- a crystal's home cell must be one of the array cells
+  for key, b in pairs(out.blocks or {}) do
+    if b.homeCell then
+      local ok = false
+      for _, c in ipairs(out.storage or {}) do
+        if c[1] == b.homeCell[1] and c[2] == b.homeCell[2] and c[3] == b.homeCell[3] then ok = true end
+      end
+      assert(ok, key .. ".homeCell is not one of the storage cells")
+    end
+  end
   return out
 end
 
@@ -92,6 +102,56 @@ function M.cellWith(blocks, cells, key)
     if c.name == b.name and (b.meta == nil or c.meta == b.meta) then return c end
   end
   return nil
+end
+
+local function samePos(a, b) return a[1] == b[1] and a[2] == b[2] and a[3] == b[3] end
+
+-- The swaps (array cell positions, in order) that make `want` the foundation
+-- when `current` is (nil = unknown: treated as an ordinary block).
+-- CRYSTAL RULE: a block with a homeCell (a crystal cluster) only ever sits in
+-- its home cell or in the foundation. Leaving the foundation it goes HOME
+-- first (that swap brings back whatever was parked there); coming in, it is
+-- taken from its home cell. So it is never moved next to a block that moves.
+-- Returns the list, or nil + why.
+function M.plan(blocks, cells, current, want)
+  if not blocks[want or ""] then return nil, "unknown block " .. tostring(want) end
+  if current == want then return {} end
+  local view = {}
+  for i, c in ipairs(cells) do view[i] = { pos = c.pos, name = c.name, meta = c.meta } end
+  local function at(pos)
+    for _, c in ipairs(view) do if samePos(c.pos, pos) then return c end end
+  end
+  local steps = {}
+  local cur = current and blocks[current]
+  if cur and cur.homeCell then
+    local h = at(cur.homeCell)
+    if not h then return nil, current .. "'s home cell is not an array cell" end
+    if h.name == "air" then return nil, current .. "'s home cell is empty" end
+    steps[#steps + 1] = cur.homeCell
+    local parked = M.keyOf(blocks, h.name, h.meta)
+    h.name, h.meta = cur.name, cur.meta          -- the crystal is home again
+    if parked == want then return steps end
+  end
+  local w = blocks[want]
+  local src
+  if w.homeCell then
+    src = at(w.homeCell)
+    if not (src and src.name == w.name and (w.meta == nil or src.meta == w.meta)) then
+      return nil, want .. " is not in its home cell " .. table.concat(w.homeCell, " ")
+    end
+  else
+    src = M.cellWith(blocks, view, want)
+    if not src then return nil, "no " .. want .. " in any array cell" end
+  end
+  steps[#steps + 1] = src.pos
+  return steps
+end
+
+-- the facing (0 N, 1 E, 2 S, 3 W) from the view cell toward the foundation
+function M.viewFacing(view, foundation)
+  local dx, dz = foundation[1] - view[1], foundation[3] - view[3]
+  assert(math.abs(dx) + math.abs(dz) == 1 and view[2] == foundation[2], "view must be beside the foundation")
+  if dz < 0 then return 0 elseif dx > 0 then return 1 elseif dz > 0 then return 2 else return 3 end
 end
 
 return M

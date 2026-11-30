@@ -58,7 +58,15 @@ end
 -- which block (config key) is the foundation now, as far as Watson knows
 function M.current()
   local st = readTable(M.STATE_FILE)
-  return st and st.key
+  return st and not st.broken and st.key or nil
+end
+
+-- set when a check after a swap found the wrong block (e.g. a crystal cluster
+-- broke and left the slot empty): foundation work STOPS until the user fixes
+-- the slot and runs `dislocate clear` (or `dislocate setpos`)
+function M.broken()
+  local st = readTable(M.STATE_FILE)
+  return st and st.broken or nil
 end
 
 -- facing: 0 = north (-z), 1 = east (+x), 2 = south (+z), 3 = west (-x)
@@ -170,6 +178,18 @@ function M.new(cfg, hw)
     return ok
   end
 
+  -- look at the foundation from cfg.view (an air cell beside it): name, meta
+  function ops.viewFoundation()
+    if not cfg.view then return nil end
+    moveTo(cfg.view[1], cfg.view[2], cfg.view[3])
+    face(C.viewFacing(cfg.view, cfg.foundation))
+    local r = geo.analyze(sides.front)
+    local n, m = (r and r.name ~= "minecraft:air") and r.name or "air", r and r.metadata or 0
+    -- back up to cruise height the way we came (straight up)
+    vert(cfg.cruiseY)
+    return n, m
+  end
+
   -- swap the block at t in; returns the label of what came out
   function ops.dislocate(t)
     local d = cfg.dislocator
@@ -193,9 +213,17 @@ function M.new(cfg, hw)
     if after == before and am == bm then
       error("no swap happened (lever / dislocator facing?)")
     end
+    -- CHECK the foundation itself: a crystal cluster that breaks in transit
+    -- leaves the slot empty, and the mutation must not be loaded then
+    local fn, fm = ops.viewFoundation()
+    if fn and (fn ~= before or (fm ~= bm and C.keyOf(cfg.blocks, before, bm) ~= C.keyOf(cfg.blocks, fn, fm))) then
+      local why = "foundation check: expected " .. blockLabel(before, bm) .. ", found " .. blockLabel(fn, fm)
+      writeTable(M.STATE_FILE, { broken = why })
+      error(why)
+    end
     writeTable(M.STATE_FILE, { key = C.keyOf(cfg.blocks, before, bm), name = before, meta = bm })
-    print(blockLabel(before, bm) .. " is under the apiary; the old foundation (" ..
-      blockLabel(after, am) .. ") is in its cell")
+    print(blockLabel(before, bm) .. " is under the apiary" .. (fn and " (checked)" or "") ..
+      "; the old foundation (" .. blockLabel(after, am) .. ") is in its cell")
     return blockLabel(after, am)
   end
 
@@ -211,16 +239,26 @@ function M.new(cfg, hw)
     return seen
   end
 
+  -- the swaps that bring `key` in (dislocator_core.plan: a crystal goes
+  -- back to its home cell first), done one by one
   function ops.swapIn(key)
-    local cell = C.cellWith(cfg.blocks, ops.look(), key)
-    if not cell then error("no " .. key .. " in any array cell") end
-    ops.dislocate(cell.pos)
+    local cells = ops.look()
+    local cur = M.current()
+    if not cur and cfg.view then          -- unknown: look (a crystal must go home)
+      cur = C.keyOf(cfg.blocks, ops.viewFoundation())
+    end
+    if cur == key then return end
+    local steps, why = C.plan(cfg.blocks, cells, cur, key)
+    if not steps then error(why) end
+    for _, pos in ipairs(steps) do ops.dislocate(pos) end
   end
 
   -- make `key` the foundation (no trip if it already is). Always ends home.
   -- Returns true, or false + the error (Watson is sent home either way).
   function ops.ensure(key)
     assert(cfg.blocks[key or ""], "unknown block " .. tostring(key))
+    local broke = M.broken()
+    if broke then return false, "STOPPED (" .. tostring(broke) .. "): fix the slot, then `dislocate clear`" end
     if M.current() == key then return true, "already" end
     local ok, err = pcall(ops.swapIn, key)
     local hok, herr = pcall(ops.home)

@@ -4,10 +4,15 @@ local C = require("foundation.dislocator_core")
 local cfg = dofile("foundation/dislocate_config.lua")
 
 local n = 0
+local function flat(t)
+  if type(t) ~= "table" then return tostring(t) end
+  local out = {}
+  for i, v in ipairs(t) do out[i] = type(v) == "table" and "{" .. flat(v) .. "}" or tostring(v) end
+  return table.concat(out, ",")
+end
 local function eq(a, b, what)
   n = n + 1
-  local sa = type(a) == "table" and table.concat(a, ",") or tostring(a)
-  local sb = type(b) == "table" and table.concat(b, ",") or tostring(b)
+  local sa, sb = flat(a), flat(b)
   assert(sa == sb, what .. ": got " .. sa .. ", want " .. sb)
 end
 
@@ -80,6 +85,38 @@ for key in pairs(cfg.blocks) do assert(placed[key], "spawner misses " .. key) en
 for _, c in ipairs(cfg.storage) do
   assert(cellsSeen[table.concat(c, ",")], "spawner skips cell " .. table.concat(c, ","))
 end
+
+-- crystals: the spawner puts each one in its home cell
+for x, y, z, key in src:gmatch('{ (%-?%d+), (%d+), (%-?%d+), "(%w+)", %d+, %d+') do
+  local h = cfg.blocks[key].homeCell
+  if h then eq({ tonumber(x), tonumber(y), tonumber(z) }, h, "spawner puts " .. key .. " in its home cell") end
+end
+
+-- plan: the swaps, in order
+local function cellsOf(list)   -- { {pos, key}, ... } -> cells as Watson sees them
+  local out = {}
+  for _, e in ipairs(list) do
+    local b = e[2] and cfg.blocks[e[2]]
+    out[#out + 1] = { pos = e[1], name = b and b.name or "minecraft:dirt", meta = b and b.meta or 0 }
+  end
+  return out
+end
+local OH, EH = cfg.blocks.order.homeCell, cfg.blocks.entropy.homeCell
+local arr = cellsOf({ { { 1, 78, 1 }, "clay" }, { { 2, 78, 1 }, "zinc" }, { OH, "order" }, { EH, "entropy" } })
+eq(C.plan(cfg.blocks, arr, "clay", "clay"), {}, "plan: already")
+eq(C.plan(cfg.blocks, arr, "clay", "zinc"), { { 2, 78, 1 } }, "plan: ordinary block")
+eq(C.plan(cfg.blocks, arr, nil, "order"), { OH }, "plan: crystal from its home cell")
+-- order is the foundation; its home cell holds what it displaced (clay)
+local arr2 = cellsOf({ { { 1, 78, 1 }, "zinc" }, { OH, "clay" }, { EH, "entropy" } })
+eq(C.plan(cfg.blocks, arr2, "order", "zinc"), { OH, { 1, 78, 1 } }, "plan: crystal goes home first")
+eq(C.plan(cfg.blocks, arr2, "order", "clay"), { OH }, "plan: going home brings back the wanted block")
+eq(C.plan(cfg.blocks, arr2, "order", "entropy"), { OH, EH }, "plan: crystal to crystal")
+local s0, why0 = C.plan(cfg.blocks, arr, "clay", "titanium")
+eq(s0, nil, "plan: not in the array"); assert(tostring(why0):find("no titanium"), why0)
+local arr3 = cellsOf({ { { 1, 78, 1 }, "zinc" }, { OH, "clay" } })
+local s1, why1 = C.plan(cfg.blocks, arr3, nil, "entropy")
+eq(s1, nil, "plan: crystal not home"); assert(tostring(why1):find("home cell"), why1)
+eq(C.viewFacing(cfg.view, C.resolve(cfg).foundation), 0, "view cell south of the foundation: face north")
 
 -- the generated Plains plan needs only foundations the array has
 local plan = dofile("mc/plains_targets.lua")

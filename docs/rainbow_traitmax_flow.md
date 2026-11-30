@@ -297,13 +297,17 @@ flowchart TB
   %% on the dislocator. Each one hangs on a static support in its HOME cell and on
   %% the block beside the foundation cell. dislocator_core.plan: a crystal only
   %% ever sits in its home cell or the foundation; leaving the foundation it goes
-  %% home first, coming in it is taken from its home cell.
+  %% home first, coming in it is taken from its home cell. Watson's pen: both
+  %% hang on their EAST side (TileCrystal orientation 4): home cells x = -184
+  %% with stone at x = -183, and stone at (-184,77,5) beside the foundation
+  %% (its west side is a GT cable). tools/world/foundations.lua mounts them.
   subgraph FND["ensureFoundation() = foundation/dislocator.lua ops.ensure"]
     direction TB
     fbroke{"stop flag set? (a past foundation check failed)"}
     fbroke -->|"1: yes"| fstop["load blocked: STOPPED until the user fixes the slot and runs dislocate clear"]
     fbroke -->|"2: already the foundation"| fok["load A x B"]
-    fbroke -->|"3: no"| fplan["plan the swaps: current crystal -> its home cell first; wanted crystal from its home cell, else any array cell holding the block"]
+    fbroke -->|"3: no"| fcur["current foundation unknown (no state file)? look at it from the view cell"]
+    fcur --> fplan["plan the swaps: current crystal -> its home cell first; wanted crystal from its home cell, else any array cell holding the block"]
     fplan --> fdo["each swap: fly to the cell, lever on+off, compare the cell before/after (no change = error)"]
     fdo --> fview{"viewFoundation(): from the view cell beside the foundation, is the slot the block swapped in?"}
     fview -->|yes| fok
