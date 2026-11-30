@@ -263,6 +263,33 @@ function M:deposit(cargoSlot, order)
   return total, (total > 0) and "partial" or "no_room"
 end
 
+-- Drop the stack in cargoSlot into ONE chosen slot of store i (the bank
+-- chest's fixed layout). An identical stack there merges; a different one
+-- refuses. Returns moved count (0 = refused / unreachable).
+function M:placeInto(i, slot, cargoSlot)
+  local st = self.stores[i]
+  local incoming = self.io.cargoGet(cargoSlot)
+  if isEmpty(incoming) then return 0, "cargo_slot_empty" end
+  local have = st.slots[slot]
+  if have and M.signature(have) ~= M.signature(incoming) then return 0, "slot_holds_other" end
+  if not self.io.gotoXZ(st.x, st.z) then return 0, "unreachable" end
+  self.io.select(cargoSlot)
+  local beforeSize = have and (have.size or 0) or 0
+  self.io.drop(slot)
+  self.stats.drops = self.stats.drops + 1
+  local after = self:_read(slot)
+  local left = self.io.cargoGet(cargoSlot)
+  local moved = (incoming.size or 1) - (isEmpty(left) and 0 or (left.size or 0))
+  st.slots[slot] = after
+  st.refused[slot] = nil
+  if moved > 0 and (not after or (after.size or 0) ~= beforeSize + moved) then
+    self.stats.mismatches = self.stats.mismatches + 1
+    self:_rescan(i, "slot " .. slot .. " after place")
+  end
+  if moved <= 0 then self.stats.refusedMerges = self.stats.refusedMerges + 1 end
+  return moved
+end
+
 -- ---------------------------------------------------------------- withdraw
 -- Take `n` (or the whole stack if nil) from store i slot s into cargoSlot.
 function M:withdraw(i, s, n, cargoSlot)

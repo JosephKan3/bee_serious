@@ -216,6 +216,18 @@ flowchart TB
   %% species is bred like a REBANK (rb) and joins the targets once it has a
   %% pure bee, so it gets its own 1/16 traitmax bank. A species with pure
   %% drones and no princess (Red) is fixed straight onto its surplus drones.
+  %% 2026-11-29 BANK CHEST (user: "a specific chest that is reserved for banked
+  %% bees ... princess and their drones next to each other"; "a clean stack of
+  %% 16"). config.bankStore = N (default 2) makes the Nth storage chest the bank.
+  %% End of every round, after the purge, syncBankChest (pb_core.bankPlan) lays
+  %% it out ONE ROW PER SPECIES: bank princess in column 1 (line > traitmax >
+  %% fertile), X's LINE drones (one identical genome on every chromosome)
+  %% merged into ONE stack beside her, plus X's best pure drones only while the
+  %% line is short of 16. Rows stay put (column-1 princess); everything else in
+  %% the chest is evicted to the working chests, max bankSyncMovesPerRound moves
+  %% a round. Deposits never target the bank. CLEANUP: once X's line bank is
+  %% done, its off-line pure drones and traitmax hybrids carrying only done
+  %% species are junk (purged), unless they carry a species still being worked.
   Sel2 -->|"nothing unblocked left"| bfs["BFS CLIMB: next frontier species X -> REBANK path (spare princess -> parent A -> A x B -> fix carriers)"]
   bfs --> rb
   Sel2 --> Visit2["current site in this cycle's sweep → visitApiary(onNewBees = ChooseParentsImprint)"]

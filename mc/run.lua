@@ -127,6 +127,11 @@ local function main()
   config.sites = L.loadSites(saved.sites, config.siteOverrides)
   config.storagePositions = config.storagePositions or saved.storagePositions
   config.bankStoragePositions = config.bankStoragePositions or saved.bankStoragePositions
+  -- config.bankStore = N: the Nth saved storage chest is the BANK CHEST
+  if not config.bankStoragePositions and config.bankStore and config.storagePositions then
+    local pos = config.storagePositions[tonumber(config.bankStore)]
+    if pos then config.bankStoragePositions = { { x = pos.x, z = pos.z } } end
+  end
   config.storagePos = config.storagePos or saved.storagePos
   config.honeyStoragePos = config.honeyStoragePos or saved.honeyStoragePos
   config.trashPos = config.trashPos or saved.trashPos
@@ -351,6 +356,8 @@ local function main()
         print("[cycle] " .. world.purgeStorage(ctx))
         memMark("after purge")
       end
+      print("[cycle] " .. world.syncBankChest(ctx))
+      memMark("after bank sync")
       do
         local computer = require("computer")
         os_.sleep(0)

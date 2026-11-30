@@ -193,6 +193,16 @@ return {
   --   bankStoragePositions = { { x = -6, z = -6 } },
   bankStoragePositions = nil,
 
+  -- mc/ backend BANK CHEST (user, 2026-11-29): which storage chest holds the
+  -- bank, by its number in the saved storagePositions list (the setup scan's
+  -- order; the bank report calls them storage1, storage2, ...). Billy lays it
+  -- out ONE ROW PER SPECIES: the bank princess in column 1 and her drones (one
+  -- clean stack of identical line drones) beside her. Nothing else is kept
+  -- there; new bees always go to the other (working) chests. nil = no bank
+  -- chest. bankStoragePositions above wins when set.
+  bankStore = 2,
+  bankSyncMovesPerRound = 16, -- stack moves per round while sorting the bank chest
+
   -- Trash harvested COMBS (they can't go into Apiarist's Chests and fill the
   -- robot's cargo): true = drop every comb stack into the trash block at
   -- trashPos (must be an inventory, e.g. a Trash Can) under cargo pressure

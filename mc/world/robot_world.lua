@@ -211,14 +211,8 @@ local function depositOrder(st, bee, bankRoom)
     if st.isBank(i) then bank[#bank + 1] = i else work[#work + 1] = i end
   end
   if #bank == 0 then return nil end
-  local key = bee.pure and ((bee.role == "princess" and "P:" or "D:") .. bee.species)
-  if key and (bankRoom[key] or 0) > 0 then
-    bankRoom[key] = bankRoom[key] - bee.size
-    local order = {}
-    for _, i in ipairs(bank) do order[#order + 1] = i end
-    for _, i in ipairs(work) do order[#order + 1] = i end
-    return order
-  end
+  -- BANK CHEST (user, 2026-11-29): only M.syncBankChest puts bees in the
+  -- bank, in its princess + drones rows; every deposit goes to working stores
   return work
 end
 
@@ -2044,8 +2038,30 @@ local function triageInfo(ctx, traits, recs)
     if (rec.purePrincesses or 0) < minP or (rec.pureDrones or 0) < minD then working[sp] = true end
   end
   if ctx.state.currentSpreadTarget then working[ctx.state.currentSpreadTarget] = true end
+  -- DONE = X has its clean line bank (minP line princesses + minD drones of
+  -- ONE identical genome). Its off-line pure drones and the traitmax hybrids
+  -- carrying only done species are junk (user: a gene bank "clean of a bunch
+  -- of random single stacks").
+  local done, lineFns = {}, {}
+  do
+    local isPerfect = function(g) return w_isPerfect(ctx, traits, g) end
+    local seen = {}
+    for _, r in ipairs(recs) do
+      if r.pure and not seen[r.species] then
+        seen[r.species] = true
+        local _, _, f = speciesLine(ctx, recs, traits, r.species)
+        lineFns[r.species] = f
+        local s = PBC.speciesBank(recs, r.species, isPerfect, 0, f)
+        if s.lineP >= minP and s.lineD >= minD then done[r.species] = true end
+      end
+    end
+  end
   -- a fertility-1 species' carriers are its traitmax breed's raw material
-  for sp in pairs(ctx.state.fert1Working or {}) do working[sp] = true end
+  -- (until its bank is done)
+  for sp in pairs(ctx.state.fert1Working or {}) do
+    if not done[sp] then working[sp] = true end
+  end
+  for sp in pairs(done) do if sp ~= ctx.state.currentSpreadTarget then working[sp] = nil end end
   local _, _, isLine = lineOf(ctx, recs, traits)
   -- SURPLUS PURE DRONES (config.pureDroneKeep, default 2 x minD; false =
   -- keep every pure drone): once the giga bank exists, a species' bank is
@@ -2084,7 +2100,10 @@ local function triageInfo(ctx, traits, recs)
       end)
       local n = 0
       for _, e in ipairs(list) do
-        if n < keepN then n = n + (e.r.size or 1)
+        if done[e.r.species] then
+          -- a done species keeps its line (one stack) and nothing off it
+          if not e.line and e.r.stack then pureJunk[e.r.stack] = true end
+        elseif n < keepN then n = n + (e.r.size or 1)
         elseif e.r.stack then pureJunk[e.r.stack] = true end
       end
     end
@@ -2117,6 +2136,7 @@ local function triageInfo(ctx, traits, recs)
   return {
     isLine = isLine, working = working, keepWorking = w.config.keepWorkingDrones ~= false,
     isPerfect = function(g) return w_isPerfect(ctx, traits, g) end, pureJunk = pureJunk, isRare = rare,
+    done = done,
   }
 end
 
@@ -2171,6 +2191,124 @@ function M.purgeStorage(ctx, budget)
     done, items = done + stacks, items + n
   end
   return string.format("purge: trashed %d junk drone stack(s) (%d drones) from the chests", done, items)
+end
+
+-- BANK CHEST SYNC (user, 2026-11-29: "a specific chest that is reserved for
+-- banked bees ... the bank should have princess and their drones next to
+-- each other"). Lays the bank chest out per PBC.bankPlan: one row per
+-- species, bank princess in column 1, its line drones merged into ONE stack
+-- beside her (plus best pure drones while the line is short). Anything else
+-- in the bank chest goes to the working stores. At most `budget` stack
+-- moves per call, so a messy chest converges over a few rounds.
+function M.syncBankChest(ctx, budget)
+  bump(ctx, "syncBankChest")
+  local w = ctx.world
+  local st = storage(ctx)
+  if not st then return "bank: off (no storage cache)" end
+  local B, work = nil, {}
+  for i = 1, #st.stores do
+    if st.isBank(i) then B = B or i else work[#work + 1] = i end
+  end
+  if not B then return "bank: off (no bank chest configured)" end
+  budget = budget or tonumber(w.config.bankSyncMovesPerRound) or 16
+  local traits = pbTraits(ctx)
+  if #traits == 0 then return "bank: no traits yet" end
+  readCargo(ctx)
+  local recs = beeRecords(ctx, traits)
+  local _, minD = reserve(ctx)
+  local cols = tonumber(w.config.bankColumns) or 5
+  local lineFns = {}
+  local plan = PBC.bankPlan(recs, {
+    bankStore = B, slots = st.stores[B].size, cols = cols, minD = minD,
+    lineFn = function(sp)
+      if lineFns[sp] == nil then
+        local _, _, f = speciesLine(ctx, recs, traits, sp)
+        lineFns[sp] = f
+      end
+      return lineFns[sp]
+    end,
+    isPerfect = function(g) return w_isPerfect(ctx, traits, g) end,
+    good = function(r) return goodCount(r, traits) end,
+    fertile = function(r)
+      local f = r.genotype and r.genotype.fertility
+      return f ~= nil and f.active == "good"
+    end,
+  })
+  -- coordinates only: the cache replaces stack tables as things move
+  local place, evict = {}, {}
+  for _, r in ipairs(recs) do
+    local t = plan.target[r]
+    local inB = r.where == "storage" and r.store == B
+    if t and not (inB and r.slot == t) then
+      place[#place + 1] = { where = r.where, store = r.store, slot = r.slot, target = t, size = r.size or 1 }
+    elseif inB and not t then
+      evict[#evict + 1] = { store = B, slot = r.slot }
+    end
+  end
+  -- non-bee junk sitting in the bank chest (combs etc.) is evicted too
+  local seenB = {}
+  for _, r in ipairs(recs) do if r.where == "storage" and r.store == B then seenB[r.slot] = true end end
+  for s = 1, st.stores[B].size do
+    if st.stores[B].slots[s] and not seenB[s] then evict[#evict + 1] = { store = B, slot = s } end
+  end
+  local function workRoom()
+    local n = 0
+    for _, i in ipairs(work) do n = n + st:freeSlots(i) end
+    return n
+  end
+  local moves, stuck = 0, 0
+  -- 1. evict what isn't bank (a mixed chest that became the bank: in-game
+  --    storage 2 held ~40 working stacks)
+  for _, e in ipairs(evict) do
+    if moves >= budget then break end
+    if workRoom() == 0 then stuck = stuck + 1; break end
+    local free = freeCargoSlot(ctx)
+    if not free then break end
+    local moved = st:withdraw(e.store, e.slot, nil, free)
+    if moved and moved > 0 then
+      moves = moves + 1
+      st:deposit(free, work)
+    end
+  end
+  -- 2. bring each bank bee to its row slot (identical line stacks merge)
+  for _, p in ipairs(place) do
+    if moves >= budget then break end
+    local cslot
+    if p.where == "cargo" then
+      cslot = p.slot
+    else
+      cslot = freeCargoSlot(ctx)
+      if not cslot then break end
+      local moved = st:withdraw(p.store, p.slot, nil, cslot)
+      if not moved or moved <= 0 then cslot = nil end
+    end
+    if cslot then
+      moves = moves + 1
+      local moved = st:placeInto(B, p.target, cslot)
+      local left = w.ic.getStackInInternalSlot(cslot)
+      if left and left.name then
+        -- refused (hidden NBT differs) or the slot is taken: the next empty
+        -- drone column of the same row, else back to working storage
+        local row0 = math.floor((p.target - 1) / cols) * cols
+        for c = 2, cols do
+          if not st.stores[B].slots[row0 + c] then
+            st:placeInto(B, row0 + c, cslot)
+            left = w.ic.getStackInInternalSlot(cslot)
+            if not (left and left.name) then break end
+          end
+        end
+        if left and left.name and p.where ~= "cargo" then
+          st:deposit(cslot, work); stuck = stuck + 1
+        end
+      end
+    end
+  end
+  readCargo(ctx)
+  syncFromCache(ctx, st)
+  local left = math.max(0, #place + #evict - moves)
+  return string.format("bank: chest %d holds %d species row(s); moved %d stack(s)%s%s", B, #plan.rows, moves,
+    left > 0 and (", " .. left .. " still to sort") or ", sorted",
+    stuck > 0 and (" (" .. stuck .. " stuck: working storage full?)") or "")
 end
 
 function M.enqueueBreedingJob(ctx)

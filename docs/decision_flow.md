@@ -139,6 +139,7 @@ its own configured mode.
 | **perfect** | `runPerfectSite` | A species-pure bee that *also* carries the maxed allele set | Serial imprint, one trait at a time: introduce the allele via an X-carrier × donor, then homozygize within the species |
 | **mutation** | `runMutationSite` | Obtain a species you don't yet hold | Look up recipe, load best satisfiable parent pair, re-attempt (probabilistic); on success hand off to `species` mode |
 | **rainbow** | `runMutationSite` → scheduler | Build every reachable species' pure bank | Same scheduler as acquire, cycling the target through all species |
+| **mc/ backend: bank chest** (2026-11-29) | `robot_world.syncBankChest` (`pb_core.bankPlan`), end of each round | Keep `config.bankStore` (default storage 2) as the bank: one row per species, princess + one clean stack of identical line drones | Deposits go to working chests only; off-line pure drones of done species are purged |
 | **mc/ backend: BFS climb** (2026-11-29) | `robot_world.selectNextTargetSpecies` → `bfsClimbTarget` (`pb_core.bfsFrontier`) | After the spread has nothing unblocked left, climb one BFS layer out to a new species | Bred via the spread's REBANK path; full detail in `docs/rainbow_traitmax_flow.md` |
 
 ### Genebank scheduler jobs (acquire / rainbow)

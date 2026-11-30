@@ -177,6 +177,44 @@ j = PB.rebankJob(redPool, "Red", { A = "A", B = "B", spare = { sp2 } })
 check("rebankJob: the LAST pure X drone is kept (falls back to seeding parent A)",
   j and j.drone.species == "A", j and j.kind)
 
+-- cleanup: a traitmax hybrid of DONE species is junk, unless it carries a
+-- species still being worked
+local hy = { role = "drone", pure = false, species = "Rocky", alleles = { Rocky = true, Imperial = true },
+             genotype = { perfect = true }, size = 1 }
+local tinfo = { isPerfect = function(g) return g.perfect end, done = { Rocky = true, Imperial = true }, working = {} }
+check("droneTriage: a perfect Rocky/Imperial hybrid with both banks done -> junk", PB.droneTriage(hy, tinfo) == "junk")
+tinfo.done.Imperial = nil
+check("droneTriage: ...kept while one of its species isn't done", PB.droneTriage(hy, tinfo) == "working")
+tinfo.done.Imperial, tinfo.working.Rocky = true, true
+check("droneTriage: ...kept when it carries a working species", PB.droneTriage(hy, tinfo) == "working")
+
+-- BANK CHEST plan: one row per species, princess then drones; line drones
+-- merge into one slot; rows stay where the species already is
+local function sb(role, sp, n, line, store, slot, perfect)
+  return { role = role, species = sp, pure = true, size = n, where = "storage", store = store, slot = slot,
+           genotype = { perfect = perfect }, line = line }
+end
+local bk = {
+  sb("princess", "Rocky", 1, true, 1, 40),
+  sb("drone", "Rocky", 14, true, 1, 67), sb("drone", "Rocky", 2, true, 2, 30),   -- line: 16 in 2 stacks
+  sb("drone", "Rocky", 1, false, 2, 25, true),                                  -- off-line single
+  sb("princess", "Common", 1, true, 2, 11),                                     -- already in row 2
+  sb("drone", "Common", 5, false, 1, 9, true), sb("drone", "Common", 3, false, 1, 10, false),
+  sb("princess", "Blue", 1, false, 1, 5),                                       -- pure, no drones
+}
+local plan = PB.bankPlan(bk, { bankStore = 2, minD = 16, lineFn = function() return function(b) return b.line end end,
+  isPerfect = function(g) return g.perfect end })
+local rowBy = {}
+for _, r in ipairs(plan.rows) do rowBy[r.species] = r end
+check("bankPlan: a species keeps the row it already sits in (Common, row 2)", rowBy.Common and rowBy.Common.row == 2)
+check("bankPlan: new species fill the first free rows alphabetically (Blue 0, Rocky 1)",
+  rowBy.Blue.row == 0 and rowBy.Rocky.row == 1)
+check("bankPlan: princess in column 1, both line stacks merge into column 2",
+  plan.target[bk[1]] == 6 and plan.target[bk[2]] == 7 and plan.target[bk[3]] == 7)
+check("bankPlan: a full line (16) leaves off-line pure drones out of the bank", plan.target[bk[4]] == nil)
+check("bankPlan: no line yet -> best pure drones fill columns 2.. (perfect first)",
+  plan.target[bk[6]] == 12 and plan.target[bk[7]] == 13, tostring(plan.target[bk[6]]) .. "," .. tostring(plan.target[bk[7]]))
+
 -- BFS climb frontier
 local BY = {
   Blue = { { princess = "Forest", drone = "Diligent", chance = 10 } },

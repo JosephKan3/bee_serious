@@ -11,16 +11,20 @@ package.path = "./?.lua;./legacy/?.lua;" .. package.path
 
 -- ------------------------------------------------------------ fake pen
 local CHEST = { x = 0, z = 3 }
+local CHEST2 = { x = 1, z = 3 }   -- the BANK CHEST (only when bankTest is on)
+local bankTest = false
 local TRASH = { x = 4, z = 3 }
 local trash = { voided = 0 }
 local SITE = { name = "site1", x = 2, z = 2, mode = "traitmax" }
 local chest, cargo, apiary = {}, {}, {}
+local chest2 = {}
 local navAt = { x = 0, z = 0 }
 local selected = 1
 local swaps = {}
 
 local function here()
   if navAt.x == CHEST.x and navAt.z == CHEST.z then return chest, 125 end
+  if bankTest and navAt.x == CHEST2.x and navAt.z == CHEST2.z then return chest2, 125 end
   if navAt.x == SITE.x and navAt.z == SITE.z then return apiary, 12 end
   if navAt.x == TRASH.x and navAt.z == TRASH.z then return trash.inv or {}, trash.size or 1 end
   return {}, 0
@@ -39,7 +43,18 @@ local ic = {
       return true
     end
     local inv = here()
-    if inv[s] or not cargo[selected] then return false end
+    if not cargo[selected] then return false end
+    if inv[s] then
+      -- identical stacks merge (same genome as OC shows it + same hidden NBT)
+      local SCm = require("mc.world.storage_cache")
+      local a, b = inv[s], cargo[selected]
+      if a.hidden ~= b.hidden or SCm.signature(a) ~= SCm.signature(b) then return false end
+      local k = math.min(b.size, (a.maxSize or 64) - a.size)
+      if k <= 0 then return false end
+      a.size, b.size = a.size + k, b.size - k
+      if b.size == 0 then cargo[selected] = nil end
+      return true
+    end
     inv[s], cargo[selected] = cargo[selected], nil
     return true
   end,
@@ -142,7 +157,8 @@ local function resetPen()
 end
 
 local legacy = setmetatable({
-  storagePositions = function() return { CHEST } end,
+  storagePositions = function() return bankTest and { CHEST, CHEST2 } or { CHEST } end,
+  isBankStore = function(_, i) return bankTest and i == 2 end,
   harvestSite = function() return 0 end,
   analyzeWorkingSlots = function() return 0 end,
   restockHoney = function() return true end,
@@ -884,6 +900,40 @@ legacy.harvestSite = function() return 3 end
 world.extractInputOutputBees(ctx)
 legacy.harvestSite = function() return 0 end
 check("...until that site's offspring are harvested", ctx.state.pendingPerfectQueens.site1 == nil)
+
+-- BANK CHEST SYNC: chest 2 is the bank -> one row per species, princess in
+-- column 1, its identical line drones merged into ONE stack beside her;
+-- whatever else sat in the bank chest goes to the working chest
+bankTest = true
+for k in pairs(chest) do chest[k] = nil end
+for k in pairs(chest2) do chest2[k] = nil end
+for k in pairs(cargo) do cargo[k] = nil end
+chest[1] = bee("princess", "Majestic", "Majestic", 1, GOOD, GOOD)
+chest[2] = bee("drone", "Majestic", "Majestic", 10, GOOD, GOOD)
+chest[3] = bee("drone", "Majestic", "Majestic", 6, GOOD, GOOD)       -- same genome: merges
+chest[4] = bee("drone", "Majestic", "Majestic", 1, GOOD, { 4, 40 })  -- off the line
+chest[5] = bee("princess", "Cultivated", "Cultivated", 1, BAD, BAD)
+chest[6] = bee("drone", "Cultivated", "Cultivated", 9, BAD, BAD)
+chest2[7] = bee("drone", "Common", "Noble", 5, BAD, BAD)              -- not bank: evicted
+world, ctx = newRun()
+local smsg = world.syncBankChest(ctx)
+print("   " .. smsg)
+local function lab(t) return t and (t.label .. " x" .. t.size) or "-" end
+check("bank sync: Cultivated row 0 = princess + its drones",
+  chest2[1] and chest2[1].label == "Cultivated Princess" and chest2[2] and chest2[2].label == "Cultivated Drone",
+  lab(chest2[1]) .. " | " .. lab(chest2[2]))
+check("bank sync: Majestic row 1 = princess + ONE merged stack of 16 line drones",
+  chest2[6] and chest2[6].label == "Majestic Princess" and chest2[7] and chest2[7].size == 16
+  and chest2[8] == nil, lab(chest2[6]) .. " | " .. lab(chest2[7]) .. " | " .. lab(chest2[8]))
+local evicted, offline = false, false
+for _, v in pairs(chest) do
+  if v.label == "Common Drone" then evicted = true end
+  if v.label == "Majestic Drone" and v.size == 1 then offline = true end
+end
+check("bank sync: the non-bank stack left the bank chest; the off-line drone stays in working",
+  evicted and offline, smsg)
+check("bank sync: a second sync has nothing to move", world.syncBankChest(ctx):find("moved 0") ~= nil)
+bankTest = false
 
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

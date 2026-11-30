@@ -230,11 +230,19 @@ function M.droneTriage(b, info)
     return "bank"
   end
   if info.keepWorking ~= false then
-    if info.isPerfect and info.isPerfect(b.genotype) then return "working" end
-    if info.isRare and info.isRare(b) then return "working" end
     for a in pairs(b.alleles or { [b.species] = true }) do
       if (info.working or {})[a] then return "working" end
     end
+    -- every species it carries already has its clean line bank (user: "the
+    -- gene bank is clean of a bunch of random single stacks"): a traitmax
+    -- hybrid of done species is no longer raw material
+    if info.done then
+      local all = true
+      for a in pairs(b.alleles or { [b.species] = true }) do if not info.done[a] then all = false end end
+      if all then return "junk" end
+    end
+    if info.isPerfect and info.isPerfect(b.genotype) then return "working" end
+    if info.isRare and info.isRare(b) then return "working" end
   end
   return "junk"
 end
@@ -440,6 +448,110 @@ function M.rebankJob(bees, X, opts)
   local d = pureDroneOf(A)
   if not d then return nil, "no spendable pure " .. A .. " drone (keeps " .. keep .. ")", A end
   return job(p, d, "rebank seed a " .. A .. " princess")
+end
+
+-- BANK CHEST (user, 2026-11-29: "a specific chest that is reserved for
+-- banked bees ... the bank should have princess and their drones next to
+-- each other"; "a clean stack of 16"). The bank chest holds ONE ROW per
+-- species (cols slots per row, default 5 = one Apiarist's Chest GUI row):
+--   col 1      the bank princess (X's line one, then traitmax, then fertile)
+--   cols 2..   X's drones: every LINE drone (one identical genome on every
+--              chromosome, so they merge into ONE stack), then -- only while
+--              the line is short of minD -- X's best other pure drones
+-- Rows are STABLE: a species keeps the row its bees already sit in; new
+-- species take the first free row. bees = records { role, species, pure,
+-- size, where, store, slot, genotype }; opts = { bankStore = store index,
+-- slots = chest size, cols = 5, minD = 16, lineFn(sp) -> isLine(b) | nil,
+-- isPerfect(genotype), good(b) -> number, fertile(b) -> bool }.
+-- Returns { rows = { { species, row, princess, drones = {...} } },
+--           target = { [rec] = slot } }  (several line stacks may share a
+-- target slot: they merge when dropped).
+function M.bankPlan(bees, opts)
+  local cols, size, minD = opts.cols or 5, opts.slots or 125, opts.minD or 16
+  local nRows = math.floor(size / cols)
+  local B = opts.bankStore
+  local good = opts.good or function() return 0 end
+  local by = {}
+  for _, b in ipairs(bees) do
+    if b.pure and b.where ~= "apiary" then
+      by[b.species] = by[b.species] or { P = {}, D = {} }
+      if b.role == "princess" then table.insert(by[b.species].P, b)
+      elseif b.role == "drone" then table.insert(by[b.species].D, b) end
+    end
+  end
+  local inBank = function(b) return b.where == "storage" and b.store == B end
+  local function rowOf(b) return math.floor((b.slot - 1) / cols) end
+  -- per species: the bank princess and drones (nil princess = no row)
+  local plan, names = {}, {}
+  for sp, g in pairs(by) do
+    local isLine = opts.lineFn and opts.lineFn(sp) or function() return false end
+    local best, bs
+    for _, p in ipairs(g.P) do
+      local s = (isLine(p) and 8 or 0) + ((opts.isPerfect and opts.isPerfect(p.genotype)) and 4 or 0)
+        + ((opts.fertile and opts.fertile(p)) and 2 or 0) + (inBank(p) and 1 or 0)
+      if not best or s > bs then best, bs = p, s end
+    end
+    if best then
+      local line, other, nLine = {}, {}, 0
+      for _, d in ipairs(g.D) do
+        if isLine(d) then line[#line + 1] = d; nLine = nLine + (d.size or 1) else other[#other + 1] = d end
+      end
+      table.sort(other, function(a, b)
+        local pa = opts.isPerfect and opts.isPerfect(a.genotype) or false
+        local pb = opts.isPerfect and opts.isPerfect(b.genotype) or false
+        if pa ~= pb then return pa end
+        local ga, gb = good(a), good(b)
+        if ga ~= gb then return ga > gb end
+        if (a.size or 1) ~= (b.size or 1) then return (a.size or 1) > (b.size or 1) end
+        return tostring(a.store) .. ":" .. a.slot < tostring(b.store) .. ":" .. b.slot
+      end)
+      plan[sp] = { species = sp, princess = best, line = line, nLine = nLine, other = other }
+      names[#names + 1] = sp
+    end
+  end
+  table.sort(names)
+  -- stable rows: the row whose COLUMN 1 already holds X's bank princess
+  -- (a stray bee elsewhere in the chest -- e.g. when a mixed working chest
+  -- becomes the bank -- doesn't claim a row)
+  local taken, rows = {}, {}
+  for _, sp in ipairs(names) do
+    local e, r = plan[sp], nil
+    if inBank(e.princess) and (e.princess.slot - 1) % cols == 0 then r = rowOf(e.princess) end
+    if r ~= nil and not taken[r] then taken[r] = sp; e.row = r end
+  end
+  local nextFree = 0
+  for _, sp in ipairs(names) do
+    local e = plan[sp]
+    if e.row == nil then
+      while taken[nextFree] do nextFree = nextFree + 1 end
+      if nextFree < nRows then taken[nextFree] = sp; e.row = nextFree end
+    end
+  end
+  local target = {}
+  for _, sp in ipairs(names) do
+    local e = plan[sp]
+    if e.row ~= nil then
+      local base = e.row * cols
+      target[e.princess] = base + 1
+      local drones, col, room = {}, 2, 64
+      for _, d in ipairs(e.line) do
+        local n = d.size or 1
+        if n > room and col < cols then col, room = col + 1, 64 end
+        if col <= cols then
+          target[d] = base + col; drones[#drones + 1] = d; room = room - n
+        end
+      end
+      if e.nLine > 0 and room < 64 then col = col + 1 end
+      local have = e.nLine
+      for _, d in ipairs(e.other) do
+        if have >= minD or col > cols then break end
+        target[d] = base + col; drones[#drones + 1] = d
+        have, col = have + (d.size or 1), col + 1
+      end
+      rows[#rows + 1] = { species = sp, row = e.row, princess = e.princess, drones = drones }
+    end
+  end
+  return { rows = rows, target = target }
 end
 
 -- BFS CLIMB (user, 2026-11-29: "the climb should just kind of BFS through
