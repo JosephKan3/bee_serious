@@ -28,8 +28,9 @@ PENS = {
     "pen2": {"robot": "bob", "chests": [(-221, 78, -21), (-221, 78, -22)]},
 }
 
-# Bob (pen 2): set his drive's filesystem uuid here once he is assembled
-BOB_UUID = None
+# Bob(by) (pen 2): his hard drive's filesystem uuid (he started as a copy of Billy
+# sharing Billy's drive; rebind.lua on the Debug Card gave him his own)
+BOB_UUID = "0915b085-bb90-4f3f-8b7a-a81c5534b9d6"  # Bobby the Bee (robot cf61d779), own drive since 2026-11-29
 if BOB_UUID:
     MACHINES["bob"] = _home(BOB_UUID)
 
