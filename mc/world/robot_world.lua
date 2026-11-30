@@ -2291,56 +2291,11 @@ local function triageInfo(ctx, traits, recs)
   end
   for sp in pairs(done) do if sp ~= ctx.state.currentSpreadTarget then working[sp] = nil end end
   local _, _, isLine = lineOf(ctx, recs, traits)
-  -- SURPLUS PURE DRONES (config.pureDroneKeep, default 2 x minD; false =
-  -- keep every pure drone): once the giga bank exists, a species' bank is
-  -- its perfect pure drones plus its best pureDroneKeep others; the rest
-  -- aren't part of a bank (user: those are discarded). In-game 220 stacks of
-  -- pure drones filled both chests, so harvests couldn't collect the
-  -- princesses waiting in the apiaries.
-  local pureJunk
-  if w.config.pureDroneKeep ~= false and M.perfectBeeBanked(ctx) then
-    local keepN = tonumber(w.config.pureDroneKeep) or (2 * minD)
-    local by, lineFn = {}, {}
-    for _, r in ipairs(recs) do
-      if r.role == "drone" and r.pure then
-        if not lineFn[r.species] then
-          local _, _, f = speciesLine(ctx, recs, traits, r.species)
-          lineFn[r.species] = f
-        end
-        local perfect = w_isPerfect(ctx, traits, r.genotype)
-        by[r.species] = by[r.species] or {}
-        table.insert(by[r.species], { r = r, perfect = perfect, good = goodCount(r, traits),
-                                      line = perfect and lineFn[r.species](r) })
-      end
-    end
-    lineFn = nil
-    -- perfect first, then most good alleles, then the biggest stack; the
-    -- cap applies to perfect drones too (in-game ~20 single perfect
-    -- Cultivated drones that don't stack kept cargo full). Junk is keyed by
-    -- STACK table, which survives record rebuilds (purge reuses this info).
-    pureJunk = {}
-    for _, list in pairs(by) do
-      table.sort(list, function(a, b)
-        if a.line ~= b.line then return a.line end
-        if a.perfect ~= b.perfect then return a.perfect end
-        if a.good ~= b.good then return a.good > b.good end
-        return (a.r.size or 1) > (b.r.size or 1)
-      end)
-      local n = 0
-      for _, e in ipairs(list) do
-        if done[e.r.species] then
-          -- a done species keeps its line (one stack) and nothing off it
-          if not e.line and e.r.stack then pureJunk[e.r.stack] = true end
-        elseif n < keepN then n = n + (e.r.size or 1)
-        elseif e.r.stack then pureJunk[e.r.stack] = true end
-      end
-    end
-  end
-  -- RARE CARRIERS (before the giga bank): a hybrid drone carrying a good
-  -- allele on a coverable trait that fewer than rareCopies drone stacks
-  -- carry is PB raw material, not junk (in-game the Rocky x line hybrids
-  -- were the only nocturnal / tolerant-flyer / cave carriers, and Rocky is
-  -- banked, so they counted as junk)
+  -- RARE CARRIERS (before the giga bank): a drone carrying a good allele on
+  -- a coverable trait that fewer than rareCopies drone stacks carry is PB
+  -- raw material, not junk (in-game the Rocky x line hybrids were the only
+  -- nocturnal / tolerant-flyer / cave carriers, and Rocky is banked, so they
+  -- counted as junk)
   local rare
   if not M.perfectBeeBanked(ctx) then
     local need = tonumber(w.config.rareCopies) or 4
@@ -2359,6 +2314,54 @@ local function triageInfo(ctx, traits, recs)
         if gt and (gt.active == "good" or gt.inactive == "good") and (count[t] or 0) < need then return true end
       end
       return false
+    end
+  end
+  -- SURPLUS PURE DRONES (config.pureDroneKeep, default 2 x minD; false =
+  -- keep every pure drone): a species' bank is its line / perfect pure
+  -- drones plus its best pureDroneKeep others; the rest aren't part of a
+  -- bank (user: those are discarded). In-game 220 stacks of pure drones
+  -- filled both chests, so harvests couldn't collect the princesses waiting
+  -- in the apiaries. Applies BEFORE the giga bank too (2026-11-30: Bobby,
+  -- no perfect bee yet, had 100 pure Common + 52 Noble filling both chests
+  -- and 24 unstackable drones stuck in cargo, so every fetch failed with
+  -- cargo full - a livelock). keepN >= 2 x minD, so the reserve (minD) is
+  -- never touched; before the giga bank a pure drone carrying a RARE good
+  -- allele is kept whatever the count (it is PB raw material).
+  local pureJunk
+  if w.config.pureDroneKeep ~= false then
+    local keepN = math.max(tonumber(w.config.pureDroneKeep) or (2 * minD), minD)
+    local by = {}
+    for _, r in ipairs(recs) do
+      if r.role == "drone" and r.pure then
+        local perfect = w_isPerfect(ctx, traits, r.genotype)
+        local f = lineFns[r.species]
+        by[r.species] = by[r.species] or {}
+        table.insert(by[r.species], { r = r, perfect = perfect, good = goodCount(r, traits),
+                                      line = perfect and (f == nil or f(r)) or false })
+      end
+    end
+    -- line first, then perfect, then most good alleles, then the biggest
+    -- stack; the cap applies to perfect drones too (in-game ~20 single
+    -- perfect Cultivated drones that don't stack kept cargo full). Junk is
+    -- keyed by STACK table, which survives record rebuilds (purge reuses
+    -- this info).
+    pureJunk = {}
+    for _, list in pairs(by) do
+      table.sort(list, function(a, b)
+        if a.line ~= b.line then return a.line end
+        if a.perfect ~= b.perfect then return a.perfect end
+        if a.good ~= b.good then return a.good > b.good end
+        return (a.r.size or 1) > (b.r.size or 1)
+      end)
+      local n = 0
+      for _, e in ipairs(list) do
+        if done[e.r.species] then
+          -- a done species keeps its line (one stack) and nothing off it
+          if not e.line and e.r.stack then pureJunk[e.r.stack] = true end
+        elseif n < keepN then n = n + (e.r.size or 1)
+        elseif rare and rare(e.r) then -- kept: rare good allele (pre giga bank)
+        elseif e.r.stack then pureJunk[e.r.stack] = true end
+      end
     end
   end
   return {

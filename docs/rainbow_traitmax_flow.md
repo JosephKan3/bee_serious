@@ -233,6 +233,13 @@ flowchart TB
   %% a round. Deposits never target the bank. CLEANUP: once X's line bank is
   %% done, its off-line pure drones and traitmax hybrids carrying only done
   %% species are junk (purged), unless they carry a species still being worked.
+  %% 2026-11-30 SURPLUS PURE DRONES, BEFORE THE GIGA BANK TOO (Bobby: 100 pure
+  %% Common + 52 Noble filled both chests with no perfect bee yet, 24 drones
+  %% that don't stack jammed cargo, every fetch failed: a livelock). Each
+  %% species keeps its best config.pureDroneKeep pure drones (default 2 x minD,
+  %% never below minD, so the reserve is untouched; line > perfect > most good
+  %% alleles > biggest stack); the rest are junk for discardSurplus / purge.
+  %% Before the giga bank a pure drone carrying a RARE good allele is kept.
   %% 2026-11-30 FIXED CLIMB LIST (Watson; user: "targetting the A-S tier plains
   %% bees instead of a BFS"). config.climbList = "plains" loads
   %% mc/plains_targets.lua (tools/plains_targets.py): every species to breed for

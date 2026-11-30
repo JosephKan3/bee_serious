@@ -968,6 +968,28 @@ world.purgeStorage(ctx)
 check("pureDroneKeep = false keeps every pure drone", chest[20] ~= nil)
 config.pureDroneKeep, config.discardJunkDrones = nil, nil
 
+-- ...and BEFORE the giga bank too (2026-11-30, Bobby: 100 pure Common + 52
+-- Noble filled both chests with no perfect bee yet, cargo jammed, every
+-- fetch failed). Keep = 2 x minD = 16 here; a rare good allele is kept.
+resetPen()
+config.trashPos = TRASH
+config.discardJunkDrones = true
+trash.voided = 0
+chest[20] = bee("drone", "Common", "Common", 20, { 4, 40 }, { 4, 40 })   -- best: 20 >= keep
+chest[21] = bee("drone", "Common", "Common", 1, { 2, 10 }, BAD)          -- rare lifespan carrier
+chest[22] = bee("drone", "Common", "Common", 3, BAD, BAD)                 -- surplus
+-- chest[5] (65 BAD pure Common) is surplus now as well
+world, ctx = newRun()
+check("(setup) no perfect bee banked", world.perfectBeeBanked(ctx) == false)
+local spm = world.purgeStorage(ctx)
+check("pre-perfect surplus pure drones: the worst Common stacks are purged",
+  chest[5] == nil and chest[22] == nil, spm)
+check("...the best pureDroneKeep (>= the reserve) stay", chest[20] ~= nil and chest[20].size == 20)
+check("...a pure drone carrying a RARE good allele stays", chest[21] ~= nil)
+check("...species under the keep are untouched (Majestic 6, Cultivated 9)", chest[2] ~= nil and chest[4] ~= nil)
+check("...princesses stay", chest[1] ~= nil and chest[3] ~= nil and chest[6] ~= nil)
+config.discardJunkDrones = nil
+
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
 perfectPen()
 world, ctx = newRun()
