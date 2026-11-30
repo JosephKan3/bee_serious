@@ -160,7 +160,9 @@ that species (`s1_scheduler_core.isBusy`, fed `state.busy` by
 `robot_world.buildSchedulerState` from `ctx.state.siteJobs`). One bank = one apiary,
 since a banked princess is only ever used for her own bank's `grow`; free princesses and
 drones are shared between trees. With nothing parallel left the apiary idles
-(`blocked: idle, no parallel job`).
+(`blocked: idle, no parallel job`). The spread (Sel2, incl. its BFS climb pick) and the
+perfect-bee loop claim the same way (`robot_world._busyElsewhere`); the perfect line
+counts as one tree (`"@perfect"`).
 
 #### THE RESERVE INVARIANT (the bank is capital — spend only surplus)
 

@@ -385,8 +385,11 @@ chart to avoid clutter — each becomes an ordered `if` chain, first match wins)
    the apiary idles (`blocked: idle, no parallel job`) instead of fetching parents
    another apiary is already using. (Seen on Bobby: 5 apiaries all picked "grow
    Diligent", 4 idled on `job_parents_missing_in_cargo` -- 53 of 80 visits wasted.)
-   Billy's spread / perfect-bee loops (Sel2 / PB) have their own pool logic and are
-   not claimed yet.
+   The spread (Sel2) and the perfect-bee loop (PB) claim too: a spread job claims its
+   species, a PB job the perfect line (`"@perfect"`, one tree). Sel2 skips a species
+   another apiary holds (also for the BFS climb pick: the next frontier species
+   instead); with every open target elsewhere it still visits to harvest, but q1 loads
+   nothing (`ctx.state.spreadIdle`). PB idles while another apiary runs the line.
 
    *Earlier note (superseded):* **Parallelism punted.** Both `enqueueBreedingJob` nodes say "figure
    out parallelism later". Current reality is **serial, one pair at a time** per apiary

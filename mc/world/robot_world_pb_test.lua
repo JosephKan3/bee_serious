@@ -980,5 +980,60 @@ do
     ctx.state.currentSpreadTarget == "Majestic" and tostring(msg):find("harvest%-only") ~= nil, tostring(msg))
 end
 
+-- APIARY CLAIMS on the spread (Sel2): one apiary per species
+do
+  perfectPen()
+  world, ctx = newRun()
+  local RW = require("mc.world.robot_world")
+  local realStatus, realBfs = RW._spreadStatus, RW.bfsClimbTarget
+  RW.bfsClimbTarget = function() return nil end
+  ctx.state.currentSite = { name = "site1", x = 2, z = 2 }
+  ctx.state.reachable = { Majestic = true, Cultivated = true }
+  -- both open; another apiary is breeding Majestic
+  RW._spreadStatus = function(_, sp) return "upgrade", {} end
+  ctx.state.siteJobs = { site2 = { type = "imprint", species = "Majestic" } }
+  local msg = world.selectNextTargetSpecies(ctx)
+  check("claims (Sel2): Majestic in another apiary -> this one takes Cultivated",
+    ctx.state.currentSpreadTarget == "Cultivated" and not ctx.state.spreadIdle
+    and tostring(msg):find("elsewhere: Majestic") ~= nil, tostring(msg))
+  -- this apiary's OWN claim never blocks it
+  ctx.state.siteJobs = { site1 = { type = "imprint", species = "Cultivated" } }
+  world.selectNextTargetSpecies(ctx)
+  check("claims (Sel2): an apiary's own claim doesn't block it", ctx.state.currentSpreadTarget == "Cultivated")
+  -- only Majestic open, and it's claimed: visit (harvest) but load nothing
+  RW._spreadStatus = function(_, sp) return sp == "Majestic" and "upgrade" or "done", {} end
+  ctx.state.siteJobs = { site2 = { type = "imprint", species = "Majestic" } }
+  msg = world.selectNextTargetSpecies(ctx)
+  check("claims (Sel2): everything open is elsewhere -> harvest-only visit, idle",
+    ctx.state.currentSpreadTarget == "Majestic" and ctx.state.spreadIdle == true
+    and tostring(msg):find("idle: no parallel job") ~= nil, tostring(msg))
+  local q1 = world.computeWorkingTrait(ctx)
+  check("claims (q1): an idle visit loads nothing",
+    ctx.state.currentJob and ctx.state.currentJob.type == "blocked"
+    and tostring(ctx.state.currentJob.need):find("^idle") ~= nil, tostring(q1))
+  -- BFS climb: the first frontier species is claimed -> take the next one
+  RW._spreadStatus = function() return "done", {} end
+  RW.bfsClimbTarget = function()
+    return "Lapis", { { species = "Lapis" }, { species = "Emerald" } }
+  end
+  ctx.state.siteJobs = { site2 = { type = "imprint", species = "Lapis" } }
+  ctx.state.spreadIdle = nil
+  msg = world.selectNextTargetSpecies(ctx)
+  check("claims (BFS): Lapis climbed elsewhere -> climb Emerald here",
+    ctx.state.currentSpreadTarget == "Emerald" and tostring(msg):find("BFS climb %-> Emerald") ~= nil, tostring(msg))
+  RW._spreadStatus, RW.bfsClimbTarget = realStatus, realBfs
+  ctx.state.siteJobs, ctx.state.spreadIdle = nil, nil
+  -- the perfect bee is ONE tree: a second apiary idles
+  local realSide = world.legacy.readSideSlot
+  world.legacy.readSideSlot = function() return nil end
+  ctx.state.pb = { traits = {} }
+  ctx.state.siteJobs = { site2 = { type = "quality", species = "@perfect" } }
+  local pmsg = world.selectQualityPrincess(ctx)
+  check("claims (PB): perfect bee in another apiary -> idle",
+    tostring(ctx.state.pbBlocked):find("^idle") ~= nil, tostring(pmsg))
+  world.legacy.readSideSlot = realSide
+  ctx.state.siteJobs, ctx.state.pb, ctx.state.pbBlocked = nil, nil, nil
+end
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

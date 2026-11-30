@@ -719,6 +719,24 @@ function M._siteKey(site)
   return site.name or (site.x .. ":" .. site.z)
 end
 
+-- APIARY CLAIMS (user, 2026-11-30): the species (or "@perfect", the
+-- perfect-bee line) every OTHER apiary's loaded job is raising. Parallel
+-- apiaries only for a parallel use case: another bank, a separate tree.
+function M._busyElsewhere(ctx)
+  local here = M._siteKey(ctx.state.currentSite)
+  local busy = {}
+  for key, j in pairs(ctx.state.siteJobs or {}) do
+    if key ~= here and j.species then busy[j.species] = true end
+  end
+  return busy
+end
+
+local function claimSite(ctx, site, jobType, species)
+  if not (site and species) then return end
+  ctx.state.siteJobs = ctx.state.siteJobs or {}
+  ctx.state.siteJobs[M._siteKey(site)] = { type = jobType, species = species }
+end
+
 -- c0: legacy M.buildSchedulerState -> ctx.state.s1 (identical shape to what
 -- core/nodes/s1_scheduler_core.lua was ported 1:1 from).
 function M.buildSchedulerState(ctx)
@@ -734,14 +752,7 @@ function M.buildSchedulerState(ctx)
   -- APIARY CLAIMS: species another apiary's loaded climb job is raising.
   -- Parallel apiaries only for a parallel use case (another bank's restock,
   -- a separate tree), never two on the same species / bank princess.
-  if state then
-    local here = M._siteKey(ctx.state.currentSite)
-    local busy = {}
-    for key, j in pairs(ctx.state.siteJobs or {}) do
-      if key ~= here and j.species then busy[j.species] = true end
-    end
-    state.busy = busy
-  end
+  if state then state.busy = M._busyElsewhere(ctx) end
   -- fertility-1 species among the plan's (s1_scheduler_core.buildDroneJob
   -- breeds their drones from fertile carriers instead of a no-gain grow)
   if state and M._fert1Map then
@@ -1095,6 +1106,12 @@ function M.selectQualityPrincess(ctx)
     ctx.state.pbPrincess = { role = "princess", where = "apiary", genotype = g, size = 1, ind = ind }
     return string.format("princess: the apiary's own (purity %.2f)", purity(g))
   end
+  -- APIARY CLAIMS: the perfect bee is ONE tree; a second apiary on it is
+  -- not a parallel use case
+  if M._busyElsewhere(ctx)["@perfect"] then
+    ctx.state.pbBlocked = "idle: no parallel job (perfect bee in another apiary)"
+    return "idle: no parallel job (perfect bee in another apiary)"
+  end
   local minP, minD, bankD = reserve(ctx)
   -- once the perfect bank is met, its last perfect princess is reserve too:
   -- re-queening her every round hid her from T11 (which runs before the
@@ -1275,6 +1292,9 @@ local function enqueueQuality(ctx)
     ctx.state.pendingGrowQueens = ctx.state.pendingGrowQueens or {}
     ctx.state.pendingGrowQueens[site.name or (site.x .. ":" .. site.z)] = job.upgrade
   end
+  -- APIARY CLAIMS: a spread job claims its species, a perfect-bee job the
+  -- perfect line ("@perfect"), until this apiary's offspring is harvested
+  claimSite(ctx, site, job.type, job.type == "imprint" and ctx.state.currentSpreadTarget or "@perfect")
   local traits = pbTraits(ctx)
   local T, keys = nil, nil
   if w.breeding and #traits > 0 then T, keys = lineOf(ctx, beeRecords(ctx, traits), traits) end
@@ -1465,10 +1485,17 @@ function M.selectNextTargetSpecies(ctx)
   end
   ctx.state.spreadBanked = ctx.state.spreadBanked or {}
   local pick, pickRank, left, notes, waits = nil, nil, 0, {}, {}
+  -- APIARY CLAIMS: a species another apiary is already breeding is not
+  -- this apiary's job (one apiary per species / bank)
+  local busy, busyList = M._busyElsewhere(ctx), {}
+  ctx.state.spreadIdle = nil
   for _, sp in ipairs(targets) do
     local class = M._spreadStatus(ctx, sp)
     if class == "done" then
       ctx.state.spreadBanked[sp] = true
+    elseif busy[sp] then
+      left = left + 1
+      busyList[#busyList + 1] = sp
     elseif class == "wait" then
       left = left + 1
       waits[#waits + 1] = sp
@@ -1493,7 +1520,14 @@ function M.selectNextTargetSpecies(ctx)
   -- bred like a rebank: spare princess -> parent A -> A x B -> fix carriers.
   local climbNote
   if not pick or pickRank >= 10 then
-    local X = M.bfsClimbTarget(ctx)
+    local X, frontier = M.bfsClimbTarget(ctx)
+    -- the first frontier species no other apiary is already climbing
+    if X and busy[X] then
+      X = nil
+      for _, e in ipairs(frontier or {}) do
+        if not busy[e.species] then X = e.species; break end
+      end
+    end
     if X then
       ctx.state.bfsSpecies = ctx.state.bfsSpecies or {}
       ctx.state.bfsSpecies[X] = true
@@ -1516,9 +1550,18 @@ function M.selectNextTargetSpecies(ctx)
     pick, pickRank = waits[1], 99
     climbNote = (climbNote or "") .. " (harvest-only: " .. waits[1] .. " is breeding)"
   end
+  -- every open target is claimed by another apiary: still visit this one
+  -- (harvest its young), but load nothing (q1 reads spreadIdle)
+  if not pick and #busyList > 0 then
+    pick, pickRank = busyList[1], 99
+    ctx.state.spreadIdle = true
+    climbNote = (climbNote or "") .. " (idle: no parallel job, other apiaries on "
+      .. table.concat(busyList, ",") .. ")"
+  end
   ctx.state.currentSpreadTarget = pick
   local tail = (#notes > 0 and (" [" .. table.concat(notes, ", ") .. "]") or "")
-    .. (#waits > 0 and (" waiting: " .. table.concat(waits, ",")) or "") .. (climbNote or "")
+    .. (#waits > 0 and (" waiting: " .. table.concat(waits, ",")) or "")
+    .. (#busyList > 0 and (" elsewhere: " .. table.concat(busyList, ",")) or "") .. (climbNote or "")
   if not pick then
     if left > 0 then return "spread: every remaining target is breeding" .. tail end
     return "spread_complete (" .. #targets .. " species have a 1/16 traitmax bank)"
@@ -1859,6 +1902,11 @@ function M.computeWorkingTrait(ctx)
   -- 1/16 traitmax bank with pure x pure crosses. Only an X with a full
   -- pure bank and a missing allele takes the imprint path below.
   local X = ctx.state.currentSpreadTarget
+  if ctx.state.spreadIdle then
+    ctx.state.workingTrait, ctx.state.workingIndex, ctx.state.combineStage = nil, nil, nil
+    ctx.state.currentJob = { type = "blocked", need = "idle: no parallel job" }
+    return "spread: idle, no parallel job (every open target is in another apiary)"
+  end
   local job, class = M._spreadJob(ctx, X)
   if class == "done" or class == "wait" then
     ctx.state.workingTrait, ctx.state.workingIndex, ctx.state.combineStage = nil, nil, nil
@@ -2462,8 +2510,7 @@ function M.enqueueBreedingJob(ctx)
     ctx.state.pendingGrowQueens[site.name or (site.x .. ":" .. site.z)] = job.species
   end
   -- claim the species for this apiary until its offspring is harvested
-  ctx.state.siteJobs = ctx.state.siteJobs or {}
-  ctx.state.siteJobs[M._siteKey(site)] = { type = job.type, species = S1C.jobSpecies(job) }
+  claimSite(ctx, site, job.type, S1C.jobSpecies(job))
   readCargo(ctx)
   return string.format("loaded %s at %s: %s(s%d) x %s(s%d)", job.type, tostring(site.name),
     pKeyUsed, pe.slot, dKeyUsed, de.slot)

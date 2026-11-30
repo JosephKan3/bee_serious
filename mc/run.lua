@@ -265,7 +265,7 @@ local function main()
                         "donorsBanked", "pb", "pbGrowSpecies", "pbPrincess", "pbBlocked", "s1",
                         "currentSpreadTarget", "combinePool", "combinePoolFull", "combineOpts",
                         "workingTrait", "workingIndex", "combineStage", "imprintPrincess",
-                        "imprintDrone", "imprintSeedX" }
+                        "imprintDrone", "imprintSeedX", "spreadIdle" }
     local function clearSiteState()
       for _, k in ipairs(SITE_KEYS) do ctx.state[k] = nil end
     end
