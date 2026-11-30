@@ -4,13 +4,20 @@
 -- real bee item from the chests (for the item/tag shape) and rewrites every
 -- chromosome to the species' template below.
 --
---   mkbee Rocky <princesses> <drones> [dry] [pen2]
+--   mkbee Rocky <princesses> <drones> [dry] [pen2|pen3]
 --   mkbee analyze <chest 1|2> <slot> ...   mark those slots analyzed
 --   mkbee remove <chest 1|2> <slot> ...    remove those stacks (undo a bad spawn)
 local w = require("component").debug.getWorld()
--- a trailing "pen2" works on pen 2's chests (pen 1 shifted Z - 10)
-local args, DZ = {}, 0
-for _, v in ipairs({ ... }) do if v == "pen2" then DZ = -10 else args[#args + 1] = v end end
+-- a trailing "pen2" / "pen3" works on that pen's chests. Pen 2 was
+-- re-laid-out by the user (chests at X -225); pen 3 is pen 2 shifted Z - 10.
+local PEN_CHESTS = {
+  pen1 = { { -221, 78, -11 }, { -221, 78, -12 } },
+  pen2 = { { -225, 78, -21 }, { -225, 78, -22 } },
+  pen3 = { { -225, 78, -31 }, { -225, 78, -32 } },
+}
+local args, PEN = {}, "pen1"
+for _, v in ipairs({ ... }) do if PEN_CHESTS[v] then PEN = v else args[#args + 1] = v end end
+local DZ = PEN == "pen1" and 0 or -1 -- only used as "not pen 1" below
 local name, nP, nD = args[1], tonumber(args[2]) or 1, tonumber(args[3]) or 0
 local DRY = args[4] == "dry"
 
@@ -45,7 +52,7 @@ local TEMPLATES = {
   },
 }
 if name == "remove" then
-  local CH = { { -221, 78, -11 + DZ }, { -221, 78, -12 + DZ } }
+  local CH = PEN_CHESTS[PEN]
   local c = CH[tonumber(args[2])]
   for i = 3, #args do
     local slot, n = tonumber(args[i]), 0
@@ -56,7 +63,7 @@ if name == "remove" then
   return
 end
 if name == "analyze" then
-  local CH = { { -221, 78, -11 + DZ }, { -221, 78, -12 + DZ } }
+  local CH = PEN_CHESTS[PEN]
   local c = CH[tonumber(args[2])]
   local slots = {}
   for i = 3, #args do slots[tonumber(args[i]) - 1] = true end
@@ -71,7 +78,7 @@ if name == "analyze" then
 end
 local T = assert(TEMPLATES[name], "no template for " .. tostring(name))
 local IDS = { princess = 5011, drone = 5010 }
-local CHESTS = { { -221, 78, -11 + DZ }, { -221, 78, -12 + DZ } }
+local CHESTS = PEN_CHESTS[PEN]
 
 local function copy(node)
   if type(node) ~= "table" then return node end

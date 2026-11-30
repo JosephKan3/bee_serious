@@ -25,7 +25,8 @@ MACHINES["robot"] = MACHINES["billy"]
 # pen name -> robot machine name + world coordinates of its storage chests
 PENS = {
     "pen1": {"robot": "billy", "chests": [(-221, 78, -11), (-221, 78, -12)]},
-    "pen2": {"robot": "bob", "chests": [(-221, 78, -21), (-221, 78, -22)]},
+    "pen2": {"robot": "bob", "chests": [(-225, 78, -21), (-225, 78, -22)]},
+    "pen3": {"robot": "timmy", "chests": [(-225, 78, -31), (-225, 78, -32)]},
 }
 
 # Bob(by) (pen 2): his hard drive's filesystem uuid (he started as a copy of Billy
@@ -33,6 +34,13 @@ PENS = {
 BOB_UUID = "0915b085-bb90-4f3f-8b7a-a81c5534b9d6"  # Bobby the Bee (robot cf61d779), own drive since 2026-11-29
 if BOB_UUID:
     MACHINES["bob"] = _home(BOB_UUID)
+
+
+# Timmy the Bee (pen 3 = pen 2's layout shifted Z - 10, tools/world/pen3clone.lua,
+# 2026-11-30): the former spare "Billy the Bee", moved to pen 3's charger cell
+# (-218,79,-31) and rebound to his own drive
+TIMMY_UUID = "10e15a42-b8f6-4f72-b286-66f7c62cb7ac"
+MACHINES["timmy"] = _home(TIMMY_UUID)
 
 
 # Watson (robot c597a1d6, the foundation pen east of pen 1, 2026-11-30): his
