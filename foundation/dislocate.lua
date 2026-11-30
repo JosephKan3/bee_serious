@@ -4,7 +4,8 @@
 --   dislocate <x> <y> <z>   move the block at world (x, y, z) under the apiary
 --   dislocate <name>        same, for the storage cell holding clay/aluminium/lapis
 --   dislocate look          print what is in each storage cell
---   dislocate flick         just flick the lever twice (re-swap the bound block)
+--   dislocate flick         lever on then off (re-swaps the bound block)
+--   dislocate rest          just turn the lever off if it was left on
 --
 -- Before each swap a player links the binder to the dislocator (right-click
 -- the dislocator with it). Thaumic Tinkerer's binder is single-use: binding
@@ -18,8 +19,9 @@
 --      it with the binder -> the dislocator is bound to it (the dislocator
 --      keeps that binding; only the binder empties). From above fails.
 --   2. Watson stands in the air cell above the dislocator, faces north and
---      flicks the floor lever twice (one off->on rising edge whatever state
---      it was in). From above fails: the lever is too short for the ray.
+--      flicks the floor lever on (rising edge = swap) and off again, so it
+--      rests off for the next flick (if found on, it is turned off first).
+--      From above fails: the lever is too short for the ray.
 --   3. The dislocator swaps the bound block with the cell it faces (the
 --      foundation under the apiary); the old foundation lands in the storage
 --      cell. Flicking again without re-binding swaps them back.
@@ -110,9 +112,23 @@ local function useFront(what, sneaky)
   return ok
 end
 
-local function flick()
+-- the lever rests OFF; a flick is on (rising edge -> swap) then off again.
+-- If someone left it on, it is switched off first (a falling edge does nothing).
+local function leverOn()
+  local r = geo.analyze(sides.front)
+  return r and (r.metadata or 0) >= 8      -- lever meta bit 8 = on
+end
+
+local function restLever()
   beside(cfg.lever, 0)               -- from the cell above the dislocator
-  for _ = 1, 2 do useFront("lever", false); os.sleep(1) end
+  if leverOn() then useFront("lever was on: off", false); os.sleep(1) end
+end
+
+local function flick()
+  restLever()
+  useFront("lever on (swap)", false); os.sleep(1)
+  useFront("lever off", false); os.sleep(1)
+  if leverOn() then error("lever still on after the flick") end
 end
 
 local function dislocate(t)
@@ -157,6 +173,9 @@ local args = { ... }
 local ok, err = pcall(function()
   if args[1] == "flick" then
     flick()
+    home()
+  elseif args[1] == "rest" then       -- just make sure the lever is off
+    restLever()
     home()
   elseif args[1] == "look" then
     look()
