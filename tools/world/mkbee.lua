@@ -84,8 +84,11 @@ end
 -- (its NBT is dropped before pen 2's chest is read: two full chest NBTs at
 -- once ran the Debug Card computer out of memory)
 local BORROWED
-if DZ ~= 0 then
-  local nbt = w.getTileNBT(-221, 78, -11)
+-- pen 1's working chest may be empty too (bees in cargo / the bank chest):
+-- then borrow from pen 1's chest 2
+local SRC = DZ ~= 0 and { -221, 78, -11 } or { -221, 78, -12 }
+do
+  local nbt = w.getTileNBT(SRC[1], SRC[2], SRC[3])
   for _, item in ipairs(nbt.value.Items.value) do
     local tag = item.value.tag
     if tag and tag.value.Genome then BORROWED = copy(item); break end
