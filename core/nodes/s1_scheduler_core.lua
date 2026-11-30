@@ -137,9 +137,10 @@ function M.buildDroneJob(state, X, A, B)
   local h = M.bankOf(state.banks or {}, X)
   local haveV, haveW = M.hasCarrierPrincess(state, X), M.hasCarrierDrone(state, X)
   -- FERTILITY-1 X (state.fert1, set by the world: every free pure X princess
-  -- has active fertility 1; 2026-11-30, Bobby's Noble): a pure x pure GROW
-  -- spends one drone and returns one, forever (Bobby: 6+ rounds of Noble
-  -- grows, pure drones stuck at 0-1). Breed the drones from FERTILE
+  -- has active fertility 1, e.g. Rocky / Ancient): a pure x pure GROW spends
+  -- one drone and returns one, forever. (Written 2026-11-30 while chasing
+  -- Bobby's slow Noble grows -- Noble turned out fertile, its grows were
+  -- just serial; the rule stands for real fertility-1 species.) Breed the drones from FERTILE
   -- carriers instead: fix (V x W, ~25% pure, fertile litters), and seed V
   -- carrier princesses from a spare princess x a W:X drone to feed it.
   if (state.fert1 or {})[X] then

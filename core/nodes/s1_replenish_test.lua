@@ -187,8 +187,8 @@ bob.banks.Forest.pureDrones = 16
 rep = S.replenishJob(bob)
 check("Bobby: no surplus Forest drone and no hybrid -> no seed", not (rep and rep.type == "seedPrincess"))
 
--- 2026-11-30, Bobby: Noble has fertility 1; "grow Noble" (pure x pure)
--- returned 1 drone per drone spent for 6+ rounds
+-- a FERTILITY-1 drone parent (Noble stands in here; in-game Noble is
+-- fertile): "grow" (pure x pure) would return 1 drone per drone spent
 local nob = {
   banks = { Noble = { purePrincesses = 1, pureDrones = 1 }, Common = { purePrincesses = 3, pureDrones = 38 },
     Cultivated = { purePrincesses = 1, pureDrones = 22 } },
