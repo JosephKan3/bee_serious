@@ -239,5 +239,28 @@ f = PB.bfsFrontier(BY, HAVE, { skip = { Tolerant = true } })
 check("bfsFrontier: the next layer opens once its parent is had (Deep); skip honoured",
   f[1] and f[1].species == "Deep" and #f == 1, f[1] and f[1].species)
 
+-- princessScore (the user's rule, 2026-11-30)
+local GG, Gb, bb = { active = "good", inactive = "good" }, { active = "good", inactive = "bad" },
+  { active = "bad", inactive = "bad" }
+local TL = { "species", "fertility", "speed", "nocturnal" }
+check("princessScore: all GG = species 2 + fertility 2 + 1 + 1",
+  PB.princessScore({ species = GG, fertility = GG, speed = GG, nocturnal = GG }, TL, 0) == 6)
+check("princessScore: fertility without a fertility-1 allele +1, with one 0 (+1 each for a single good copy)",
+  PB.princessScore({ species = bb, fertility = bb, speed = bb, nocturnal = bb }, TL, 0) == 1
+  and PB.princessScore({ species = bb, fertility = bb, speed = bb, nocturnal = bb }, TL, 1) == 0)
+check("princessScore: one good copy = at risk +1 (species, a trait, fertility)",
+  PB.princessScore({ species = Gb, fertility = Gb, speed = Gb, nocturnal = bb }, TL, 1) == 3)
+-- neutralMatch (the line tiebreak)
+local pI = { active = { species = { uid = "a" }, speed = 1, flowering = 5, territory = { uid = "t1" } },
+  inactive = { species = { uid = "a" }, speed = 1, flowering = 5, territory = { uid = "t2" } } }
+local same = { active = { speed = 9, flowering = 5, territory = { uid = "t1" } },
+  inactive = { speed = 9, flowering = 5, territory = { uid = "t2" } } }
+local other = { active = { speed = 1, flowering = 9, territory = { uid = "t9" } },
+  inactive = { speed = 1, flowering = 9, territory = { uid = "t9" } } }
+check("neutralMatch: same neutral alleles = 1, different = 0, target traits ignored",
+  PB.neutralMatch(pI, same, { "speed" }) == 1 and PB.neutralMatch(pI, other, { "speed" }) == 0)
+check("fert1Alleles counts fertility-1 copies",
+  PB.fert1Alleles({ active = { fertility = 1 }, inactive = { fertility = 4 } }) == 1)
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

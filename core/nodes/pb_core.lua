@@ -655,4 +655,62 @@ function M.perfectBanked(bees, isPerfectFn, minP, minD)
   return p >= (minP or 1) and d >= (minD or 8), p, d
 end
 
+-- PRINCESS SCORE (user, 2026-11-30; tools/traitmax_sim.lua "user/het", tied
+-- best over 10k runs per scenario): fertility GG +2 / no fertility-1 allele
+-- +1 / a fertility-1 allele 0; species GG +2; any other trait GG +1; and +1
+-- for every trait she holds only ONE good copy of (at risk of disappearing
+-- from her line). g = normalized genotype over `traits` (good/bad);
+-- fert1 = how many fertility-1 alleles she carries (0..2).
+function M.princessScore(g, traits, fert1)
+  local n = 0
+  for _, t in ipairs(traits) do
+    local x = g[t] or {}
+    local a, b = x.active == "good", x.inactive == "good"
+    if t == "fertility" then
+      if a and b then n = n + 2 elseif (fert1 or 0) == 0 then n = n + 1 end
+    elseif t == "species" then
+      if a and b then n = n + 2 end
+    elseif a and b then
+      n = n + 1
+    end
+    if a ~= b then n = n + 1 end
+  end
+  return n
+end
+
+-- comparable key of one allele value (species / tolerance come as tables)
+local function alleleKey(v)
+  if type(v) == "table" then return tostring(v.uid or v.name or v.value or "?") end
+  return tostring(v)
+end
+
+-- LINE TIEBREAK (tools/traitmax_sim.lua "+line": p99 76-100 -> ~25 rounds):
+-- the fraction (0..1) of a drone's alleles on the NON-target chromosomes
+-- (not species, not `traits`) that the princess also carries -- the young
+-- converge on one genome there too, so the bank stacks. pInd / dInd = raw
+-- individuals ({active=, inactive=}).
+function M.neutralMatch(pInd, dInd, traits)
+  if not (pInd and dInd and pInd.active and dInd.active) then return 0 end
+  local skip = { species = true }
+  for _, t in ipairs(traits or {}) do skip[t] = true end
+  local n, hit = 0, 0
+  for k, pv in pairs(pInd.active) do
+    local dv = dInd.active[k]
+    if not skip[k] and dv ~= nil and type(pv) ~= "function" then
+      local p1, p2 = alleleKey(pv), alleleKey((pInd.inactive or {})[k] or pv)
+      local d1, d2 = alleleKey(dv), alleleKey((dInd.inactive or {})[k] or dv)
+      n = n + 2
+      if d1 == p1 or d1 == p2 then hit = hit + 1 end
+      if d2 == p1 or d2 == p2 then hit = hit + 1 end
+    end
+  end
+  return n > 0 and hit / n or 0
+end
+
+-- fertility-1 alleles of a raw individual (0..2)
+function M.fert1Alleles(ind)
+  if not (ind and ind.active) then return 0 end
+  return ((ind.active.fertility == 1) and 1 or 0) + (((ind.inactive or {}).fertility == 1) and 1 or 0)
+end
+
 return M

@@ -309,9 +309,13 @@ check("Sel2: first unperfected species by name (Cultivated)", ctx.state.currentS
   tostring(ctx.state.currentSpreadTarget))
 job = ctx.state.currentJob or {}
 check("an imprint job was built and loaded", job.type == "imprint" and #swaps == 2, tostring(job.type))
-check("BANK RULE: the target's own bank princess is NEVER bred (seed a carrier instead)",
-  job.princess and job.princess.slot ~= 3 and ctx.state.imprintSeedX == true,
-  job.princess and (job.princess.species .. tostring(job.princess.pure) .. " s" .. job.princess.slot) or "nil")
+-- (2026-11-30: the imprint stage is the X TRAITMAX BREED for every species)
+check("BANK RULE: the target's own bank princess is NEVER bred; a spare one takes the traitmax breed",
+  job.princess and job.princess.slot ~= 3 and tostring(job.kind):find("traitmax breed") ~= nil,
+  job.princess and (job.princess.species .. tostring(job.princess.pure) .. " s" .. job.princess.slot
+    .. " " .. tostring(job.kind)) or "nil")
+check("...a princess without Cultivated is SEEDED with a Cultivated-carrying drone",
+  job.drone and job.drone.slot == 9, job.drone and (tostring(job.drone.species) .. " s" .. tostring(job.drone.slot)) or "nil")
 check("RESERVE: no species' bank princess is used",
   not (job.princess and job.princess.pure))
 
@@ -325,14 +329,38 @@ world.getAllReachableSpecies(ctx)
 trace = descendFrom(ctx, "Sel2")
 for _, t in ipairs(trace) do print("   " .. t) end
 job = ctx.state.currentJob or {}
-check("a Cultivated CARRIER princess is chosen (never the bank princess), no seed",
-  ctx.state.imprintSeedX == false and job.princess and job.princess.slot == 10,
-  string.format("seed=%s princess=%s", tostring(ctx.state.imprintSeedX),
-    job.princess and tostring(job.princess.slot) or "nil"))
-check("...and the drone carries the working trait's good allele",
-  job.drone and job.drone.genotype and ((job.drone.genotype[ctx.state.workingTrait] or {}).active == "good"
-    or (job.drone.genotype[ctx.state.workingTrait] or {}).inactive == "good"),
-  job.drone and tostring(job.drone.species) or "nil")
+check("a Cultivated CARRIER princess is chosen (never the bank princess)",
+  job.princess and job.princess.slot == 10, job.princess and tostring(job.princess.slot) or "nil")
+check("...and, carrying Cultivated, she takes the best TRAIT drone (the perfect Noble line), no seed",
+  job.drone and job.drone.species == "Noble" and not tostring(job.kind):find("RESCUE"),
+  job.drone and (tostring(job.drone.species) .. " " .. tostring(job.kind)) or "nil")
+
+-- RESCUE RESERVE (2026-11-30, tools/traitmax_sim.lua): no drone carries
+-- Cultivated any more and the spare princess has none -> a pure Cultivated
+-- drone (bank 9 > floor minD-2 = 6) seeds her; at the floor -> blocked
+perfectPen()
+chest[3] = bee("princess", "Cultivated", "Cultivated", 1, { 4, 40 }, { 4, 40 })
+chest[9] = nil                                                           -- no Cultivated carrier drone
+world, ctx = newRun()
+world.getAllReachableSpecies(ctx)
+ctx.state.currentSpreadTarget = "Cultivated"
+world.computeWorkingTrait(ctx)
+job = ctx.state.currentJob or {}
+check("RESCUE: no Cultivated carrier left -> a pure Cultivated drone seeds the spare princess",
+  job.type == "imprint" and job.drone and job.drone.slot == 4 and tostring(job.kind):find("RESCUE") ~= nil
+  and job.princess and job.princess.slot ~= 3, tostring(job.kind) .. " " .. tostring(job.need))
+perfectPen()
+chest[3] = bee("princess", "Cultivated", "Cultivated", 1, { 4, 40 }, { 4, 40 })
+chest[9] = nil
+chest[4].size = 6                                                        -- at the rescue floor
+world, ctx = newRun()
+world.getAllReachableSpecies(ctx)
+ctx.state.currentSpreadTarget = "Cultivated"
+world.computeWorkingTrait(ctx)
+job = ctx.state.currentJob or {}
+check("RESCUE dipped the bank below 1/16 -> the BANK CROSS regrows it first (pure x pure), no rescue",
+  job.type == "imprint" and job.kind == "build" and job.princess and job.princess.slot == 3
+  and job.drone and job.drone.slot == 4, tostring(job.type) .. " " .. tostring(job.kind))
 
 -- the perfect bank is a reserve: with ONE perfect princess, S2 must not
 -- queen her (T11 would flip back to the perfect-bee loop)

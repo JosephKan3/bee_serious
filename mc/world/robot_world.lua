@@ -1065,7 +1065,7 @@ function M.selectQualityPrincess(ctx)
   local ind = w.legacy.readSideSlot(down, 1)
   if ind then
     local g = w.traitCfg.normalizeGenotype(pb.traits, ind.active, ind.inactive, nil)
-    ctx.state.pbPrincess = { role = "princess", where = "apiary", genotype = g, size = 1 }
+    ctx.state.pbPrincess = { role = "princess", where = "apiary", genotype = g, size = 1, ind = ind }
     return string.format("princess: the apiary's own (purity %.2f)", purity(g))
   end
   local minP, minD, bankD = reserve(ctx)
@@ -1077,19 +1077,26 @@ function M.selectQualityPrincess(ctx)
   local guardFn = banked and isPerfect or nil
   local princesses = PBC.spendable(pb.bees or {}, minP, minD, guardFn,
     { perfectMinD = bankD, bankFn = banked and pb.isLine or nil })
-  -- purity first; among equally pure princesses, the one closest to the line
-  -- genome (converges the perfect line on ONE stackable genome)
-  local best, score = PBC.pickPrincess(princesses, function(g)
-    return purity(g)
-  end)
+  -- the USER'S PRINCESS SCORE (2026-11-30, pb_core.princessScore) first;
+  -- among equal scores, the one closest to the line genome (converges the
+  -- perfect line on ONE stackable genome)
+  local pscore = {}
+  for _, b in ipairs(princesses) do
+    local ind = b.stack and w.legacy.readIndividual(b.stack)
+    pscore[b] = PBC.princessScore(b.genotype or {}, pb.traits or {}, PBC.fert1Alleles(ind))
+  end
+  local byGeno = {}
+  for _, b in ipairs(princesses) do if b.genotype then byGeno[b.genotype] = pscore[b] end end
+  local best = PBC.pickPrincess(princesses, function(g) return byGeno[g] or 0 end)
   if best and pb.T then
-    local top = purity(best.genotype)
+    local top = pscore[best]
     for _, b in ipairs(princesses) do
-      if purity(b.genotype) == top and PBC.lineScore(b, pb.T, pb.keys) > PBC.lineScore(best, pb.T, pb.keys) then
+      if pscore[b] == top and PBC.lineScore(b, pb.T, pb.keys) > PBC.lineScore(best, pb.T, pb.keys) then
         best = b
       end
     end
   end
+  local score = best and purity(best.genotype) or 0
   if not best then
     ctx.state.pbBlocked = "no spendable princess"
     print("[pb-diag] no spendable princess: " ..
@@ -1146,15 +1153,17 @@ function M.selectQualityDrone(ctx)
   -- the princess: an infertile princess (Rocky) can be the only source of a
   -- trait, and ranking her down deadlocked every sim run.
   local penalty = tonumber(w.config.infertileDronePenalty) or 0.5
-  if penalty > 0 and all then
-    local function lowFert(rec)
-      local ind = rec and rec.stack and w.legacy.readIndividual(rec.stack)
-      if not ind then return 0 end
-      return ((ind.active and ind.active.fertility == 1) and 1 or 0) + ((ind.inactive and ind.inactive.fertility == 1) and 1 or 0)
-    end
+  -- LINE TIEBREAK (tools/traitmax_sim.lua "+line", 2026-11-30): + up to
+  -- config.lineTiebreak (0.4) for a drone whose non-target chromosomes
+  -- match the princess's, so the young converge on one stackable genome
+  local lineW = tonumber(w.config.lineTiebreak) or 0.4
+  if (penalty > 0 or lineW > 0) and all then
+    local pInd = princess.ind or (princess.stack and w.legacy.readIndividual(princess.stack))
     local bs
     for _, e in ipairs(all) do
-      local s = e.score - penalty * lowFert(e.drone._rec)
+      local rec = e.drone._rec
+      local ind = rec and rec.stack and w.legacy.readIndividual(rec.stack)
+      local s = e.score - penalty * PBC.fert1Alleles(ind) + lineW * PBC.neutralMatch(pInd, ind, pb.traits)
       if not bs or s > bs then best, bs, score = e.drone, s, e.score end
     end
   end
@@ -1636,33 +1645,27 @@ function M._xTraitmaxJob(ctx, X, recs, traits)
   local _, _, isLine = lineOf(ctx, recs, traits)
   local sp, sd = PBC.spendable(recs, minP, minD, function(g) return w.breeding.isPurebred(traits, g) end,
     { perfectMinD = bankD, bankFn = isLine })
-  -- princess: most traits fixed (species included), then most good alleles
-  local princess, pg, ps
+  -- princess: the USER'S SCORE (2026-11-30, pb_core.princessScore; the
+  -- species-first +100 is gone: tools/traitmax_sim.lua found no reliability
+  -- gain from it), ties -> most good alleles
+  local princess, pg, ps, pInd
   for _, r in ipairs(sp) do
     if r.role == "princess" and r.where ~= "apiary" then
-      local g = geno(r)
+      local g, ind = geno(r)
       if g then
-        local n = 0
+        local n = PBC.princessScore(g, TL, PBC.fert1Alleles(ind))
         for _, t in ipairs(TL) do
           local x = g[t] or {}
-          if x.active == "good" and x.inactive == "good" then n = n + 1 end
-          n = n + 0.01 * ((x.active == "good" and 1 or 0) + (x.inactive == "good" and 1 or 0))
+          n = n + 0.001 * ((x.active == "good" and 1 or 0) + (x.inactive == "good" and 1 or 0))
         end
-        -- SPECIES FIRST (user: the legacy weighted species very highly): a
-        -- princess carrying X beats any trait count; X is the scarce asset
-        local xs = g.species or {}
-        if xs.active == "good" or xs.inactive == "good" then n = n + 100 end
-        if not ps or n > ps then princess, pg, ps = r, g, n end
+        if not ps or n > ps then princess, pg, ps, pInd = r, g, n, ind end
       end
     end
   end
   if not princess then return { type = "blocked", need = "traitmax " .. X .. ": no spendable princess" } end
-  local pureX, carriers = {}, 0
+  local pureX = {}
   for _, r in ipairs(recs) do
-    if r.role == "drone" and r.where ~= "apiary" then
-      if r.pure and r.species == X then pureX[#pureX + 1] = r
-      elseif (r.alleles or {})[X] then carriers = carriers + 1 end
-    end
+    if r.role == "drone" and r.where ~= "apiary" and r.pure and r.species == X then pureX[#pureX + 1] = r end
   end
   local nPure = 0
   for _, r in ipairs(pureX) do nPure = nPure + (r.size or 1) end
@@ -1673,20 +1676,39 @@ function M._xTraitmaxJob(ctx, X, recs, traits)
     local g, ind = geno(r)
     if g then seen[key] = true; pool[#pool + 1] = { genotype = g, _rec = r, _ind = ind } end
   end
+  -- the normal pool never holds a pure X drone: those are the RESCUE
+  -- reserve (below)
   for _, r in ipairs(sd) do
     if r.role == "drone" and not (r.pure and r.species == X) then add(r) end
   end
-  if nPure > 1 or (nPure == 1 and carriers == 0) then add(pureX[1]) end
-  -- a princess without X: SEED, only an X-carrying drone (else the cross
-  -- can't move toward X at all; in the test it picked a pure Noble drone)
+  -- a princess without X: SEED with an X-carrying drone; if no drone
+  -- carries X any more, RESCUE with a pure X drone (user, 2026-11-30:
+  -- tools/traitmax_sim.lua -- every failure was the species dying out in
+  -- rounds 3-7; a 2-drone rescue reserve took Rocky 89% -> 99.94%, X to
+  -- 100%). Rescue may dip into X's bank by config.rescueFromBank (default
+  -- 2: the bank cross regrows them), a fertility-1 X down to 1 drone.
   local px = pg.species or {}
+  local rescue = false
   if px.active ~= "good" and px.inactive ~= "good" then
     local xp = {}
     for _, e in ipairs(pool) do
       local gx = e.genotype.species or {}
       if gx.active == "good" or gx.inactive == "good" then xp[#xp + 1] = e end
     end
-    if #xp > 0 then pool = xp end
+    if #xp > 0 then
+      pool = xp
+    else
+      local floor = fert1Species(ctx, recs, X) and 1
+        or math.max(1, minD - (tonumber(w.config.rescueFromBank) or 2))
+      if nPure > floor then
+        pool, seen = {}, {}
+        add(pureX[1])
+        rescue = true
+      else
+        return { type = "blocked", need = string.format("traitmax %s: no %s carrier and the rescue reserve is spent (%d pure drone(s), floor %d)",
+          X, X, nPure, floor) }
+      end
+    end
   end
   if #pool == 0 then return { type = "blocked", need = "traitmax " .. X .. ": no drone" } end
   local weights = {}
@@ -1695,17 +1717,17 @@ function M._xTraitmaxJob(ctx, X, recs, traits)
   local endgame = w.breeding.isPhenotypicallyPerfect and w.breeding.isPhenotypicallyPerfect(TL, pg) or false
   local _, _, all = w.breeding.selectBestDrone(TL, pg, pool, endgame, weights)
   local penalty = tonumber(w.config.infertileDronePenalty) or 0.5
+  local lineW = tonumber(w.config.lineTiebreak) or 0.4
   local best, bs
   for _, e in ipairs(all or {}) do
     local ind = e.drone._ind
-    local low = ind and (((ind.active and ind.active.fertility == 1) and 1 or 0)
-      + ((ind.inactive and ind.inactive.fertility == 1) and 1 or 0)) or 0
-    local s = e.score - penalty * low
+    local s = e.score - penalty * PBC.fert1Alleles(ind) + lineW * PBC.neutralMatch(pInd, ind, TL)
     if not bs or s > bs then best, bs = e.drone, s end
   end
   if not best then return { type = "blocked", need = "traitmax " .. X .. ": no drone" } end
   return { type = "imprint", princess = princess, drone = best._rec, score = 0,
-           kind = "traitmax breed (fertility-1 " .. X .. ")" }
+           kind = "traitmax breed (" .. (fert1Species(ctx, recs, X) and "fertility-1 " or "") .. X
+             .. (rescue and ", RESCUE: pure " .. X .. " drone" or "") .. ")" }
 end
 
 -- the spread's next breeding job for X: the BANK CROSS (build / upgrade)
@@ -1716,7 +1738,11 @@ function M._spreadJob(ctx, X)
   local traits = pbTraits(ctx)
   if class == "build" or class == "upgrade" or class == "imprint" then
     local recs = beeRecords(ctx, traits)
-    if fert1Species(ctx, recs, X) then
+    -- the X TRAITMAX BREED: a fertility-1 X for every class, and EVERY X's
+    -- imprint stage (user, 2026-11-30: implement the sim's winner --
+    -- tools/traitmax_sim.lua models this combined breed, not the older
+    -- one-trait-at-a-time q2-q5 path)
+    if fert1Species(ctx, recs, X) or class == "imprint" then
       ctx.state.fert1Working = ctx.state.fert1Working or {}
       ctx.state.fert1Working[X] = true
       return M._xTraitmaxJob(ctx, X, recs, traits), class, s

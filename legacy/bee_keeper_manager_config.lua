@@ -203,6 +203,16 @@ return {
   bankStore = 2,
   bankSyncMovesPerRound = 16, -- stack moves per round while sorting the bank chest
 
+  -- mc/ backend TRAITMAX BREED (user, 2026-11-30; tools/traitmax_sim.lua,
+  -- results in docs/traitmax_sim_results.md):
+  -- RESCUE: a spare princess with no X allele and no X-carrying drone left
+  -- gets a PURE X drone; it may dip this many drones into X's 1/16 bank (the
+  -- bank cross regrows them next). A fertility-1 X: down to 1 drone.
+  rescueFromBank = 2,
+  -- LINE TIEBREAK: up to this much added to a drone's score when its
+  -- non-target chromosomes match the princess's (the bank then stacks). 0 = off.
+  lineTiebreak = 0.4,
+
   -- Trash harvested COMBS (they can't go into Apiarist's Chests and fill the
   -- robot's cargo): true = drop every comb stack into the trash block at
   -- trashPos (must be an inventory, e.g. a Trash Can) under cargo pressure

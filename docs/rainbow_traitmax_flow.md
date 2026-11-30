@@ -272,7 +272,21 @@ flowchart TB
   %% seed). Once a FERTILE pure X princess exists the normal bank cross uses her. Drone picks get a -0.5 tiebreak per fertility-1 allele
   %% (drone only: tools/strategy_sim.lua); until the giga bank, hybrid drones
   %% carrying a RARE good allele (< 4 drone stacks have it) are kept, not junk.
-  q1 -->|"fertility-1 X (build/upgrade/imprint)"| xt["X TRAITMAX BREED: spare princess (X-carrier first) x best drone over species+traits"]
+  %% 2026-11-30 (user: "implement all 3", tools/traitmax_sim.lua, 10k runs per
+  %% scenario, docs/traitmax_sim_results.md): the X TRAITMAX BREED is now the
+  %% IMPRINT stage of EVERY species (not only fertility-1; the old one-trait-at-
+  %% a-time q2-q5 path is no longer reached for imprint). (1) PRINCESS = the
+  %% user's score (pb_core.princessScore): fertility GG +2 / no fertility-1
+  %% allele +1 / a fertility-1 allele 0, species GG +2, other traits GG +1, +1
+  %% per trait with ONE good copy (at risk); the species-first +100 is gone.
+  %% (2) DRONE = selectBestDrone + LINE TIEBREAK (config.lineTiebreak 0.4 x the
+  %% share of non-target alleles matching the princess: p99 ~90 -> ~25 rounds).
+  %% (3) RESCUE: pure X drones are never in the normal pool; a princess with no
+  %% X and no X-carrying drone left gets one (seed), down to the bank minus
+  %% config.rescueFromBank (2) -- the bank cross then regrows it; fertility-1 X
+  %% down to 1. Sim: Rocky 89% -> 99.94%, X -> 100%. The PB loop's princess /
+  %% drone picks use (1) and (2) too.
+  q1 -->|"fertility-1 X (build/upgrade/imprint), or ANY X at imprint"| xt["X TRAITMAX BREED: spare princess by the user's score x best drone over species+traits (+line tiebreak); no X carrier left -> RESCUE with a pure X drone"]
   xt --> Enq2
   q1 -->|"build: pure drones < 16, or = 16 with an allele missing"| up["BANK CROSS: bank princess x best pure X drone (traitmax first; pure x pure)"]
   q1 -->|"upgrade: full pure bank, alleles covered"| up
