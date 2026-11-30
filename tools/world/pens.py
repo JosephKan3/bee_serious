@@ -35,6 +35,12 @@ if BOB_UUID:
     MACHINES["bob"] = _home(BOB_UUID)
 
 
+# Watson (robot c597a1d6, the foundation pen east of pen 1, 2026-11-30): his
+# hard drive; foundation/ holds his transvector-dislocator code
+WATSON_UUID = "d25ce92a-8230-429f-82b5-3d8c78ae65ec"
+MACHINES["watson"] = _home(WATSON_UUID)
+
+
 def robot_home(pen_or_machine):
     """Home folder for a pen name ('pen2') or machine name ('bob')."""
     name = PENS.get(pen_or_machine, {}).get("robot", pen_or_machine)
