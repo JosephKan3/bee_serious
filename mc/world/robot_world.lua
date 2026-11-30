@@ -1265,8 +1265,23 @@ function M.donorBreedJob(ctx)
   bump(ctx, "donorBreedJob")
   local sp, dt = ctx.state.pbDonorSpecies, ctx.state.pbDonorTraits or {}
   local recs = (ctx.state.pb or {}).bees or beeRecords(ctx, pbTraits(ctx))
-  local job = M._xTraitmaxJob(ctx, sp, recs, dt)
-  if job.type == "imprint" then job.donor = sp end
+  local job = M._xTraitmaxJob(ctx, sp, recs, dt, { pureInPool = true })
+  if job.type == "imprint" then
+    job.donor = sp
+    -- the pair's alleles on what the breed scores (species + donated
+    -- traits): the load line only names the drone's ACTIVE species, so a
+    -- "Common" drone could be a Common/Industrious hybrid carrying Fastest
+    local function alle(r)
+      local ind = r and r.stack and ctx.world.legacy.readIndividual(r.stack)
+      if not ind then return "?" end
+      local a, i = ind.active or {}, ind.inactive or {}
+      local function nm(v) return type(v) == "table" and (v.name or v.uid) or v end
+      local parts = { tostring(nm(a.species)) .. "/" .. tostring(nm(i.species)) }
+      for _, t in ipairs(dt) do parts[#parts + 1] = t .. " " .. tostring(nm(a[t])) .. "/" .. tostring(nm(i[t])) end
+      return table.concat(parts, " ")
+    end
+    print(string.format("[donor] %s: princess %s x drone %s", sp, alle(job.princess), alle(job.drone)))
+  end
   if job.type == "imprint" then job.kind = "donor breed " .. sp .. " + " .. table.concat(dt, "/") .. " (" .. job.kind .. ")" end
   ctx.state.currentJob = job
   if job.type == "blocked" then return "donor breed " .. sp .. ": " .. tostring(job.need) .. " -- combine instead" end
@@ -1915,7 +1930,7 @@ end
 -- of which ONE is kept (the bank princess stays put; the last pure drone
 -- goes only to SEED the first carriers: the base start is 1 princess + 1
 -- drone of each base species).
-function M._xTraitmaxJob(ctx, X, recs, traits)
+function M._xTraitmaxJob(ctx, X, recs, traits, opts)
   local w = ctx.world
   local TL = { "species" }
   for _, t in ipairs(traits) do TL[#TL + 1] = t end
@@ -1963,6 +1978,17 @@ function M._xTraitmaxJob(ctx, X, recs, traits)
   -- reserve (below)
   for _, r in ipairs(sd) do
     if r.role == "drone" and not (r.pure and r.species == X) then add(r) end
+  end
+  -- DONOR BREED (opts.pureInPool): the donor's pure drones lack the donated
+  -- allele but carry the species GG -- they ARE the material being upgraded,
+  -- so they compete in the normal pool (above the rescue floor), as
+  -- tools/donor_sim.lua's winning rule had them. Without them a princess
+  -- with ONE species copy was paired with a junk drone (in-game: Cultivated/
+  -- Common x Common/Common, losing Cultivated in half the offspring).
+  if opts and opts.pureInPool then
+    local floor = fert1Species(ctx, recs, X) and 1
+      or math.max(1, minD - (tonumber(w.config.rescueFromBank) or 2))
+    if nPure > floor then for _, r in ipairs(pureX) do add(r) end end
   end
   -- a princess without X: SEED with an X-carrying drone; if no drone
   -- carries X any more, RESCUE with a pure X drone (user, 2026-11-30:

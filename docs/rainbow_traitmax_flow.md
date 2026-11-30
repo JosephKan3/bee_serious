@@ -173,7 +173,10 @@ flowchart TB
   %% parents first (GG x GG only breeds GG). PARALLEL: each apiary takes the
   %% failing donor with the fewest OTHER apiaries on it (the donor breed claims
   %% its apiary for the donor species), at most config.donorApiaries (2) per
-  %% donor; with every failing donor at the cap the apiary runs p0 / p2.
+  %% donor; with every failing donor at the cap the apiary runs p0 / p2. The
+  %% donor's own pure drones (species GG, donated allele missing) compete in the
+  %% donor breed's drone pool above the rescue floor, as in the sim's winning
+  %% rule (without them a one-copy princess got a junk drone and lost the species).
   PB --> Enq3["enqueueBreedingJob() — load princess + ONE drone"]
   Enq3 --> Chk3{"perfectBeeBanked()?"}
   %% Chk3 "not yet" is a leaf (same pop logic): next tick redescends T11 -> T7 -> Visit3.

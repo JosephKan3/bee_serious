@@ -1131,6 +1131,9 @@ do
     job.princess and job.princess.species == "Cultivated" and not job.princess.pure,
     job.princess and (job.princess.species .. tostring(job.princess.pure)) or "nil")
   check("...and it is loaded (Enq3)", trace[#trace]:find("^Enq3: ") ~= nil, trace[#trace])
+  check("...her drone is a pure Cultivated (keeps the species), not a junk Common/Common",
+    job.drone and job.drone.species == "Cultivated" and job.drone.pure,
+    job.drone and (job.drone.species .. tostring(job.drone.pure)) or "nil")
 
   -- both donors' pure banks carry their alleles (Cultivated fertility GG,
   -- Majestic lifespan GG): no donor breed, the normal loop runs
