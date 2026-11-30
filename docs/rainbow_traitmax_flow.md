@@ -270,6 +270,13 @@ flowchart TB
   %% listed species, by the listed recipe (GT Lapis = Demonic x Imperial, never
   %% ExtraBees' Imperial x Resilient), in list order after progress; the rebank
   %% recipe for X is the listed one too.
+  %% LIST SCOPE (tools/plains_targets.py, docs/bee_environment.md): Overworld-
+  %% locked Plains site, late game (IV+ blocks, space) out. The six elementals
+  %% (Air, Fire, Water, Earth, Order, Chaos) are dropped: their mutations need
+  %% Hot / Hellish / Icy / Warm housing the site can't give. IMPORTS: Sinister,
+  %% Fiendish, Demonic only mutate in a nether biome, so users breed them by hand
+  %% in the Nether and bring them in (the sim's starting chest already holds
+  %% them, plus apiary chests of Meadows princesses); the list treats them as had.
   %% FOUNDATIONS (world.foundation, when foundation/dislocate_config.lua is on
   %% the robot): a "Requires <block> as a foundation." recipe passes the gate
   %% ONLY at the foundation apiary (on the dislocator's cell) and only for a
@@ -283,7 +290,26 @@ flowchart TB
   clist -->|"yes (plains)"| lst["LIST CLIMB: next LISTED species whose listed parents are had; foundation recipe only at the dislocator apiary"]
   bfs --> rb
   lst --> rb
-  rb -.->|"A x B load at the foundation apiary"| fswap["dislocator.ensure(block): swap the needed foundation in, then load"]
+  rb -.->|"A x B load at the foundation apiary"| fswap["dislocator.ensure(block)"]
+  %% 2026-11-30 CRYSTAL CLUSTERS (user: they break when teleported unless set up
+  %% right; docs/user_setup_guide.md). A cluster drops unless the block it hangs
+  %% on is solid: never bottom-mounted (GT cable under the foundation cell), never
+  %% on the dislocator. Each one hangs on a static support in its HOME cell and on
+  %% the block beside the foundation cell. dislocator_core.plan: a crystal only
+  %% ever sits in its home cell or the foundation; leaving the foundation it goes
+  %% home first, coming in it is taken from its home cell.
+  subgraph FND["ensureFoundation() = foundation/dislocator.lua ops.ensure"]
+    direction TB
+    fbroke{"stop flag set? (a past foundation check failed)"}
+    fbroke -->|"1: yes"| fstop["load blocked: STOPPED until the user fixes the slot and runs dislocate clear"]
+    fbroke -->|"2: already the foundation"| fok["load A x B"]
+    fbroke -->|"3: no"| fplan["plan the swaps: current crystal -> its home cell first; wanted crystal from its home cell, else any array cell holding the block"]
+    fplan --> fdo["each swap: fly to the cell, lever on+off, compare the cell before/after (no change = error)"]
+    fdo --> fview{"viewFoundation(): from the view cell beside the foundation, is the slot the block swapped in?"}
+    fview -->|yes| fok
+    fview -->|"no (a crystal broke in transit, slot empty)"| fset["write the stop flag; error: load blocked"]
+  end
+  fswap --> FND
   Sel2 --> Visit2["current site in this cycle's sweep → visitApiary(onNewBees = ChooseParentsImprint)"]
   Visit2 --> S2
 
