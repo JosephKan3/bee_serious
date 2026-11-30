@@ -9,8 +9,8 @@ Every bee species (441), ranked. Each bee gets two separate grades, S-F:
   Product grade of B or better is planned from the 18 base species with the repo's breeding planner
   (cheapest tree; special conditions cost more than extra steps), and each bee in that tree earns
   points (1 / 3 / 8 for a B / A / S target). Trait donors (Machinist speed, Majestic fertility, ...) get
-  a floor for their genes. The mutation list only has names, so when two mods have a bee of the same
-  name the parent credit goes to one (GT first, then GT++, Forestry, MagicBees, ExtraBees).
+  a floor for their genes. Bees that share a name across two mods (Ruby, Lapis, Essentia, ...) are
+  kept apart: each mutation is assigned to the mod whose source defines it (`tools/bee_graph.py`).
 
 **Overall** = Product, or Parent one tier lower if that is higher (a bee you only breed *through* tops
 out at A); one tier up when both are A or better. Base hive species are capped at C Parent: they sit in
@@ -24,7 +24,7 @@ Caveats: Product is my judgment of GTNH value, not a measured number. Parent fol
 cheapest tree; the quest guide sometimes recommends a different recipe. Speciality outputs need
 the bee's climate.
 
-## S tier (21 bees)
+## S tier (22 bees)
 
 | Bee | Mod | Product | Parent | Why |
 |---|---|---|---|---|
@@ -42,6 +42,7 @@ the bee's climate.
 | Nether Shard 📜 | GT | S | D | Ichor: nether shards; leads to Ender Shard |
 | Oil 📜 | GT | S | D | 4.5 oil berries + 75% oil drop per cycle: the classic GTNH oil/power bee |
 | Ender Shard 📜 | GT | S | F | Ichor: ender shards |
+| Essentia 📜 | MagicBees | S | F | liquid essentia via Apimancer's Drainer: any aspect on tap |
 | Europium | GT | S | F | europium (LuV+ plasma chem) |
 | Indium 📜 | GT | S | F | triples indium output (LuV/IV); several Indium lines |
 | Infinity | GT | S | F | Plasma Forge: comb -> molten infinity |
@@ -50,7 +51,7 @@ the bee's climate.
 | Chrome 📜 | GT | A | A | chrome ore + magnesium; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +13 more |
 | Tungsten 📜 | GT | A | A | tungsten ore (pure tungsten, not tungstate); leads to Cosmic Neutronium, Indium, Infinity, Infinity Catalyst, Iridium, Naquadria +4 more |
 
-## A tier (44 bees)
+## A tier (49 bees)
 
 | Bee | Mod | Product | Parent | Why |
 |---|---|---|---|---|
@@ -66,44 +67,48 @@ the bee's climate.
 | Naquadah 📜 | GT | A | C | naquadah ore (and the Mutatron recipe); leads to Infinity, Infinity Catalyst |
 | Order | GT | A | C | 30% infused order shard; leads to Ender Shard, Nether Shard, Chaos |
 | Chaos | GT | A | C | 30% infused entropy shard; leads to Ender Shard, Nether Shard |
+| Wither 📜 | GT | A | D | nether star dust + wither skull chips; leads to Drake |
 | Salt | GT | A | D | 2.1x salt + rock salt + saltpeter + borax |
-| Essentia 📜 | MagicBees | A | F | liquid essentia via Apimancer's Drainer; shares its name with GT Essentia, which gets the parent credit |
 | Drake | GT | A | F | draconium + awakened draconium ore |
 | Lapotron 📜 | GT | A | F | lapotron dust + lapis + energium |
 | Pyrotheum 📜 | GT | A | F | pyrotheum (Volcanus) + energium |
 | Refined 📜 | ExtraBees | A | F | the best oil-propolis bee in an alveary; some diesel |
 | Sunnarium 📜 | GT | A | F | sunnarium dust + glowstone |
-| Wither 📜 | GT | A | F | nether star dust + wither skull chips |
 | Industrious 📜 | Forestry | B | S | pollen clusters + fast pollination; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +22 more |
+| Imperial 📜 | Forestry | B | S | royal jelly: alvearies; trait: regeneration effect, royal jelly; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +17 more |
 | Redstone 📜 | GT | B | S | redstone ore + rare earth; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +18 more |
-| Imperial 📜 | Forestry | B | S | royal jelly: alvearies; trait: regeneration effect, royal jelly; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +16 more |
 | Zinc 📜 | GT | B | S | zinc ore + gallium; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +17 more |
 | Aluminium 📜 | GT | B | S | aluminium ore; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +17 more |
+| Diamond 📜 | GT | B | S | diamond ore; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +14 more |
 | Ruby 📜 | GT | B | S | ruby ore (early chrome); leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +14 more |
-| Demonic 📜 | Forestry | C | S | glowstone + phosphor; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +20 more |
+| Demonic 📜 | Forestry | C | S | glowstone + phosphor; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +21 more |
+| Austere 📜 | Forestry | C | S | 45% gunpowder; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +19 more |
 | Copper 📜 | GT | C | S | ore-line metal; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +18 more |
+| Coal 📜 | GT | C | S | coal / lignite; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +16 more |
 | Tin 📜 | GT | C | S | ore-line metal; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +17 more |
 | Iron 📜 | GT | C | S | ore-line metal; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +17 more |
 | Nickel 📜 | GT | C | S | ore-line metal; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +17 more |
 | Lapis 📜 | GT | C | S | gem ore; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +15 more |
+| Certus 📜 | GT | C | S | gem ore; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +14 more |
 | Diligent 📜 | Forestry | D | S | minor output: 20% Propolis; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +22 more |
 | Unweary 📜 | Forestry | D | S | minor output: 30% Propolis; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +22 more |
 | Sinister 📜 | Forestry | D | S | minor output: 63% Phosphor; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +25 more |
 | Clay 📜 | GT | D | S | minor output: 15% Clay Ball, ★ 5% Mudball (BiomesOPlenty mudball); leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +19 more |
-| Fiendish 📜 | Forestry | D | S | minor output: 77% Phosphor, 15% Ash; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +20 more |
-| Common 📜 | Forestry | F | S | no useful output; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +35 more |
-| Cultivated 📜 | Forestry | F | S | no useful output; trait: shortest lifespan (fast crossing princesses); leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +35 more |
-| Noble 📜 | Forestry | F | S | no useful output; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +21 more |
-| Majestic 📜 | Forestry | F | S | no useful output; trait: fertility 4; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +20 more |
-| Resilient | ExtraBees | F | S | no useful output; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +15 more |
-| Robust | ExtraBees | F | S | no useful output; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +15 more |
-| Tolerant | ExtraBees | F | S | no useful output; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +15 more |
+| Fiendish 📜 | Forestry | D | S | minor output: 77% Phosphor, 15% Ash; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +21 more |
+| Peat 📜 | GT | D | S | minor output: 27% Lignite, ★ 15% Peat, ★ 5% Mulch; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +16 more |
+| Rural 📜 | Forestry | D | S | minor output: 16% Wheat; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +16 more |
+| Secluded 📜 | Forestry | D | S | minor output: ★ 6% Quartz; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +15 more |
+| Hermitic 📜 | Forestry | D | S | minor output: ★ 6% Quartz; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +14 more |
+| Common 📜 | Forestry | F | S | no useful output; leads to Americium, Cosmic Neutronium, Ender Shard, Essentia (MagicBees), Europium, Indium +35 more |
+| Cultivated 📜 | Forestry | F | S | no useful output; trait: shortest lifespan (fast crossing princesses); leads to Americium, Cosmic Neutronium, Ender Shard, Essentia (MagicBees), Europium, Indium +35 more |
+| Noble 📜 | Forestry | F | S | no useful output; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +22 more |
+| Majestic 📜 | Forestry | F | S | no useful output; trait: fertility 4; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +21 more |
+| Frugal 📜 | Forestry | F | S | no useful output; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +19 more |
 
-## B tier (59 bees)
+## B tier (54 bees)
 
 | Bee | Mod | Product | Parent | Why |
 |---|---|---|---|---|
-| Diamond 📜 | GT | B | A | diamond ore; leads to Americium, Cosmic Neutronium, Indium, Infinity, Infinity Catalyst, Iridium +10 more |
 | Emerald 📜 | GT | B | B | emerald ore; leads to Cosmic Neutronium, Infinity, Infinity Catalyst, Naquadria, Neutronium, Naquadah +1 more |
 | Desh | GT | B | B | space-ore purified crushed; leads to Cosmic Neutronium, Infinity, Infinity Catalyst, Trinium |
 | Ledox | GT | B | B | space-ore purified crushed; leads to Cosmic Neutronium, Infinity, Infinity Catalyst, Trinium |
@@ -118,10 +123,11 @@ the bee's climate.
 | Ur Ghast 📜 | GT | B | D | Twilight boss drops without the boss; leads to Xenon |
 | Neodymium | GT | B | D | rare earth dusts; leads to Europium |
 | Snow Queen 📜 | GT | B | D | Twilight boss drops without the boss; leads to Xenon |
+| Draconic 📜 | MagicBees | B | D | dragon dust (dragon egg); leads to Drake, Wither |
 | Energy 📜 | GT | B | D | energium + redstone; leads to Lapotron, Pyrotheum |
-| Draconic 📜 | MagicBees | B | D | dragon dust (dragon egg); leads to Wither |
+| Empowering 📜 | MagicBees | B | D | node power; leads to Drake |
+| Shadow Metal | GT | B | D | shadow metal dusts; leads to Drake |
 | Mithril | GT | B | D | space-ore purified crushed |
-| Empowering 📜 | MagicBees | B | D | node power |
 | Mysterious Crystal | GT | B | D | mysterious crystal dust |
 | Silver 📜 | GT | B | D | silver (electrum at HV) |
 | Black Plutonium | GT | B | F | space-ore purified crushed |
@@ -143,35 +149,30 @@ the bee's climate.
 | Phosphorus | GT | B | F | 70% tricalcium phosphate + phosphorus |
 | Quantium | GT | B | F | space-ore purified crushed |
 | Quicksilver | GT | B | F | quicksilver nuggets |
-| Shadow Metal | GT | B | F | shadow metal dusts |
 | Sulfur | GT | B | F | 70% sulfur + pyrite/firestone ore |
 | Unknown Liquid | GT | B | F | unknown water (bio) |
 | Vibrant Alloy 📜 | GT | B | F | vibrant alloy dust |
-| Coal 📜 | GT | C | A | coal / lignite; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +8 more |
-| Arcane 📜 | MagicBees | C | A | enchanted drops (aromatic lumps); leads to Ender Shard, Europium, Infinity, Infinity Catalyst, Nether Shard, Salis Mundus +12 more |
+| Arcane 📜 | MagicBees | C | A | enchanted drops (aromatic lumps); leads to Ender Shard, Essentia (MagicBees), Europium, Infinity, Infinity Catalyst, Nether Shard +12 more |
 | Manganese 📜 | GT | C | A | ore-line metal; leads to Cosmic Neutronium, Indium, Infinity, Infinity Catalyst, Iridium, Naquadria +5 more |
-| Peat 📜 | GT | D | A | minor output: 27% Lignite, ★ 15% Peat, ★ 5% Mulch; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +8 more |
-| Rural 📜 | Forestry | D | A | minor output: 16% Wheat; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +8 more |
-| Supernatural 📜 | MagicBees | D | A | minor output: ★ 8% Unusual Pollen; leads to Ender Shard, Europium, Infinity, Infinity Catalyst, Nether Shard, Salis Mundus +12 more |
+| Supernatural 📜 | MagicBees | D | A | minor output: ★ 8% Unusual Pollen; leads to Ender Shard, Essentia (MagicBees), Europium, Infinity, Infinity Catalyst, Nether Shard +12 more |
 | Heroic 📜 | Forestry | D | A | minor output: 20% Cocoa Beans; leads to Cosmic Neutronium, Indium, Infinity, Infinity Catalyst, Iridium, Naquadria +5 more |
 | Machinist | GT | D | A | minor output: 2% Royal Jelly (Forestry royalJelly), 2% Pollen (Forestry pollen), 1% ; trait: speed donor (fastest-production template) |
-| Eldritch 📜 | MagicBees | F | A | no useful output; leads to Ender Shard, Europium, Infinity, Infinity Catalyst, Nether Shard, Salis Mundus +12 more |
-| Charmed 📜 | MagicBees | F | A | no useful output; leads to Ender Shard, Europium, Infinity, Infinity Catalyst, Nether Shard, Salis Mundus +12 more |
-| Enchanted 📜 | MagicBees | F | A | no useful output; leads to Ender Shard, Europium, Infinity, Infinity Catalyst, Nether Shard, Salis Mundus +12 more |
-| Esoteric 📜 | MagicBees | F | A | no useful output; leads to Ender Shard, Europium, Infinity, Infinity Catalyst, Nether Shard, Salis Mundus +12 more |
-| Ethereal 📜 | MagicBees | F | A | no useful output; leads to Ender Shard, Europium, Infinity, Infinity Catalyst, Nether Shard, Salis Mundus +12 more |
-| Mysterious 📜 | MagicBees | F | A | no useful output; leads to Ender Shard, Europium, Infinity, Infinity Catalyst, Nether Shard, Salis Mundus +12 more |
-| Frugal 📜 | Forestry | F | A | no useful output; leads to Americium, Cosmic Neutronium, Europium, Infinity, Infinity Catalyst, Lutetium +7 more |
+| Eldritch 📜 | MagicBees | F | A | no useful output; leads to Ender Shard, Essentia (MagicBees), Europium, Infinity, Infinity Catalyst, Nether Shard +12 more |
+| Charmed 📜 | MagicBees | F | A | no useful output; leads to Ender Shard, Essentia (MagicBees), Europium, Infinity, Infinity Catalyst, Nether Shard +12 more |
+| Enchanted 📜 | MagicBees | F | A | no useful output; leads to Ender Shard, Essentia (MagicBees), Europium, Infinity, Infinity Catalyst, Nether Shard +12 more |
+| Esoteric 📜 | MagicBees | F | A | no useful output; leads to Ender Shard, Essentia (MagicBees), Europium, Infinity, Infinity Catalyst, Nether Shard +12 more |
+| Ethereal 📜 | MagicBees | F | A | no useful output; leads to Ender Shard, Essentia (MagicBees), Europium, Infinity, Infinity Catalyst, Nether Shard +12 more |
+| Mysterious 📜 | MagicBees | F | A | no useful output; leads to Ender Shard, Essentia (MagicBees), Europium, Infinity, Infinity Catalyst, Nether Shard +12 more |
 
-## C tier (131 bees)
+## C tier (129 bees)
 
 | Bee | Mod | Product | Parent | Why |
 |---|---|---|---|---|
-| Austere 📜 | Forestry | C | B | 45% gunpowder; leads to Europium, Infinity, Infinity Catalyst, Salis Mundus, Xenon, Drake +3 more |
 | Ignis 📜 | MagicBees | C | B | aspect propolis; leads to Europium, Infinity, Infinity Catalyst, Salis Mundus, Xenon, Drake +2 more |
 | Edenic 📜 | Forestry | C | B | silk wisps (silky propolis); leads to Europium, Infinity, Infinity Catalyst, Salis Mundus, Xenon, Drake +2 more |
 | Exotic 📜 | Forestry | C | B | silk wisps (silky propolis); leads to Europium, Infinity, Infinity Catalyst, Salis Mundus, Xenon, Drake +2 more |
 | Lead 📜 | GT | C | B | ore-line metal; leads to Cosmic Neutronium, Indium, Infinity, Infinity Catalyst, Trinium, Sunnarium |
+| Olivine 📜 | GT | C | B | gem ore; leads to Cosmic Neutronium, Infinity, Infinity Catalyst, Naquadria, Neutronium, Naquadah +1 more |
 | Aqua 📜 | MagicBees | C | B | aspect propolis; leads to Europium, Infinity, Infinity Catalyst, Salis Mundus, Xenon, Thaumic Shards |
 | Mars | GT | C | B | planet stone dusts (space ores); leads to Cosmic Neutronium, Infinity, Infinity Catalyst, Trinium |
 | Moon | GT | C | B | planet stone dusts (space ores); leads to Cosmic Neutronium, Infinity, Infinity Catalyst, Trinium |
@@ -190,9 +191,11 @@ the bee's climate.
 | Barnarda | GT | C | C | planet stone dusts (space ores); leads to Cosmic Neutronium, Infinity, Infinity Catalyst |
 | BarnardaF | GT | C | C | planet stone dusts (space ores); leads to Cosmic Neutronium, Infinity, Infinity Catalyst |
 | MakeMake | GT | C | C | planet stone dusts (space ores); leads to Cosmic Neutronium, Infinity, Infinity Catalyst |
+| Chaotic 📜 | MagicBees | C | C | aspect propolis; leads to Essentia (MagicBees), Drake |
 | Arcane Shard | GT | C | C | end dust / endergoo; leads to Europium |
 | Dragon Essence | GT | C | C | dragon dust + nether star bits; leads to Europium |
 | Ectoplasma | GT | C | C | end dust / endergoo; leads to Europium |
+| Ordered 📜 | MagicBees | C | C | aspect propolis; leads to Essentia (MagicBees), Drake |
 | Fluorine | GT | C | C | noble gases; leads to Europium |
 | Hydrogen | GT | C | C | noble gases; leads to Europium |
 | Nitrogen | GT | C | C | noble gases; leads to Europium |
@@ -202,12 +205,12 @@ the bee's climate.
 | Argon | GT | C | D | noble gases; leads to Xenon |
 | Krypton | GT | C | D | noble gases; leads to Xenon |
 | Neon | GT | C | D | noble gases; leads to Xenon |
-| Chaotic 📜 | MagicBees | C | D | aspect propolis; leads to Drake, Essentia |
 | Gold 📜 | GT | C | D | ore-line metal; leads to Sunnarium |
-| Ordered 📜 | MagicBees | C | D | aspect propolis; leads to Drake, Essentia |
+| Withering 📜 | MagicBees | C | D | wither skull chips; leads to Drake, Wither |
 | Glowstone 📜 | GT | C | D | glowstone dust; leads to Sunnarium |
 | Io | GT | C | D | planet stone dusts (space ores) |
-| Withering 📜 | MagicBees | C | D | wither skull chips; leads to Wither |
+| Silicon | MagicBees | C | D | silicon dust |
+| Skystone | MagicBees | C | D | skystone |
 | Apatite 📜 | GT | C | D | gem ore |
 | Coolant | GT | C | D | coolant drop |
 | Energetic Alloy 📜 | GT | C | D | EnderIO/alloy dusts |
@@ -215,10 +218,7 @@ the bee's climate.
 | Haume | GT | C | D | planet stone dusts (space ores) |
 | Red Alloy 📜 | GT | C | D | EnderIO/alloy dusts |
 | Redstone Alloy 📜 | GT | C | D | EnderIO/alloy dusts |
-| Silicon | MagicBees | C | D | silicon dust |
-| Skystone | MagicBees | C | D | skystone |
 | Venus | GT | C | D | planet stone dusts (space ores) |
-| Lapis | ExtraBees | C | F | lapis lazuli; shares its name with GT Lapis, which gets the parent credit |
 | Abyssal | ExtraBees | C | F | obsidian dust |
 | Aer 📜 | MagicBees | C | F | aspect propolis |
 | Amber | GT | C | F | gem ore |
@@ -231,7 +231,6 @@ the bee's climate.
 | Caelestis | GT | C | F | lapis caelestis |
 | Centauri | GT | C | F | planet stone dusts (space ores) |
 | Ceres | GT | C | F | planet stone dusts (space ores) |
-| Certus 📜 | GT | C | F | gem ore |
 | Conductive Iron | GT | C | F | EnderIO/alloy dusts |
 | Cryolite | GT | C | F | ore-line metal |
 | Cyan | Gendustry | C | F | dye drops |
@@ -248,6 +247,7 @@ the bee's climate.
 | Glowering | ExtraBees | C | F | glowstone dust |
 | Gray | Gendustry | C | F | dye drops |
 | Green | Gendustry | C | F | dye drops |
+| Lapis | ExtraBees | C | F | lapis lazuli |
 | Leporine | Forestry | C | F | silk wisps (silky propolis) |
 | Light Blue | Gendustry | C | F | dye drops |
 | Light Gray | Gendustry | C | F | dye drops |
@@ -255,7 +255,6 @@ the bee's climate.
 | Magenta 📜 | Gendustry | C | F | dye drops |
 | Mercury | GT | C | F | planet stone dusts (space ores) |
 | Miranda | GT | C | F | planet stone dusts (space ores) |
-| Olivine 📜 | GT | C | F | gem ore |
 | Orange | Gendustry | C | F | dye drops |
 | Phobos | GT | C | F | planet stone dusts (space ores) |
 | Pink 📜 | Gendustry | C | F | dye drops |
@@ -299,45 +298,41 @@ the bee's climate.
 | Desolate 📜 | ExtraBees | F | B | no useful output; leads to Americium, Cosmic Neutronium, Infinity, Infinity Catalyst, Lutetium, Neutronium |
 | Blooming 📜 | ExtraBees | F | B | no useful output; trait: fastest pollination |
 
-## D tier (165 bees)
+## D tier (162 bees)
 
 | Bee | Mod | Product | Parent | Why |
 |---|---|---|---|---|
-| Wintry | Forestry | D | C | minor output: 12% Snowball, 6% Crystalline Pollen Cluster; trait: base species (hive), in most trees but never the bottleneck; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +35 more |
+| Wintry | Forestry | D | C | minor output: 12% Snowball, 6% Crystalline Pollen Cluster; trait: base species (hive), in most trees but never the bottleneck; leads to Americium, Cosmic Neutronium, Ender Shard, Essentia (MagicBees), Europium, Indium +35 more |
+| Monastic 📜 | Forestry | D | C | minor output: 24% Wheat, ★ 3% Quartz; trait: base species (hive), in most trees but never the bottleneck; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +15 more |
 | Steadfast | Forestry | D | C | minor output: 10% Cocoa Beans; trait: base species (hive), in most trees but never the bottleneck; leads to Cosmic Neutronium, Indium, Infinity, Infinity Catalyst, Iridium, Naquadria +5 more |
 | Valiant | Forestry | D | C | minor output: 15% Cocoa Beans, ★ 15% Sugar; trait: base species (hive), in most trees but never the bottleneck; leads to Cosmic Neutronium, Indium, Infinity, Infinity Catalyst, Iridium, Naquadria +5 more |
-| Monastic 📜 | Forestry | D | C | minor output: 24% Wheat, ★ 3% Quartz; trait: base species (hive), in most trees but never the bottleneck; leads to Americium, Cosmic Neutronium, Infinity, Infinity Catalyst, Lutetium, Naquadria +6 more |
-| Ender | Forestry | D | C | minor output: 30% Pulsating Propolis; trait: base species (hive), in most trees but never the bottleneck; leads to Ender Shard, Europium, Xenon |
+| Ender | Forestry | D | C | minor output: 30% Pulsating Propolis; trait: base species (hive), in most trees but never the bottleneck; leads to Cosmic Neutronium, Ender Shard, Europium, Infinity, Infinity Catalyst, Naquadria +4 more |
 | Embittered | ExtraBees | D | C | minor output: 35% Phosphor; leads to Lapotron, Pyrotheum |
 | Furious 📜 | ExtraBees | D | C | minor output: 35% Phosphor; leads to Lapotron, Pyrotheum |
 | Volcanic 📜 | ExtraBees | D | C | minor output: 35% Phosphor, ★ 10% Blaze Powder; leads to Lapotron, Pyrotheum |
 | Ash 📜 | GT | D | C | minor output: ★ 7.5% Dark Ash Dust, ★ 7.5% Ash Dust; trait: large territory |
 | Spidery 📜 | MagicBees | D | C | minor output: 8% String, 2.6% Propolis, ★ 8% Spider Eye; trait: large territory |
-| Secluded 📜 | Forestry | D | D | minor output: ★ 6% Quartz; leads to Refined |
-| Abandoned 📜 | MagicBees | D | D | minor output: 12% Pulsating Propolis; leads to Wither |
-| Nameless 📜 | MagicBees | D | D | minor output: 9.5% Pulsating Propolis; leads to Wither |
-| Oblivion | MagicBees | D | D | minor output: 7% Pulsating Propolis; leads to Wither |
+| Abandoned 📜 | MagicBees | D | D | minor output: 12% Pulsating Propolis; leads to Drake, Wither |
+| Nameless 📜 | MagicBees | D | D | minor output: 9.5% Pulsating Propolis; leads to Drake, Wither |
+| Oblivion | MagicBees | D | D | minor output: 7% Pulsating Propolis; leads to Drake, Wither |
+| Ferrous | MagicBees | D | D | minor output: ★ 18% Nuggets; leads to Drake |
+| Rejuvenating 📜 | MagicBees | D | D | minor output: 1.8% Intellect Drop; leads to Drake |
+| Vis 📜 | MagicBees | D | D | minor output: 1% Intellect Drop; leads to Drake |
+| Flux | MagicBees | D | D | minor output: 21.3% Crafting Resource, 1.8% Intellect Drop; leads to Drake |
+| Mutable | MagicBees | D | D | minor output: 1.5% Unstable Propolis; leads to Drake |
+| Transmuting | MagicBees | D | D | minor output: 7% Phosphor, 4.5% Unstable Propolis, 4% Silky Propolis; leads to Drake |
+| Void | MagicBees | D | D | minor output: ★ 15.5% Nugget Metal; leads to Drake |
 | Essentia | GT | D | D | minor output: 20% Skull Chip; leads to Drake |
 | Oily 📜 | ExtraBees | D | D | minor output: ★ 3% Oil Propolis; leads to Refined |
 | Thauminite | GT | D | D | minor output: 16% Order Propolis, 12% Redstone, ★ 2.5% Resource (ThaumicBases resour; leads to Drake |
-| Ferrous | MagicBees | D | D | minor output: ★ 18% Nuggets |
-| Hermitic 📜 | Forestry | D | D | minor output: ★ 6% Quartz |
-| Phantasmal 📜 | Forestry | D | D | minor output: 40% Pulsating Propolis |
-| Rejuvenating 📜 | MagicBees | D | D | minor output: 1.8% Intellect Drop |
-| Spectral 📜 | Forestry | D | D | minor output: 50% Pulsating Propolis |
-| Vis 📜 | MagicBees | D | D | minor output: 1% Intellect Drop |
-| Absolute | ExtraBees | D | D | minor output: 8% Snowball, 4% Crystalline Pollen Cluster |
 | Earthen 📜 | MagicBees | D | D | minor output: 15% Clay Ball |
-| Flux | MagicBees | D | D | minor output: 21.3% Crafting Resource, 1.8% Intellect Drop |
+| Phantasmal 📜 | Forestry | D | D | minor output: 40% Pulsating Propolis |
+| Spectral 📜 | Forestry | D | D | minor output: 50% Pulsating Propolis |
+| Absolute | ExtraBees | D | D | minor output: 8% Snowball, 4% Crystalline Pollen Cluster |
+| Certus | MagicBees | D | D | minor output: ★ 8% crystal Certus Quartz |
 | Glacial | Forestry | D | D | minor output: 40% Ice Shard, 8% Snowball, 4% Crystalline Pollen Cluster |
 | Icy | Forestry | D | D | minor output: 20% Ice Shard, 8% Snowball, 4% Crystalline Pollen Cluster |
-| Mutable | MagicBees | D | D | minor output: 1.5% Unstable Propolis |
 | Ocean 📜 | ExtraBees | D | D | minor output: 30% Water Propolis |
-| Transmuting | MagicBees | D | D | minor output: 7% Phosphor, 4.5% Unstable Propolis, 4% Silky Propolis |
-| Void | MagicBees | D | D | minor output: ★ 15.5% Nugget Metal |
-| Ruby | ExtraBees | D | F | minor output: ★ 3% Ruby Shard; shares its name with GT Ruby, which gets the parent credit |
-| Diamond | ExtraBees | D | F | minor output: ★ 1% Diamond Shard; shares its name with GT Diamond, which gets the parent credit |
-| Emerald | ExtraBees | D | F | minor output: ★ 4% Emerald Shard; shares its name with GT Emerald, which gets the parent credit |
 | Abnormal | ExtraBees | D | F | minor output: 7.5% Quartz |
 | Acidic | ExtraBees | D | F | minor output: 16% Silky Propolis, ★ 12% Sulfur Dust |
 | Agrarian 📜 | Forestry | D | F | minor output: 28% Wheat |
@@ -365,7 +360,6 @@ the bee's climate.
 | Caffeinated | ExtraBees | D | F | minor output: 24% Wheat, ★ 6% Item Cofee Powder |
 | Catty | MagicBees | D | F | minor output: 5% Propolis, ★ 24% Fish |
 | Caustic | ExtraBees | D | F | minor output: 20% Silky Propolis, ★ 2.25% Sulfur Dust |
-| Certus | MagicBees | D | F | minor output: ★ 8% crystal Certus Quartz |
 | Chad | ExtraBees | D | F | minor output: 1x Cake, ★ 50% Pollen Fertile |
 | Cobalt | MagicBees | D | F | minor output: ★ 18% Cobalt Nugget |
 | Corroded | ExtraBees | D | F | minor output: ★ 6% Copper Dust |
@@ -378,10 +372,12 @@ the bee's climate.
 | Decomposing | ExtraBees | D | F | minor output: ★ 8% Fertilizer Bio |
 | Derpious | Gendustry | D | F | minor output: 15% Propolis |
 | Diamandi | MagicBees | D | F | minor output: ★ 6% Nuggets |
+| Diamond | ExtraBees | D | F | minor output: ★ 1% Diamond Shard |
 | Doctoral | MagicBees | D | F | minor output: 1.32% Phased Pollen, ★ 7.8% Jelly Baby |
 | Dreaming | MagicBees | D | F | minor output: 9.6% Ink Sac |
 | Ebony | ExtraBees | D | F | minor output: ★ 25% Black Drop (dye) |
 | Ecstatic | ExtraBees | D | F | minor output: 20% Redstone, ★ 6% Redstone |
+| Emerald | ExtraBees | D | F | minor output: ★ 4% Emerald Shard |
 | Energetic | ExtraBees | D | F | minor output: 12% Redstone |
 | Esmeraldi | MagicBees | D | F | minor output: ★ 4% Nuggets |
 | Excited 📜 | ExtraBees | D | F | minor output: 10% Redstone |
@@ -426,6 +422,7 @@ the bee's climate.
 | Resinous 📜 | ExtraBees | D | F | minor output: ★ 7.5% Sticky Resin |
 | Ripening | ExtraBees | D | F | minor output: 10% Sugar |
 | River | ExtraBees | D | F | minor output: 30% Water Propolis, ★ 16% Clay Ball |
+| Ruby | ExtraBees | D | F | minor output: ★ 3% Ruby Shard |
 | Rusty | ExtraBees | D | F | minor output: ★ 5% Iron Dust |
 | Saffron | ExtraBees | D | F | minor output: ★ 25% Yellow Drop (dye) |
 | Sandwich 📜 | GT | D | F | minor output: ★ 5% Sliced Cucumber, ★ 5% Sliced Onion, ★ 5% Sliced Tomato, ★ 5% Slic |
@@ -461,25 +458,24 @@ the bee's climate.
 | Walrus | GT | D | F | minor output: 1x Walrus (AE2FluidCraft walrus) |
 | Wispy | MagicBees | D | F | minor output: 17.6% Silky Propolis, ★ 4% Crafting Resource |
 | Yellorium | ExtraBees | D | F | minor output: ★ 0.5% Yellorium Dust |
-| Forest 📜 | Forestry | F | C | no useful output; trait: base species (hive), in most trees but never the bottleneck; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +35 more |
+| Forest 📜 | Forestry | F | C | no useful output; trait: base species (hive), in most trees but never the bottleneck; leads to Americium, Cosmic Neutronium, Ender Shard, Essentia (MagicBees), Europium, Indium +35 more |
 | Modest | Forestry | F | C | no useful output; trait: base species (hive), in most trees but never the bottleneck; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +19 more |
-| Rocky | ExtraBees | F | C | no useful output; trait: base species (hive), in most trees but never the bottleneck; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +15 more |
-| Meadows 📜 | Forestry | F | C | no useful output; trait: base species (hive), in most trees but never the bottleneck; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +8 more |
-| Unusual | MagicBees | F | C | no useful output; trait: base species (hive), in most trees but never the bottleneck; leads to Ender Shard, Europium, Infinity, Infinity Catalyst, Nether Shard, Salis Mundus +12 more |
+| Meadows 📜 | Forestry | F | C | no useful output; trait: base species (hive), in most trees but never the bottleneck; leads to Americium, Cosmic Neutronium, Ender Shard, Europium, Indium, Infinity +16 more |
+| Unusual | MagicBees | F | C | no useful output; trait: base species (hive), in most trees but never the bottleneck; leads to Ender Shard, Essentia (MagicBees), Europium, Infinity, Infinity Catalyst, Nether Shard +12 more |
 | D-O-B 📜 | GT | F | C | no useful output; leads to Infinity, Infinity Catalyst |
 | Marshy | Forestry | F | C | no useful output; leads to Oil |
 
-## F tier (21 bees)
+## F tier (25 bees)
 
 | Bee | Mod | Product | Parent | Why |
 |---|---|---|---|---|
-| Infernal | MagicBees | F | D | no useful output; leads to Wither |
+| Infernal | MagicBees | F | D | no useful output; leads to Drake, Wither |
+| Hateful 📜 | MagicBees | F | D | no useful output; leads to Drake, Wither |
+| Spiteful 📜 | MagicBees | F | D | no useful output; leads to Drake, Wither |
+| Attuned | MagicBees | F | D | no useful output; leads to Drake |
 | Ancient 📜 | ExtraBees | F | D | no useful output; leads to Refined |
 | Distilled 📜 | ExtraBees | F | D | no useful output; leads to Refined |
-| Hateful 📜 | MagicBees | F | D | no useful output; leads to Wither |
 | Primeval 📜 | ExtraBees | F | D | no useful output; leads to Refined |
-| Spiteful 📜 | MagicBees | F | D | no useful output; leads to Wither |
-| Attuned | MagicBees | F | D | no useful output |
 | Celebratory 📜 | ExtraBees | F | F | no useful output |
 | Damp | ExtraBees | F | F | no useful output |
 | Growing 📜 | ExtraBees | F | F | no useful output |
@@ -489,9 +485,13 @@ the bee's climate.
 | Nuclear | ExtraBees | F | F | no useful output |
 | Prehistoric | ExtraBees | F | F | no useful output |
 | Relic | ExtraBees | F | F | no useful output |
+| Resilient | ExtraBees | F | F | no useful output |
+| Robust | ExtraBees | F | F | no useful output |
+| Rocky | ExtraBees | F | F | no useful output |
 | Rooted | MagicBees | F | F | no useful output |
 | Sodden | ExtraBees | F | F | no useful output |
 | Sorcerous | MagicBees | F | F | no useful output |
 | Thriving 📜 | ExtraBees | F | F | no useful output |
+| Tolerant | ExtraBees | F | F | no useful output |
 | Unstable | ExtraBees | F | F | no useful output |
 

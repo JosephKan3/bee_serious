@@ -71,7 +71,7 @@ g(4, "30% infused order shard", "Order", mod="GT")
 g(4, "30% infused entropy shard", "Chaos", mod="GT")
 g(4, "nether star dust + wither skull chips", "Wither")
 g(4, "draconium + awakened draconium ore", "Drake")
-g(4, "liquid essentia via Apimancer's Drainer", "Essentia", mod="MagicBees")
+g(5, "liquid essentia via Apimancer's Drainer: any aspect on tap", "Essentia", mod="MagicBees")
 g(4, "the best oil-propolis bee in an alveary; some diesel", "Refined")
 g(4, "2.1x salt + rock salt + saltpeter + borax", "Salt", mod="GT")
 # 3: useful resource or progression item
@@ -167,58 +167,13 @@ TRAIT = {
 }
 
 # ------------------------------------------------------------- the graph
-STEP, LEAF = 1, 1
-CCOST = {"dimension": 10000, "foundation": 1000, "biome": 500, "climate": 300, "time": 100, "unknown": 300}
-
-
-def ccls(s):
-    s = s.lower()
-    for k, w in (("dimension", "dimension"), ("foundation", "foundation"), ("biome", "biome")):
-        if w in s:
-            return k
-    if "temperature" in s or "humidity" in s:
-        return "climate"
-    if any(w in s for w in ("during", "between", "night", "moon")):
-        return "time"
-    return "unknown"
-
-
-raw = open(os.path.join(REPO, "legacy", "bee_mutations.dat"), encoding="utf-8").read()
-by_result = collections.defaultdict(list)
-asparent, produced = set(), set()
-for cond, res, a2, a1, ch in re.findall(
-        r'\{specialConditions=\{([^}]*)\},result="([^"]+)",allele2="([^"]+)",allele1="([^"]+)",chance=([\d.]+)\}', raw):
-    conds = re.findall(r'"([^"]*)"', cond)
-    by_result[res].append((a1, a2, float(ch), sum(CCOST[ccls(c)] for c in conds)))
-    asparent |= {a1, a2}
-    produced.add(res)
-leaves = asparent - produced
-cost, recipe = {s: 0 for s in leaves}, {}
-changed = True
-while changed:
-    changed = False
-    for res, rs in by_result.items():
-        if res in leaves:
-            continue
-        for a1, a2, ch, cc in rs:
-            if a1 in cost and a2 in cost:
-                c = STEP + cc + cost[a1] + cost[a2] - ch * 1e-4
-                if res not in cost or c < cost[res] - 1e-9:
-                    cost[res], recipe[res] = c, (a1, a2)
-                    changed = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bee_graph import cost, lbl, leaves, tree_species  # noqa: E402
 
 
 def tree(target):
     """every species in target's cheapest breeding tree (parents, leaves), not target"""
-    seen, st = set(), [target]
-    while st:
-        x = st.pop()
-        if x in seen:
-            continue
-        seen.add(x)
-        st.extend(recipe.get(x, ()))
-    seen.discard(target)
-    return seen
+    return tree_species(target) - {target}
 
 
 # --------------------------------------------------------- the species list
@@ -260,14 +215,11 @@ def product(name, mod, yields, other):
 
 
 prod = {(n, m): product(n, m, y, o) for n, m, y, o in rows}
-# parenthood: per species NAME (the mutation graph merges same-named bees)
+# parenthood: per species (name, mod); the graph keeps same-named bees from two mods apart
 pscore = collections.Counter()
 why = collections.defaultdict(list)
 W = {3: 1, 4: 3, 5: 8}
-targets = {}
-for (n, m), (gr, _) in prod.items():
-    if gr >= 3:
-        targets[n] = max(targets.get(n, 0), gr)
+targets = {sp: gr for sp, (gr, _) in prod.items() if gr >= 3}
 for t, gr in targets.items():
     if t not in cost:
         continue
@@ -281,19 +233,13 @@ def bucket(v):
     return 0 if v == 0 else 1 if v < 10 else 2 if v < 30 else 3 if v < 80 else 4 if v < 150 else 5
 
 
-# the mutation list only has names: when two mods share one, the parent credit goes to one of them
-MODPREF = ["GT", "GT++", "Forestry", "MagicBees", "ExtraBees", "Gendustry", "Computronics"]
-owner = {}
-for n, m, _, _ in rows:
-    if n not in owner or MODPREF.index(m) < MODPREF.index(owner[n]):
-        owner[n] = m
 out = []
 for n, m, y, o in rows:
     pg, pnote = prod[(n, m)]
-    par = bucket(pscore.get(n, 0)) if owner[n] == m else 0
+    raw = pscore.get((n, m), 0)
+    par = bucket(raw)
     tnote = ""
-    snote = "" if owner[n] == m or not pscore.get(n) else "shares its name with {} {}, which gets the parent credit".format(owner[n], n)
-    if n in leaves and par > 2:
+    if (n, m) in leaves and par > 2:
         # in nearly every tree, but free from hives: never a bottleneck
         par, tnote = 2, "base species (hive), in most trees but never the bottleneck"
     if n in TRAIT:
@@ -302,9 +248,9 @@ for n, m, y, o in rows:
         tnote = "; ".join(x for x in (tnote, tn) if x)
     # Product leads: a parent-only bee tops out at A; S needs A+ in both
     overall = max(pg, par - 1) + (1 if pg >= 4 and par >= 4 else 0)
-    out.append(dict(name=n, mod=m, prod=pg, par=par, overall=min(5, overall), pnote=pnote, tnote=tnote, snote=snote,
-                    leads=[] if owner[n] != m else sorted(set(why.get(n, [])), key=lambda t: (-targets[t], t)), raw=pscore.get(n, 0),
-                    quest=in_quest(n, m), yields=y, other=o))
+    leads = [lbl(t) for t in sorted(set(why.get((n, m), [])), key=lambda t: (-targets[t], t))]
+    out.append(dict(name=n, mod=m, prod=pg, par=par, overall=min(5, overall), pnote=pnote, tnote=tnote,
+                    leads=leads, raw=raw, quest=in_quest(n, m), yields=y, other=o))
 
 TIER = {5: "S", 4: "A", 3: "B", 2: "C", 1: "D", 0: "F"}
 L = []
@@ -320,8 +266,8 @@ A("- **Parent**: how much it matters for breeding *other* valuable bees. Compute
 A("  Product grade of B or better is planned from the 18 base species with the repo's breeding planner")
 A("  (cheapest tree; special conditions cost more than extra steps), and each bee in that tree earns")
 A("  points (1 / 3 / 8 for a B / A / S target). Trait donors (Machinist speed, Majestic fertility, ...) get")
-A("  a floor for their genes. The mutation list only has names, so when two mods have a bee of the same")
-A("  name the parent credit goes to one (GT first, then GT++, Forestry, MagicBees, ExtraBees).")
+A("  a floor for their genes. Bees that share a name across two mods (Ruby, Lapis, Essentia, ...) are")
+A("  kept apart: each mutation is assigned to the mod whose source defines it (`tools/bee_graph.py`).")
 A("")
 A("**Overall** = Product, or Parent one tier lower if that is higher (a bee you only breed *through* tops")
 A("out at A); one tier up when both are A or better. Base hive species are capped at C Parent: they sit in")
@@ -352,8 +298,6 @@ for tv in (5, 4, 3, 2, 1, 0):
             bits.append("no useful output")
         if b["tnote"]:
             bits.append("trait: " + b["tnote"])
-        if b["snote"]:
-            bits.append(b["snote"])
         if b["leads"]:
             lead = ", ".join(b["leads"][:6]) + (" +{} more".format(len(b["leads"]) - 6) if len(b["leads"]) > 6 else "")
             bits.append("leads to " + lead)

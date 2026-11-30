@@ -5,6 +5,8 @@
 # Computronics from GitHub; gendustry's bee configs from the installed jar.
 #   bash tools/fetch_bee_sources.sh "$TMP/beesrc"
 #   python -I tools/bee_yields.py "$TMP/beesrc" > docs/bee_yields.md
+#   python -I tools/bee_tierlist.py > docs/bee_tierlist.md && python -I tools/bee_tierlist_export.py
+#   python -I tools/bee_requirements.py "$TMP/beesrc" > docs/bee_requirements.md
 set -e
 OUT=${1:?usage: fetch_bee_sources.sh <outdir>}
 DESK="/c/Users/Joseph Kan/Desktop"
@@ -28,5 +30,14 @@ done
 for f in bees/BeeSpecies bees/BeeProductHelper main/utils/CraftingManager item/types/CombType item/types/ResourceType; do
   git -C "$DESK/MagicBees" show "2.9.4-GTNH:src/main/java/magicbees/$f.java" > "$OUT/mb/$(basename $f).java"
 done
+# flower alleles + branch templates, for tools/bee_requirements.py
+mkdir -p "$OUT/fl"
+gtf() { curl -sfL "https://raw.githubusercontent.com/GTNewHorizons/GT5-Unofficial/$GT_TAG/src/main/java/$1" -o "$OUT/fl/$(basename "$1")"; }
+gtf gregtech/loaders/misc/GTBranchDefinition.java
+gtf gregtech/loaders/misc/bees/GTFlowers.java
+gtf gtPlusPlus/xmod/forestry/bees/registry/GTPP_BranchDefinition.java
+git -C "$DESK/ForestryMC" show 4.10.17:src/main/java/forestry/apiculture/genetics/BeeBranchDefinition.java > "$OUT/fl/fo_branch.java"
+git -C "$DESK/Binnie" show 2.5.24:src/main/java/binnie/extrabees/genetics/ExtraBeeBranchDefinition.java > "$OUT/fl/eb_branch.java"
+git -C "$DESK/MagicBees" show 2.9.4-GTNH:src/main/java/magicbees/bees/BeeGenomeManager.java > "$OUT/fl/mb_genome.java"
 (cd "$OUT/gd" && unzip -o -q "$MODS/gendustry-1.9.4-GTNH.jar" 'assets/gendustry/config/*')
 echo "sources in $OUT"
