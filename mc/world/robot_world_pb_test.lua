@@ -1143,6 +1143,33 @@ do
     tostring(ctx.state.pbGrowSpecies))
   check("donorTraits maps the plan's perTrait per donor",
     table.concat(world.donorTraits(ctx, "Majestic", ctx.state.pb.traits), ",") == "lifespan")
+
+  -- PARALLEL: both donors fail; each apiary takes the donor with the fewest
+  -- other apiaries on it, at most 2 (config.donorApiaries) per donor
+  resetPen()
+  chest[4] = bee("drone", "Cultivated", "Cultivated", 9, { 2, 40 }, { 2, 40 })
+  chest[7] = bee("princess", "Cultivated", "Common", 1, { 4, 40 }, { 2, 40 })
+  chest[2] = bee("drone", "Majestic", "Majestic", 6, { 2, 40 }, { 2, 40 })
+  chest[8] = bee("princess", "Majestic", "Common", 1, { 2, 10 }, { 2, 40 })
+  world, ctx = newRun()
+  world.computePerfectTraits(ctx)
+  check("parallel: no claims -> the first failing donor (Cultivated)", ctx.state.pbDonorSpecies == "Cultivated",
+    tostring(ctx.state.pbDonorSpecies))
+  ctx.state.siteJobs = { siteA = { type = "imprint", species = "Cultivated" } }
+  world.computePerfectTraits(ctx)
+  check("parallel: Cultivated taken elsewhere -> this apiary breeds Majestic", ctx.state.pbDonorSpecies == "Majestic",
+    tostring(ctx.state.pbDonorSpecies))
+  ctx.state.siteJobs = { siteA = { species = "Cultivated" }, siteB = { species = "Cultivated" },
+                         siteC = { species = "Majestic" }, siteD = { species = "Majestic" } }
+  world.computePerfectTraits(ctx)
+  check("parallel: every failing donor has 2 apiaries -> none here (normal loop)", ctx.state.pbDonorSpecies == nil,
+    tostring(ctx.state.pbDonorSpecies))
+  ctx.state.siteJobs = nil
+  local trace2 = descendFromVisit3(ctx)
+  check("a loaded donor breed claims its apiary for the donor species",
+    ((ctx.state.siteJobs or {})[SITE.name or (SITE.x .. ":" .. SITE.z)] or {}).species == "Cultivated",
+    trace2[#trace2])
+  ctx.state.siteJobs = nil
   PLAN.perTrait = nil
 end
 

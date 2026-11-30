@@ -170,7 +170,10 @@ flowchart TB
   %% the traits it donates; until then pbDonor breeds it with the Rocky logic
   %% over species + those traits (sim: ~90-95% in ~17 rounds, no silent loss).
   %% Two apiaries (species | allele) add nothing. A donor's grow then pairs GG
-  %% parents first (GG x GG only breeds GG).
+  %% parents first (GG x GG only breeds GG). PARALLEL: each apiary takes the
+  %% failing donor with the fewest OTHER apiaries on it (the donor breed claims
+  %% its apiary for the donor species), at most config.donorApiaries (2) per
+  %% donor; with every failing donor at the cap the apiary runs p0 / p2.
   PB --> Enq3["enqueueBreedingJob() — load princess + ONE drone"]
   Enq3 --> Chk3{"perfectBeeBanked()?"}
   %% Chk3 "not yet" is a leaf (same pop logic): next tick redescends T11 -> T7 -> Visit3.

@@ -1184,12 +1184,22 @@ function M.computePerfectTraits(ctx)
   -- homozygous good on every trait it donates, it gets the X TRAITMAX BREED
   -- over species + those traits (the Rocky logic: ~90-95% in ~17 rounds).
   -- Applies to every donor and every trait the config puts in the traitmax.
+  -- PARALLEL: each apiary takes the failing donor with the fewest OTHER
+  -- apiaries already breeding it (claims), at most config.donorApiaries
+  -- (default 2, what tools/donor_sim.lua ran) per donor; past that the
+  -- apiary does the normal loop below.
   ctx.state.pbDonorSpecies, ctx.state.pbDonorTraits = nil, nil
+  local here, onIt = M._siteKey(ctx.state.currentSite), {}
+  for key, j in pairs(ctx.state.siteJobs or {}) do
+    if key ~= here and j.species then onIt[j.species] = (onIt[j.species] or 0) + 1 end
+  end
+  local cap, bestN = tonumber(w.config.donorApiaries) or 2, nil
   for _, sp in ipairs(donors) do
     local dt = M.donorTraits(ctx, sp, traits)
-    if #dt > 0 and not M.donorAllelesBanked(bees, sp, dt) and M.hasCarrierPrincess(bees, sp) then
-      ctx.state.pbDonorSpecies, ctx.state.pbDonorTraits = sp, dt
-      break
+    local n = onIt[sp] or 0
+    if #dt > 0 and n < cap and (bestN == nil or n < bestN)
+        and not M.donorAllelesBanked(bees, sp, dt) and M.hasCarrierPrincess(bees, sp) then
+      ctx.state.pbDonorSpecies, ctx.state.pbDonorTraits, bestN = sp, dt, n
     end
   end
   for _, sp in ipairs(donors) do
@@ -1256,6 +1266,7 @@ function M.donorBreedJob(ctx)
   local sp, dt = ctx.state.pbDonorSpecies, ctx.state.pbDonorTraits or {}
   local recs = (ctx.state.pb or {}).bees or beeRecords(ctx, pbTraits(ctx))
   local job = M._xTraitmaxJob(ctx, sp, recs, dt)
+  if job.type == "imprint" then job.donor = sp end
   if job.type == "imprint" then job.kind = "donor breed " .. sp .. " + " .. table.concat(dt, "/") .. " (" .. job.kind .. ")" end
   ctx.state.currentJob = job
   if job.type == "blocked" then return "donor breed " .. sp .. ": " .. tostring(job.need) .. " -- combine instead" end
@@ -1470,7 +1481,7 @@ local function enqueueQuality(ctx)
   end
   -- APIARY CLAIMS: a spread job claims its species, a perfect-bee job the
   -- perfect line ("@perfect"), until this apiary's offspring is harvested
-  claimSite(ctx, site, job.type, job.type == "imprint" and ctx.state.currentSpreadTarget or "@perfect")
+  claimSite(ctx, site, job.type, job.donor or (job.type == "imprint" and ctx.state.currentSpreadTarget) or "@perfect")
   local traits = pbTraits(ctx)
   local T, keys = nil, nil
   if w.breeding and #traits > 0 then T, keys = lineOf(ctx, beeRecords(ctx, traits), traits) end
