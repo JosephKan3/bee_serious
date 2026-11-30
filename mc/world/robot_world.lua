@@ -1175,16 +1175,91 @@ function M.computePerfectTraits(ctx)
     end
     return true
   end
+  -- DONOR ALLELES FIRST (user, 2026-11-30, tools/donor_sim.lua): a donor
+  -- counts as banked by species alone, but the combine needs the allele it
+  -- was chosen for. Species-only breeding (mutation hybrid -> pure) keeps
+  -- the species and silently drops a recessive donated allele (Machinist's
+  -- Fastest under Industrious' dominant Slower: ~36% of "banked" donors had
+  -- no Fastest left). Until a donor has a pure princess AND a pure drone
+  -- homozygous good on every trait it donates, it gets the X TRAITMAX BREED
+  -- over species + those traits (the Rocky logic: ~90-95% in ~17 rounds).
+  -- Applies to every donor and every trait the config puts in the traitmax.
+  ctx.state.pbDonorSpecies, ctx.state.pbDonorTraits = nil, nil
+  for _, sp in ipairs(donors) do
+    local dt = M.donorTraits(ctx, sp, traits)
+    if #dt > 0 and not M.donorAllelesBanked(bees, sp, dt) and M.hasCarrierPrincess(bees, sp) then
+      ctx.state.pbDonorSpecies, ctx.state.pbDonorTraits = sp, dt
+      break
+    end
+  end
   for _, sp in ipairs(donors) do
     local r = stock[sp]
-    if r and r.princesses >= 1 and r.drones >= 1 and r.drones <= minD and canGrow(sp) then
+    if not ctx.state.pbDonorSpecies and r and r.princesses >= 1 and r.drones >= 1 and r.drones <= minD
+        and canGrow(sp) then
       ctx.state.pbGrowSpecies = sp
       break
     end
   end
-  return string.format("pb: %d coverable trait(s), perfect %dP/%dD, line (one identical stack) %dP/%dD of %d/%d%s",
+  return string.format("pb: %d coverable trait(s), perfect %dP/%dD, line (one identical stack) %dP/%dD of %d/%d%s%s",
     #traits, p, d, lp, ld, minP, bankD,
+    ctx.state.pbDonorSpecies and string.format(", donor %s lacks banked %s", ctx.state.pbDonorSpecies,
+      table.concat(ctx.state.pbDonorTraits, "/")) or "",
     ctx.state.pbGrowSpecies and (", grow donor " .. ctx.state.pbGrowSpecies) or "")
+end
+
+-- the traits donor species `sp` supplies (traitmaxPlan.perTrait), limited to
+-- the coverable traits the loop works on
+function M.donorTraits(ctx, sp, traits)
+  local per = (ctx.state.traitmaxPlan or {}).perTrait or {}
+  local active, out = {}, {}
+  for _, t in ipairs(traits or {}) do active[t] = true end
+  for t, d in pairs(per) do if d == sp and active[t] then out[#out + 1] = t end end
+  table.sort(out)
+  return out
+end
+
+local function ggOn(r, dt)
+  for _, t in ipairs(dt) do
+    local g = r.genotype and r.genotype[t]
+    if not (g and g.active == "good" and g.inactive == "good") then return false end
+  end
+  return true
+end
+M._ggOn = ggOn
+
+-- a donor's bank carries what it donates: >= 1 pure princess and >= 1 pure
+-- drone (outside apiaries) homozygous good on every donated trait. A pure
+-- GG x pure GG grow then only ever breeds pure GG offspring.
+function M.donorAllelesBanked(bees, sp, dt)
+  local p, d = false, false
+  for _, r in ipairs(bees) do
+    if r.pure and r.species == sp and r.where ~= "apiary" and ggOn(r, dt) then
+      if r.role == "princess" then p = true elseif r.role == "drone" then d = true end
+    end
+  end
+  return p and d
+end
+
+-- any princess carrying sp (pure or hybrid): the donor breed has material
+function M.hasCarrierPrincess(bees, sp)
+  for _, r in ipairs(bees) do
+    if r.role == "princess" and r.where ~= "apiary" and (r.species == sp or (r.alleles or {})[sp]) then
+      return true
+    end
+  end
+  return false
+end
+
+-- pbDonor: the X traitmax breed on the donor over species + donated traits
+function M.donorBreedJob(ctx)
+  bump(ctx, "donorBreedJob")
+  local sp, dt = ctx.state.pbDonorSpecies, ctx.state.pbDonorTraits or {}
+  local recs = (ctx.state.pb or {}).bees or beeRecords(ctx, pbTraits(ctx))
+  local job = M._xTraitmaxJob(ctx, sp, recs, dt)
+  if job.type == "imprint" then job.kind = "donor breed " .. sp .. " + " .. table.concat(dt, "/") .. " (" .. job.kind .. ")" end
+  ctx.state.currentJob = job
+  if job.type == "blocked" then return "donor breed " .. sp .. ": " .. tostring(job.need) .. " -- combine instead" end
+  return "job = " .. job.kind
 end
 
 -- p2: the apiary's own unmated princess, else the best spendable princess
@@ -2576,6 +2651,21 @@ function M.enqueueBreedingJob(ctx)
         return r ~= nil and w_isPerfect(ctx, traits, r.genotype)
       end
       local plist, dlist = cen.cargoKeys[pKeyUsed] or {}, cen.cargoKeys[dKeyUsed] or {}
+      -- a DONOR's grow pairs parents homozygous good on what it donates
+      -- first (GG x GG only breeds GG: the donated allele can't drift out)
+      local dt = M.donorTraits(ctx, job.species, traits)
+      if #dt > 0 then
+        local function ggFirst(list)
+          local a, b = {}, {}
+          for _, e in ipairs(list) do
+            local r = bySlot[e.slot]
+            if r and ggOn(r, dt) then a[#a + 1] = e else b[#b + 1] = e end
+          end
+          for _, e in ipairs(b) do a[#a + 1] = e end
+          return a
+        end
+        plist, dlist = ggFirst(plist), ggFirst(dlist)
+      end
       local bp, bd
       for _, e in ipairs(plist) do if not tm(e) then bp = e; break end end
       if bp then

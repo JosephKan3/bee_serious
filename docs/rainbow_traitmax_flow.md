@@ -146,8 +146,11 @@ flowchart TB
   subgraph PB["buildPerfectBee() = runQualitySite selection (species ignored, coverable traits → GG)"]
     direction TB
     p1["traitList = coverable traits; census of every bee in cargo + storage (storage cache, no I/O)"]
-    p1 --> p0{"a donor with a pure pair but NO drone surplus (pure drones <= minD)?"}
-    p0 -->|yes| pbGrow["job = grow donor (pure × pure of its own species: the princess comes back pure)"]
+    p1 --> pD{"a donor whose pure bank lacks its DONATED alleles (no pure princess + pure drone GG on every trait it donates)?"}
+    pD -->|yes| pbDonor["job = DONOR BREED: X traitmax breed over species + the donor's donated traits (spare carrier princess, rescue with a pure donor drone)"]
+    pbDonor -->|"no spendable princess / drone"| p2
+    pD -->|no| p0{"a donor with a pure pair but NO drone surplus (pure drones <= minD)?"}
+    p0 -->|yes| pbGrow["job = grow donor (pure × pure of its own species, GG-on-donated parents first: the princess comes back pure)"]
     pbGrow --> pbFetch["fetch the grow pair (bank pair allowed for grow)"]
     p0 -->|no| p2["princess = apiary's own if still unmated, else best SPENDABLE princess by #traits fixed GG"]
     p2 --> p3["drone = BB.selectBestDrone(princess, SPENDABLE drones in cargo + storage) — endgame scoring once phenotypically perfect"]
@@ -156,6 +159,18 @@ flowchart TB
   %% keeps > minP pure princesses, a pure drone only while > minD. Hybrids always.
   %% The climb leaves each donor at exactly 1 pure princess, so the queens here are
   %% hybrids; the donors' alleles come in through their (surplus or hybrid) drones.
+  %% 2026-11-30 DONOR ALLELES FIRST (user: "that should apply to anything that's
+  %% being added to the traitmax ... any bee donating"; tools/donor_sim.lua,
+  %% docs/donor_sim_results.md). T7 banks a donor by SPECIES (1 pure princess),
+  %% but a mutation hybrid bred back to pure keeps the species and can drop a
+  %% recessive donated allele (Machinist's Fastest under Industrious' dominant
+  %% Slower): ~36% of species-banked Machinist donors held no Fastest. pD runs
+  %% first: every donor (plan.perTrait: speed, Rocky's environment traits, any
+  %% trait config adds) needs a pure princess AND a pure drone homozygous good on
+  %% the traits it donates; until then pbDonor breeds it with the Rocky logic
+  %% over species + those traits (sim: ~90-95% in ~17 rounds, no silent loss).
+  %% Two apiaries (species | allele) add nothing. A donor's grow then pairs GG
+  %% parents first (GG x GG only breeds GG).
   PB --> Enq3["enqueueBreedingJob() — load princess + ONE drone"]
   Enq3 --> Chk3{"perfectBeeBanked()?"}
   %% Chk3 "not yet" is a leaf (same pop logic): next tick redescends T11 -> T7 -> Visit3.

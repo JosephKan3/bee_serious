@@ -1108,5 +1108,43 @@ do
   ctx.state.siteJobs, ctx.state.pb, ctx.state.pbBlocked = nil, nil, nil
 end
 
+-- DONOR ALLELES FIRST (2026-11-30, tools/donor_sim.lua): a donor whose pure
+-- bank lost the allele it donates gets the X traitmax breed over species +
+-- its donated traits before the combine spends it
+do
+  PLAN.perTrait = { fertility = "Cultivated", lifespan = "Majestic" }
+  -- Cultivated's pure drones lost good fertility; a hybrid Cultivated/Common
+  -- princess still carries both Cultivated and good fertility
+  resetPen()
+  chest[4] = bee("drone", "Cultivated", "Cultivated", 9, { 2, 40 }, { 2, 40 })
+  chest[7] = bee("princess", "Cultivated", "Common", 1, { 4, 40 }, { 2, 40 })
+  local world, ctx = newRun()
+  local trace = descendFromVisit3(ctx)
+  for _, t in ipairs(trace) do print("   " .. t) end
+  local job = ctx.state.currentJob or {}
+  check("donor Cultivated (no pure GG-fertility drone) -> donor breed first",
+    ctx.state.pbDonorSpecies == "Cultivated" and job.type == "imprint"
+      and tostring(job.kind):find("donor breed Cultivated", 1, true) ~= nil, tostring(job.kind))
+  check("...over species + its donated trait only (fertility)",
+    table.concat(ctx.state.pbDonorTraits or {}, ",") == "fertility")
+  check("...the donor's only pure princess stays put: the hybrid carrier is bred",
+    job.princess and job.princess.species == "Cultivated" and not job.princess.pure,
+    job.princess and (job.princess.species .. tostring(job.princess.pure)) or "nil")
+  check("...and it is loaded (Enq3)", trace[#trace]:find("^Enq3: ") ~= nil, trace[#trace])
+
+  -- both donors' pure banks carry their alleles (Cultivated fertility GG,
+  -- Majestic lifespan GG): no donor breed, the normal loop runs
+  resetPen()
+  world, ctx = newRun()
+  world.computePerfectTraits(ctx)
+  check("donor banks carry their donated alleles -> no donor breed", ctx.state.pbDonorSpecies == nil,
+    tostring(ctx.state.pbDonorSpecies))
+  check("...and the drone-surplus grow still applies (Majestic 6 <= 8)", ctx.state.pbGrowSpecies == "Majestic",
+    tostring(ctx.state.pbGrowSpecies))
+  check("donorTraits maps the plan's perTrait per donor",
+    table.concat(world.donorTraits(ctx, "Majestic", ctx.state.pb.traits), ",") == "lifespan")
+  PLAN.perTrait = nil
+end
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)
