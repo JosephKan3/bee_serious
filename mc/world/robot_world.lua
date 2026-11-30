@@ -722,6 +722,13 @@ function M.buildSchedulerState(ctx)
     cen.summary, cen.convertible, target, cen.convertibleDrones)
   ctx.state.s1 = state
   ctx.state.climbPlan = plan
+  -- fertility-1 species among the plan's (s1_scheduler_core.buildDroneJob
+  -- breeds their drones from fertile carriers instead of a no-gain grow)
+  if state and M._fert1Map then
+    local ok, f1 = pcall(M._fert1Map, ctx, state.steps)
+    state.fert1 = ok and f1 or nil
+    if not ok then print("[s1] fertility-1 check failed: " .. tostring(f1)) end
+  end
   return string.format("scheduler state built for target '%s' (%d step(s))",
     tostring(target), #(state.steps or {}))
 end
@@ -1622,6 +1629,19 @@ local function fert1Species(ctx, recs, X)
   return any
 end
 M._fert1Species = fert1Species
+
+-- the fertility-1 species among a climb plan's steps (buildSchedulerState)
+function M._fert1Map(ctx, steps)
+  local recs = beeRecords(ctx, pbTraits(ctx))
+  local f1 = {}
+  for _, step in ipairs(steps or {}) do
+    for _, sp in ipairs({ step.result, step.princess, step.drone }) do
+      if sp and f1[sp] == nil then f1[sp] = fert1Species(ctx, recs, sp) or false end
+    end
+  end
+  for sp, v in pairs(f1) do if not v then f1[sp] = nil end end
+  return f1
+end
 
 -- X TRAITMAX BREED (user, 2026-11-29: "Rocky needs to be traitmaxxed /
 -- purified in one set of breeding rules"; tools/strategy_sim.lua scenario

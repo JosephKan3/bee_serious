@@ -121,9 +121,34 @@ function M.buildPrincessJob(state, X, A, B)
 end
 
 -- bdj: one job that raises X's pure DRONE count.
+-- richest surplus pure-princess species other than X (deterministic)
+local function spareDonor(state, X)
+  local donor, best = nil, 0
+  local minP = state.minPrincesses or 1
+  for _, sp in ipairs(sortedKeys(state.banks or {})) do
+    local extra = M.bankOf(state.banks, sp).purePrincesses - minP
+    if sp ~= X and extra > best then donor, best = sp, extra end
+  end
+  return donor
+end
+M._spareDonor = spareDonor
+
 function M.buildDroneJob(state, X, A, B)
   local h = M.bankOf(state.banks or {}, X)
   local haveV, haveW = M.hasCarrierPrincess(state, X), M.hasCarrierDrone(state, X)
+  -- FERTILITY-1 X (state.fert1, set by the world: every free pure X princess
+  -- has active fertility 1; 2026-11-30, Bobby's Noble): a pure x pure GROW
+  -- spends one drone and returns one, forever (Bobby: 6+ rounds of Noble
+  -- grows, pure drones stuck at 0-1). Breed the drones from FERTILE
+  -- carriers instead: fix (V x W, ~25% pure, fertile litters), and seed V
+  -- carrier princesses from a spare princess x a W:X drone to feed it.
+  if (state.fert1 or {})[X] then
+    if haveV and haveW then return { type = "fix", species = X } end
+    if haveW then
+      local donor = spareDonor(state, X)
+      if donor then return { type = "seedPrincess", species = X, princess = donor } end
+    end
+  end
   if h.purePrincesses >= 1 and h.pureDrones >= 1 then return { type = "grow", species = X } end
   if haveV and haveW then return { type = "fix", species = X } end
   if haveW and M.princessSurplus(state, X) then return { type = "growDrone", species = X } end

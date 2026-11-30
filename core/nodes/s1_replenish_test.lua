@@ -187,5 +187,26 @@ bob.banks.Forest.pureDrones = 16
 rep = S.replenishJob(bob)
 check("Bobby: no surplus Forest drone and no hybrid -> no seed", not (rep and rep.type == "seedPrincess"))
 
+-- 2026-11-30, Bobby: Noble has fertility 1; "grow Noble" (pure x pure)
+-- returned 1 drone per drone spent for 6+ rounds
+local nob = {
+  banks = { Noble = { purePrincesses = 1, pureDrones = 1 }, Common = { purePrincesses = 3, pureDrones = 38 },
+    Cultivated = { purePrincesses = 1, pureDrones = 22 } },
+  convertible = {}, convertibleDrones = { Noble = 34 },
+  steps = { { result = "Majestic", princess = "Noble", drone = "Cultivated" } },
+  target = "Majestic", minPrincesses = 1, minDrones = 16, fert1 = { Noble = true },
+}
+local j = S.buildDroneJob(nob, "Noble", "Common", "Cultivated")
+check("fertility-1 Noble: no grow; seed a Noble-carrier princess from the spare Common princess",
+  j and j.type == "seedPrincess" and j.species == "Noble" and j.princess == "Common",
+  j and (j.type .. ":" .. tostring(j.princess)) or "nil")
+nob.convertible = { Noble = 2 }
+j = S.buildDroneJob(nob, "Noble", "Common", "Cultivated")
+check("...with a V:Noble carrier princess: FIX (fertile litters, ~25% pure)", j and j.type == "fix" and j.species == "Noble")
+nob.fert1 = nil
+nob.convertible = {}
+j = S.buildDroneJob(nob, "Noble", "Common", "Cultivated")
+check("a fertile Noble still grows pure x pure", j and j.type == "grow")
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)
