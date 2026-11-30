@@ -36,6 +36,7 @@
 local M = {}
 local SC = require("mc.world.storage_cache")
 local PBC = require("core.nodes.pb_core")
+local S1C = require("core.nodes.s1_scheduler_core")
 
 -- --------------------------------------------------------------------- --
 -- cargo snapshot helpers
@@ -356,6 +357,7 @@ function M.visitAllApiaries(ctx)
     local key = site.name or (site.x .. ":" .. site.z)
     if n > 0 and ctx.state.pendingGrowQueens then ctx.state.pendingGrowQueens[key] = nil end
     if n > 0 and ctx.state.pendingPerfectQueens then ctx.state.pendingPerfectQueens[key] = nil end
+    if n > 0 and ctx.state.siteJobs then ctx.state.siteJobs[key] = nil end
     ctx.state.apiaries[site.name or (site.x .. ":" .. site.z)] = { harvested = n }
   end
   readCargo(ctx)
@@ -391,6 +393,8 @@ function M.extractInputOutputBees(ctx)
   local key = site.name or (site.x .. ":" .. site.z)
   if n > 0 and ctx.state.pendingGrowQueens then ctx.state.pendingGrowQueens[key] = nil end
   if n > 0 and ctx.state.pendingPerfectQueens then ctx.state.pendingPerfectQueens[key] = nil end
+  -- this apiary's climb job is over: release its claim (S1C.isBusy)
+  if n > 0 and ctx.state.siteJobs then ctx.state.siteJobs[key] = nil end
   readCargo(ctx)
   -- remember which cargo slots got offspring, so scanNewBees can log them
   local new = {}
@@ -710,6 +714,11 @@ function M.selectNextParentSpecies(ctx)
   return string.format("selected parent species step: %s (%d remaining)", step, #steps)
 end
 
+function M._siteKey(site)
+  if not site then return nil end
+  return site.name or (site.x .. ":" .. site.z)
+end
+
 -- c0: legacy M.buildSchedulerState -> ctx.state.s1 (identical shape to what
 -- core/nodes/s1_scheduler_core.lua was ported 1:1 from).
 function M.buildSchedulerState(ctx)
@@ -722,6 +731,17 @@ function M.buildSchedulerState(ctx)
     cen.summary, cen.convertible, target, cen.convertibleDrones)
   ctx.state.s1 = state
   ctx.state.climbPlan = plan
+  -- APIARY CLAIMS: species another apiary's loaded climb job is raising.
+  -- Parallel apiaries only for a parallel use case (another bank's restock,
+  -- a separate tree), never two on the same species / bank princess.
+  if state then
+    local here = M._siteKey(ctx.state.currentSite)
+    local busy = {}
+    for key, j in pairs(ctx.state.siteJobs or {}) do
+      if key ~= here and j.species then busy[j.species] = true end
+    end
+    state.busy = busy
+  end
   -- fertility-1 species among the plan's (s1_scheduler_core.buildDroneJob
   -- breeds their drones from fertile carriers instead of a no-gain grow)
   if state and M._fert1Map then
@@ -2441,6 +2461,9 @@ function M.enqueueBreedingJob(ctx)
     ctx.state.pendingGrowQueens = ctx.state.pendingGrowQueens or {}
     ctx.state.pendingGrowQueens[site.name or (site.x .. ":" .. site.z)] = job.species
   end
+  -- claim the species for this apiary until its offspring is harvested
+  ctx.state.siteJobs = ctx.state.siteJobs or {}
+  ctx.state.siteJobs[M._siteKey(site)] = { type = job.type, species = S1C.jobSpecies(job) }
   readCargo(ctx)
   return string.format("loaded %s at %s: %s(s%d) x %s(s%d)", job.type, tostring(site.name),
     pKeyUsed, pe.slot, dKeyUsed, de.slot)

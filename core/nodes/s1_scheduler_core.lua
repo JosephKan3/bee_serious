@@ -35,6 +35,23 @@ function M.bankOf(banks, sp)
   return banks[sp] or { purePrincesses = 0, pureDrones = 0 }
 end
 
+-- APIARY CLAIMS (user, 2026-11-30): several apiaries run in parallel only
+-- for a PARALLEL use case -- restocking a different bank, or pushing a
+-- separate tree. state.busy[sp] = true while another apiary already holds
+-- a job raising sp (set by the world from each site's loaded job); every
+-- phase below skips a busy species, so the next apiary takes the next
+-- species instead of fetching the same (one, banked) princess and idling.
+-- A banked princess is only ever used to restock her own bank (grow);
+-- free princesses and drones are what different trees share.
+function M.jobSpecies(job)
+  if not job then return nil end
+  return job.species or job.to or job.result
+end
+
+function M.isBusy(state, sp)
+  return sp ~= nil and (state.busy or {})[sp] == true
+end
+
 local function sortedKeys(set)
   local list = {}
   for k in pairs(set) do list[#list + 1] = k end
@@ -175,6 +192,8 @@ function M.basePhaseJob(state)
     if (state.baseSpecies or {})[step.princess] then usedBase[step.princess] = true end
     if (state.baseSpecies or {})[step.drone] then usedBase[step.drone] = true end
   end
+  -- a base another apiary is already restocking (APIARY CLAIMS above)
+  for b in pairs(usedBase) do if M.isBusy(state, b) then usedBase[b] = nil end end
 
   for _, b in ipairs(sortedKeys(usedBase)) do
     local have = M.bankOf(state.banks or {}, b)
@@ -229,7 +248,7 @@ function M.replenishJob(state)
   local princessParent = M.parentRoles(state.steps)
   local stuck = sortedKeys(princessParent)
   for _, b in ipairs(stuck) do
-    if not M.princessSurplus(state, b) and M.hasCarrierPrincess(state, b)
+    if not M.isBusy(state, b) and not M.princessSurplus(state, b) and M.hasCarrierPrincess(state, b)
         and M.droneSurplus(state, b) then
       return { type = "convert", to = b }
     end
@@ -247,7 +266,7 @@ function M.replenishJob(state)
       -- Forest P=1 at reserve, 17 pure Forest drones, no Forest hybrid ->
       -- blocked for 20 rounds) and is preferred: the daughter then ALWAYS
       -- carries b (a hybrid W:b drone passes b only half the time)
-      if b ~= donor and not M.princessSurplus(state, b) and not M.hasCarrierPrincess(state, b)
+      if b ~= donor and not M.isBusy(state, b) and not M.princessSurplus(state, b) and not M.hasCarrierPrincess(state, b)
           and (M.droneSurplus(state, b) or M.hasCarrierDrone(state, b)) then
         return { type = "seedPrincess", species = b, princess = donor, pureDrone = M.droneSurplus(state, b) }
       end
@@ -267,7 +286,7 @@ function M.replenishJob(state)
   for _, b in ipairs(stuck) do candidates[#candidates + 1] = b end
   for _, X in ipairs(candidates) do
     local h = M.bankOf(state.banks or {}, X)
-    if h.purePrincesses < minP and not M.hasCarrierPrincess(state, X)
+    if not M.isBusy(state, X) and h.purePrincesses < minP and not M.hasCarrierPrincess(state, X)
         and (M.droneSurplus(state, X) or M.hasCarrierDrone(state, X)) then
       for _, S in ipairs(carriers) do
         if S ~= X then
@@ -300,7 +319,7 @@ end
 -- inside the same for-loop (not "stop at the first unmet tier").
 function M.deepestUnmetStep(state)
   for _, step in ipairs(state.steps or {}) do
-    local tier = M.unmetTier(state, step)
+    local tier = not M.isBusy(state, step.result) and M.unmetTier(state, step)
     if tier then
       local X, A, B = step.result, step.princess, step.drone
       local job

@@ -245,6 +245,43 @@ do
     job.type == "convert" and job.to == "Majestic", job.type)
 end
 
+-- ============================================================
+-- APIARY CLAIMS (2026-11-30, Bobby: all 5 apiaries picked "grow Diligent",
+-- one took the only bank princess, the other four idled on missing parents)
+do
+  local function claimState(busy)
+    local st = stateD(withReady({ Common = b(2, 12), Cultivated = b(1, 5) }), {}, { Cultivated = 1 })
+    st.busy = busy
+    return st
+  end
+  local j = nextJob(claimState(nil))
+  check("claims: unclaimed -> restock Cultivated (grow)", j.type == "grow" and j.species == "Cultivated", j.type)
+  local j2 = nextJob(claimState({ Cultivated = true }))
+  check("claims: Cultivated held by another apiary -> push the Noble tree instead",
+    j2.type == "mutate" and j2.result == "Noble", j2.type .. " " .. tostring(j2.result or j2.species))
+  local j3 = nextJob(claimState({ Cultivated = true, Noble = true }))
+  check("claims: every open species held -> no job (idle)", j3.type == "blocked", j3.type)
+end
+
+do
+  -- a base bank another apiary is restocking is skipped (its princess is in that apiary)
+  local st = state({ Forest = b(1, 5), Wintry = b(1, 5) })
+  local j = S.basePhaseJob(st)
+  check("claims: base restock picks Forest first", j and j.type == "grow" and j.species == "Forest")
+  st.busy = { Forest = true }
+  local j2 = S.basePhaseJob(st)
+  check("claims: Forest being restocked elsewhere -> restock Wintry",
+    j2 and j2.type == "grow" and j2.species == "Wintry", j2 and j2.species)
+end
+
+do
+  check("jobSpecies: grow/convert/mutate/seed",
+    S.jobSpecies({ type = "grow", species = "A" }) == "A"
+    and S.jobSpecies({ type = "convert", to = "B" }) == "B"
+    and S.jobSpecies({ type = "mutate", princess = "P", drone = "D", result = "C" }) == "C"
+    and S.jobSpecies({ type = "seedPrincess", species = "E", princess = "F" }) == "E")
+end
+
 print("")
 if failures == 0 then
   print("ALL TESTS PASSED")

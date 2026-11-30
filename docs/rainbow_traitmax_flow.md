@@ -171,14 +171,15 @@ flowchart TB
 
   subgraph S1["chooseParentsMutate() = nextJob + jobParentSpec + fetch"]
     direction TB
-    c0["census P/D/V/W per species (cargo+working; BANK excluded from spendable)"]
+    c0["census P/D/V/W per species (cargo+working; BANK excluded from spendable)<br/>+ busy = species other apiaries' loaded jobs are raising (APIARY CLAIMS)"]
     c0 --> c2{"target pure princess exists?"}
     c2 -->|yes| cDone["job = done"]
     c2 -->|no| c3{"base below princess reserve?"}
     c3 -->|"1: yes + carrier"| cConv["job = convert (V:base × pure drone → pure base princess)"]
     c3 -->|"1: yes + no carrier"| cBlock["job = blocked (need pristine base)"]
     c3 -->|"2: base drones < target"| cGrow["job = grow base (pure×pure → drone surplus)"]
-    c3 -->|"3: no"| c4{"deepest step X = A♀ × B♂: which tier unmet?"}
+    c3 -->|"3: no"| c4{"deepest step X = A♀ × B♂ (X not busy): which tier unmet?"}
+    c4 -->|"none open: every unmet species busy"| cIdle["job = blocked: idle, no parallel job (apiary stays empty)"]
     c4 -->|"1: princess<reserve"| bpj["buildPrincessJob(X,A,B)"]
     c4 -->|"2: drones<reserve+surplus"| bdj["buildDroneJob(X,A,B)"]
     c4 -->|"3: princess<surplus owed"| bpj
@@ -373,7 +374,21 @@ chart to avoid clutter — each becomes an ordered `if` chain, first match wins)
    princess = allele1 (species A), drone = allele2 (species B); the lookup is oriented,
    not symmetric ([gtnh-breeding-mechanics]). The chart's `dir` node pins this.
 
-7. **Parallelism punted (KEEP for now).** Both `enqueueBreedingJob` nodes say "figure
+7. **Parallelism: APIARY CLAIMS (2026-11-30, user rule).** Apiaries run in parallel
+   only for a parallel use case: restocking a *different* bank, or pushing a
+   *separate* tree. Each site records the species its loaded climb job raises
+   (`ctx.state.siteJobs`, released when that site's offspring is harvested); c0 hands
+   the scheduler `state.busy` = the other sites' species, and `basePhaseJob` /
+   `deepestUnmetStep` / `replenishJob` skip a busy species. A banked princess is only
+   ever used to restock her own bank (`grow`), so one bank = one apiary; free
+   princesses and drones are what different trees share. With nothing parallel left
+   the apiary idles (`blocked: idle, no parallel job`) instead of fetching parents
+   another apiary is already using. (Seen on Bobby: 5 apiaries all picked "grow
+   Diligent", 4 idled on `job_parents_missing_in_cargo` -- 53 of 80 visits wasted.)
+   Billy's spread / perfect-bee loops (Sel2 / PB) have their own pool logic and are
+   not claimed yet.
+
+   *Earlier note (superseded):* **Parallelism punted.** Both `enqueueBreedingJob` nodes say "figure
    out parallelism later". Current reality is **serial, one pair at a time** per apiary
    (`swapQueen`/`swapDrone` imprint). Fine to keep single-apiary semantics in the first
    refactor pass; the callback shape leaves room to fan out later.

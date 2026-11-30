@@ -245,6 +245,22 @@ check("harvesting that site clears the pending queen", ctx.state.pendingGrowQuee
 cen = RW.refreshCensus(ctx)
 check("...and the census stops counting it", (cen.summary.Cultivated or { purePrincesses = 0 }).purePrincesses == 0)
 
+-- ------------------------------------------------ apiary claims
+-- the parity load above put "mutate toward Common" into site1
+check("claims: the loaded job claims its species for site1",
+  ctx.state.siteJobs and ctx.state.siteJobs.site1 and ctx.state.siteJobs.site1.species == "Common",
+  ctx.state.siteJobs and ctx.state.siteJobs.site1 and tostring(ctx.state.siteJobs.site1.species))
+ctx.state.currentSite = { name = "site2", x = 4, z = 1 }
+world.buildSchedulerState(ctx)
+check("claims: another apiary sees Common as busy", ctx.state.s1.busy and ctx.state.s1.busy.Common == true)
+ctx.state.currentSite = site
+world.buildSchedulerState(ctx)
+check("claims: site1 doesn't block itself", ctx.state.s1.busy and ctx.state.s1.busy.Common == nil)
+legacy.harvestSite = function() return 2 end
+world.extractInputOutputBees(ctx)
+legacy.harvestSite = fakeHarvest
+check("claims: harvesting site1 releases its claim", ctx.state.siteJobs.site1 == nil)
+
 if CACHE then
   local st = RW._storage(ctx)
   check("cache mode: one full chest read at Scan, then only targeted reads",

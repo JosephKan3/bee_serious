@@ -287,7 +287,7 @@ local function main()
       -- [s1-diag]: when the scheduler concedes, dump exactly what it saw
       -- (plan steps + P/D/V/W per species in them), like legacy's sched-diag
       local job, s1 = ctx.state.currentJob, ctx.state.s1
-      if job and job.type == "blocked" and s1 then
+      if job and job.type == "blocked" and s1 and not tostring(job.need):find("^idle") then
         local seen, parts, steps = {}, {}, {}
         for _, st in ipairs(s1.steps or {}) do
           steps[#steps + 1] = string.format("%s=%sx%s", st.result, st.princess, st.drone)

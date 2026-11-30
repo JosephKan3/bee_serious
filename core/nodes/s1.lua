@@ -173,6 +173,16 @@ Registry.define({
       return string.format("job = seedPrincess (replenish %s carriers via surplus %s princess)",
         rep.species, rep.princess)
     end
+    -- every open job is already running in another apiary (APIARY CLAIMS,
+    -- s1_scheduler_core.isBusy): this apiary has no parallel use case
+    local busy = {}
+    for sp in pairs(ctx.state.s1.busy or {}) do busy[#busy + 1] = sp end
+    if #busy > 0 then
+      table.sort(busy)
+      local need = "idle: no parallel job (other apiaries on " .. table.concat(busy, ", ") .. ")"
+      ctx.state.currentJob = { type = "blocked", need = need }
+      return "job = blocked: " .. need
+    end
     ctx.state.currentJob = { type = "blocked", need = "no actionable job (replan)" }
     return "job = blocked: no actionable job (replan)"
   end,

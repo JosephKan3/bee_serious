@@ -151,6 +151,17 @@ fertility-aware** — the princess closest to the pure target, then the drone th
 complements her, species weighted high so consolidation never trades species purity
 for a stat.
 
+#### APIARY CLAIMS (mc/ backend, 2026-11-30)
+
+Several apiaries breed in parallel only for a **parallel use case**: restocking a
+different bank, or pushing a separate tree. Each apiary claims the species its loaded
+climb job raises until its offspring is harvested; every other apiary's scheduler skips
+that species (`s1_scheduler_core.isBusy`, fed `state.busy` by
+`robot_world.buildSchedulerState` from `ctx.state.siteJobs`). One bank = one apiary,
+since a banked princess is only ever used for her own bank's `grow`; free princesses and
+drones are shared between trees. With nothing parallel left the apiary idles
+(`blocked: idle, no parallel job`).
+
 #### THE RESERVE INVARIANT (the bank is capital — spend only surplus)
 
 Each species keeps an **inviolable bank**: `minPrincesses` pure princesses (default 1)
