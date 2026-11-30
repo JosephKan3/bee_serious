@@ -1487,6 +1487,15 @@ function M.selectNextTargetSpecies(ctx)
       end
     end
   end
+  -- HARVEST-ONLY PICK (2026-11-30, Billy rounds 101-117): the only target
+  -- left was waiting on its own queen (Resilient's bank cross) and every BFS
+  -- candidate was deferred, so Sel2 picked nothing -> no Visit2 -> the queen's
+  -- young were never harvested -> it waited forever. Pick the waiting target:
+  -- Visit2 harvests, q1 reports "is wait" and loads nothing.
+  if not pick and #waits > 0 then
+    pick, pickRank = waits[1], 99
+    climbNote = (climbNote or "") .. " (harvest-only: " .. waits[1] .. " is breeding)"
+  end
   ctx.state.currentSpreadTarget = pick
   local tail = (#notes > 0 and (" [" .. table.concat(notes, ", ") .. "]") or "")
     .. (#waits > 0 and (" waiting: " .. table.concat(waits, ",")) or "") .. (climbNote or "")

@@ -963,5 +963,22 @@ check("bank sync: the non-bank stack left the bank chest; the off-line drone sta
 check("bank sync: a second sync has nothing to move", world.syncBankChest(ctx):find("moved 0") ~= nil)
 bankTest = false
 
+-- HARVEST-ONLY PICK (Billy, rounds 101-117): the only target left is
+-- breeding (wait) and the BFS climb has nothing -> still pick it, so Visit2
+-- harvests the queen's young
+do
+  perfectPen()
+  world, ctx = newRun()
+  local RW = require("mc.world.robot_world")
+  local realStatus, realBfs = RW._spreadStatus, RW.bfsClimbTarget
+  RW._spreadStatus = function(_, sp) return sp == "Majestic" and "wait" or "done", {} end
+  RW.bfsClimbTarget = function() return nil end
+  ctx.state.reachable = { Majestic = true, Cultivated = true }
+  local msg = world.selectNextTargetSpecies(ctx)
+  RW._spreadStatus, RW.bfsClimbTarget = realStatus, realBfs
+  check("Sel2: everything left is breeding -> pick it anyway (harvest-only), never nil",
+    ctx.state.currentSpreadTarget == "Majestic" and tostring(msg):find("harvest%-only") ~= nil, tostring(msg))
+end
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

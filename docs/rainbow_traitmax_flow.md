@@ -216,6 +216,10 @@ flowchart TB
   %% species is bred like a REBANK (rb) and joins the targets once it has a
   %% pure bee, so it gets its own 1/16 traitmax bank. A species with pure
   %% drones and no princess (Red) is fixed straight onto its surplus drones.
+  %% 2026-11-30 HARVEST-ONLY PICK: when every remaining target is breeding
+  %% (wait) and the BFS climb has nothing (all deferred by special conditions),
+  %% Sel2 still picks the waiting target, so Visit2 harvests its queen's young
+  %% (Billy waited 16 rounds on Resilient with no visit at all).
   %% 2026-11-29 BANK CHEST (user: "a specific chest that is reserved for banked
   %% bees ... princess and their drones next to each other"; "a clean stack of
   %% 16"). config.bankStore = N (default 2) makes the Nth storage chest the bank.
