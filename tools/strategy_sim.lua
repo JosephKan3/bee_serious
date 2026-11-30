@@ -81,6 +81,19 @@ local function perfect(traits, g) return BB.isPurebred(traits, geno(traits, g)) 
 -- copies of a fertility-1 allele (0..2)
 local function infertile(g) return (g.active.fertility == 1 and 1 or 0) + (g.inactive.fertility == 1 and 1 or 0) end
 
+-- drones carrying a good allele, per trait (recomputed each round: the
+-- "at risk" bonus of the user's princess score)
+local CARRIERS = {}
+local function countCarriers(traits, drones)
+  CARRIERS = {}
+  for _, d in ipairs(drones) do
+    local ge = geno(traits, d)
+    for _, t in ipairs(traits) do
+      if ge[t].active == "good" or ge[t].inactive == "good" then CARRIERS[t] = (CARRIERS[t] or 0) + 1 end
+    end
+  end
+end
+
 local function princessScore(traits, g, s)
   local n = 0
   local ge = geno(traits, g)
@@ -92,6 +105,31 @@ local function princessScore(traits, g, s)
     else -- the robot: purity = traits fixed GG
       if x.active == "good" and x.inactive == "good" then n = n + 1 end
     end
+  end
+  if s.pick == "user" then
+    -- user, 2026-11-30: fertility GG +2 / no fertility-1 allele +1 / a
+    -- fertility-1 allele 0; species GG +2; any other trait GG +1; and +1 per
+    -- good allele AT RISK of disappearing (s.risk: "scarce" = at most
+    -- s.riskMax spendable drones still carry it; "het" = she has one copy)
+    n = 0
+    for _, t in ipairs(traits) do
+      local x = ge[t]
+      local fixed = x.active == "good" and x.inactive == "good"
+      local has = x.active == "good" or x.inactive == "good"
+      if t == "fertility" then
+        if fixed then n = n + 2 elseif infertile(g) == 0 then n = n + 1 end
+      elseif t == "species" then
+        if fixed then n = n + 2 end
+      elseif fixed then
+        n = n + 1
+      end
+      if s.risk == "het" and has and not fixed then n = n + 1
+      elseif s.risk == "scarce" and has and (CARRIERS[t] or 0) <= (s.riskMax or 0) then n = n + 1 end
+    end
+  elseif s.speciesFirst then
+    -- the in-game X traitmax breed (269643d): an X-carrier beats any count
+    local x = ge.species
+    if x and (x.active == "good" or x.inactive == "good") then n = n + 100 end
   end
   if s.pFert then n = n + 0.1 * (g.active.fertility or 0) end
   n = n + math.random() * 0.01 -- ties: random
@@ -151,8 +189,26 @@ local function run(scn, s, maxRounds)
     end
     while not done(traits, princesses, drones, phase.need or 16) do
       rounds = rounds + 1
-      if rounds > maxRounds then return nil, rounds, time end
+      if rounds > maxRounds then
+        -- why: a target allele gone from every bee = LOST (unrecoverable
+        -- without a donor bank); else still possible, just SLOW
+        local all = {}
+        for _, g in ipairs(princesses) do all[#all + 1] = g end
+        for _, g in ipairs(drones) do all[#all + 1] = g end
+        for _, t in ipairs(traits) do
+          local any = false
+          for _, g in ipairs(all) do
+            local x = geno(traits, g)[t]
+            if x.active == "good" or x.inactive == "good" then any = true; break end
+          end
+          if not any then return nil, rounds, time, "lost " .. t end
+        end
+        local fert1 = true
+        for _, g in ipairs(princesses) do if (g.active.fertility or 1) > 1 then fert1 = false end end
+        return nil, rounds, time, fert1 and "fert-1 princesses" or "slow"
+      end
       -- the two best princesses go into the two apiaries
+      countCarriers(traits, drones)
       for _, g in ipairs(princesses) do g._ps = princessScore(traits, g, s) end
       table.sort(princesses, function(a, b) return a._ps > b._ps end)
       local roundTime = 0
@@ -235,36 +291,48 @@ SCN.rocky = {
     return d
   end,
 }
+-- the TIGHT Rocky case (in-game reality / Bobby from scratch): only ONE
+-- Rocky drone may be spent (no spare Rocky princess either)
+SCN.rocky1 = {
+  princesses = SCN.rocky.princesses,
+  drones = function()
+    local d = rep(20, function() return with(LINE6) end)
+    d[#d + 1] = with(ROCKY)
+    return d
+  end,
+}
 local ROCKY_IN = function() return { with(ROCKY) }, {} end -- staged: Rocky's spare princess joins later
 
-local STRATS = {
-  rocky = {
-    { name = "species x1, fert x3 (robot weights)", fertW = 3, speciesW = 1, prune = "alleles", target = "Rocky" },
-    { name = "species x3, fert x3", fertW = 3, speciesW = 3, prune = "alleles", target = "Rocky" },
-    { name = "species x10, fert x3", fertW = 3, speciesW = 10, prune = "alleles", target = "Rocky" },
-    { name = "species x3, fert x10", fertW = 10, speciesW = 3, prune = "alleles", target = "Rocky" },
-    { name = "species x3, fert x3 + tiebreak + pFert", fertW = 3, speciesW = 3, penalty = 0.5, pFert = true,
-      prune = "alleles", target = "Rocky" },
-  },
-  pen = {
-    { name = "robot today (GG pick, fert x3)", fertW = 3 },
-    { name = "robot + keep carriers in the prune", fertW = 3, prune = "alleles" },
-    { name = "robot + carriers + infertile tiebreak 0.5", fertW = 3, prune = "alleles", penalty = 0.5 },
-    { name = "robot + carriers + tiebreak + pFert", fertW = 3, prune = "alleles", penalty = 0.5, pFert = true },
-    { name = "robot + carriers, fert x10", fertW = 10, prune = "alleles" },
-  },
-  scratch = {
-    { name = "COMBINED, robot pick, x3", fertW = 3, phases = { { traits = ALL, add = ROCKY_IN } } },
-    { name = "COMBINED, robot + carriers + tiebreak + pFert", fertW = 3, prune = "alleles", penalty = 0.5,
-      pFert = true, phases = { { traits = ALL, add = ROCKY_IN } } },
-    { name = "STAGED, robot + carriers + tiebreak + pFert", fertW = 3, prune = "alleles", penalty = 0.5,
-      pFert = true, phases = { { traits = CORE }, { traits = ALL, add = ROCKY_IN } } },
-    { name = "STAGED, robot pick, x3", fertW = 3,
-      phases = { { traits = CORE }, { traits = ALL, add = ROCKY_IN } } },
-  },
+-- princess rules compared in EVERY scenario (user, 2026-11-30)
+local PICKS = {
+  { tag = "robot purity", s = {} },
+  { tag = "robot purity + species first", s = { speciesFirst = true } },
+  { tag = "USER, risk = no drone carries", s = { pick = "user", risk = "scarce", riskMax = 0 } },
+  { tag = "USER, risk = <=2 drones carry", s = { pick = "user", risk = "scarce", riskMax = 2 } },
+  { tag = "USER, risk = one copy (het)", s = { pick = "user", risk = "het" } },
+  { tag = "USER, no risk bonus", s = { pick = "user" } },
 }
+-- the drone side stays the robot's (selectBestDrone, fertility x3, -0.5 per
+-- fertility-1 allele, carriers kept in the prune)
+local BASE_S = {
+  pen = { fertW = 3, prune = "alleles", penalty = 0.5 },
+  scratch = { fertW = 3, prune = "alleles", penalty = 0.5, phases = { { traits = ALL, add = ROCKY_IN } } },
+  rocky = { fertW = 3, speciesW = 3, prune = "alleles", penalty = 0.5, target = "Rocky" },
+  rocky1 = { fertW = 3, speciesW = 3, prune = "alleles", penalty = 0.5, target = "Rocky" },
+}
+local STRATS = {}
+for key, base in pairs(BASE_S) do
+  STRATS[key] = {}
+  for _, pk in ipairs(PICKS) do
+    local st = { name = pk.tag }
+    for k, v in pairs(base) do st[k] = v end
+    for k, v in pairs(pk.s) do st[k] = v end
+    STRATS[key][#STRATS[key] + 1] = st
+  end
+end
 
 local trials = tonumber(arg and arg[1]) or 200
+CAP = tonumber(arg and arg[2]) or 400
 if os.getenv("SIMDEBUG") then
   math.randomseed(1)
   print(run(SCN.pen, STRATS.pen[tonumber(os.getenv('SIMDEBUG'))] or STRATS.pen[1], 200))
@@ -273,24 +341,30 @@ end
 math.randomseed(12345)
 local function median(t) table.sort(t); return t[math.ceil(#t / 2)] end
 local function pct(t, q) table.sort(t); return t[math.max(1, math.ceil(#t * q))] end
-for _, key in ipairs({ "pen", "scratch", "rocky" }) do
+for _, key in ipairs({ "pen", "scratch", "rocky", "rocky1" }) do
   print(string.format("\n== scenario '%s' (%d trials, cap 400 rounds, 2 apiaries)", key, trials))
   print(string.format("  %-44s %6s %8s %8s %8s %7s %8s", "strategy", "ok%", "rounds", "p90", "time", "crosses",
     "fert1Q"))
   for _, s in ipairs(STRATS[key]) do
-    local R, T, C, ok, low = {}, {}, {}, 0, 0
+    local R, T, C, ok, low, why = {}, {}, {}, 0, 0, {}
     for _ = 1, trials do
-      local good, rounds, time, crosses, minFert = run(SCN[key], s, 400)
+      local good, rounds, time, crosses, minFert = run(SCN[key], s, CAP)
       if good then
         ok = ok + 1; R[#R + 1] = rounds; T[#T + 1] = time; C[#C + 1] = crosses
         low = low + minFert
+      else
+        why[crosses] = (why[crosses] or 0) + 1 -- 4th return = the reason
       end
     end
+    local wl = {}
+    for k, v in pairs(why) do wl[#wl + 1] = k .. " x" .. v end
+    table.sort(wl)
+    local whyS = #wl > 0 and ("  fails: " .. table.concat(wl, ", ")) or ""
     if ok > 0 then
-      print(string.format("  %-44s %5.0f%% %8d %8d %8d %7d %7.1f", s.name, 100 * ok / trials, median(R), pct(R, 0.9),
-        median(T), median(C), low / ok))
+      print(string.format("  %-34s %5.1f%% %7d %6d %6d %7d %7d %6.1f%s", s.name, 100 * ok / trials, median(R),
+        pct(R, 0.9), pct(R, 0.99), median(T), median(C), low / ok, whyS))
     else
-      print(string.format("  %-44s %5.0f%%   (never finished)", s.name, 0))
+      print(string.format("  %-34s %5.1f%%   (never finished)%s", s.name, 0, whyS))
     end
   end
 end
