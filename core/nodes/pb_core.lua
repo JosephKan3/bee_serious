@@ -492,20 +492,46 @@ function M.bankPlan(bees, opts)
       if not best or s > bs then best, bs = p, s end
     end
     if best then
-      local line, other, nLine = {}, {}, 0
+      local line, nLine = {}, 0
+      -- OTHER pure drones, GROUPED by identical genome (opts.sameKey = the
+      -- stack signature): identical stacks share ONE column and merge
+      -- there (user, 2026-11-30: identical Forest drones sat in split
+      -- stacks the player could join by hand)
+      local groups, byKey = {}, {}
       for _, d in ipairs(g.D) do
-        if isLine(d) then line[#line + 1] = d; nLine = nLine + (d.size or 1) else other[#other + 1] = d end
+        if isLine(d) then line[#line + 1] = d; nLine = nLine + (d.size or 1)
+        else
+          local k = opts.sameKey and opts.sameKey(d) or tostring(d.store) .. ":" .. tostring(d.slot)
+          local grp = byKey[k]
+          if not grp then
+            grp = { key = k, stacks = {}, size = 0, inBank = 0, perfect = false, good = good(d) }
+            grp.perfect = opts.isPerfect and opts.isPerfect(d.genotype) or false
+            byKey[k] = grp
+            groups[#groups + 1] = grp
+          end
+          grp.stacks[#grp.stacks + 1] = d
+          grp.size = grp.size + (d.size or 1)
+          if inBank(d) then grp.inBank = grp.inBank + 1 end
+        end
       end
-      table.sort(other, function(a, b)
-        local pa = opts.isPerfect and opts.isPerfect(a.genotype) or false
-        local pb = opts.isPerfect and opts.isPerfect(b.genotype) or false
-        if pa ~= pb then return pa end
-        local ga, gb = good(a), good(b)
-        if ga ~= gb then return ga > gb end
-        if (a.size or 1) ~= (b.size or 1) then return (a.size or 1) > (b.size or 1) end
-        return tostring(a.store) .. ":" .. a.slot < tostring(b.store) .. ":" .. b.slot
+      -- best group first; on equal quality the one ALREADY in the bank stays
+      -- (no churn: a fresh offspring stack of the same worth doesn't swap in)
+      table.sort(groups, function(a, b)
+        if a.perfect ~= b.perfect then return a.perfect end
+        if a.good ~= b.good then return a.good > b.good end
+        if (a.inBank > 0) ~= (b.inBank > 0) then return a.inBank > 0 end
+        if a.size ~= b.size then return a.size > b.size end
+        return a.key < b.key
       end)
-      plan[sp] = { species = sp, princess = best, line = line, nLine = nLine, other = other }
+      -- inside a group: the stack already in the bank is the merge target
+      for _, grp in ipairs(groups) do
+        table.sort(grp.stacks, function(a, b)
+          if inBank(a) ~= inBank(b) then return inBank(a) end
+          if (a.size or 1) ~= (b.size or 1) then return (a.size or 1) > (b.size or 1) end
+          return tostring(a.store) .. ":" .. a.slot < tostring(b.store) .. ":" .. b.slot
+        end)
+      end
+      plan[sp] = { species = sp, princess = best, line = line, nLine = nLine, groups = groups }
       names[#names + 1] = sp
     end
   end
@@ -543,10 +569,19 @@ function M.bankPlan(bees, opts)
       end
       if e.nLine > 0 and room < 64 then col = col + 1 end
       local have = e.nLine
-      for _, d in ipairs(e.other) do
+      for _, grp in ipairs(e.groups) do
         if have >= minD or col > cols then break end
-        target[d] = base + col; drones[#drones + 1] = d
-        have, col = have + (d.size or 1), col + 1
+        -- ALL of the group's stacks merge into its column (a new column per
+        -- 64): identical drones are never left split, even past minD
+        room = 64
+        for _, d in ipairs(grp.stacks) do
+          local n = d.size or 1
+          if n > room then col, room = col + 1, 64 end
+          if col > cols then break end
+          target[d] = base + col; drones[#drones + 1] = d
+          have, room = have + n, room - n
+        end
+        col = col + 1
       end
       rows[#rows + 1] = { species = sp, row = e.row, princess = e.princess, drones = drones }
     end

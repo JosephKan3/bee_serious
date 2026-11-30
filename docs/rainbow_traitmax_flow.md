@@ -243,7 +243,12 @@ flowchart TB
   %% it out ONE ROW PER SPECIES: bank princess in column 1 (line > traitmax >
   %% fertile), X's LINE drones (one identical genome on every chromosome)
   %% merged into ONE stack beside her, plus X's best pure drones only while the
-  %% line is short of 16. Rows stay put (column-1 princess); everything else in
+  %% line is short of 16. 2026-11-30: those other pure drones are GROUPED by
+  %% identical stack signature (item + genome): a group shares ONE column and
+  %% ALL its stacks merge there (64 per column), so identical drones are never
+  %% left split. Groups rank perfect > good alleles > ALREADY BANKED > size, so
+  %% a fresh offspring stack of the same worth never swaps a banked one out
+  %% (Timmy's sort used its 16 moves every round and never finished). Rows stay put (column-1 princess); everything else in
   %% the chest is evicted to the working chests, max bankSyncMovesPerRound moves
   %% a round. Deposits never target the bank. CLEANUP: once X's line bank is
   %% done, its off-line pure drones and traitmax hybrids carrying only done

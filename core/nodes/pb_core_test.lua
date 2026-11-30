@@ -215,6 +215,40 @@ check("bankPlan: a full line (16) leaves off-line pure drones out of the bank", 
 check("bankPlan: no line yet -> best pure drones fill columns 2.. (perfect first)",
   plan.target[bk[6]] == 12 and plan.target[bk[7]] == 13, tostring(plan.target[bk[6]]) .. "," .. tostring(plan.target[bk[7]]))
 
+-- IDENTICAL drones (user, 2026-11-30: at the start, identical Forest drones
+-- ended up in split bank stacks the player could join by hand): stacks with
+-- the same signature share ONE column, all of them, even past minD
+local function fd(n, store, slot, sig, good)
+  local b = sb("drone", "Forest", n, false, store, slot)
+  b.sig, b.goodN = sig, good or 0
+  return b
+end
+local fb = {
+  sb("princess", "Forest", 1, false, 2, 1),
+  fd(3, 2, 2, "A"), fd(4, 1, 7, "A"), fd(2, 1, 9, "A"), fd(5, 1, 11, "B"),
+}
+local fopts = { bankStore = 2, minD = 4, sameKey = function(b) return b.sig end,
+  good = function(b) return b.goodN end }
+plan = PB.bankPlan(fb, fopts)
+check("bankPlan: identical drones all merge into the banked stack's column (A: 3+4+2 -> slot 2)",
+  plan.target[fb[2]] == 2 and plan.target[fb[3]] == 2 and plan.target[fb[4]] == 2,
+  tostring(plan.target[fb[3]]) .. "," .. tostring(plan.target[fb[4]]))
+check("bankPlan: minD met by group A -> the different B stack stays out", plan.target[fb[5]] == nil)
+-- equal worth: the group already banked keeps its place over a bigger fresh one
+fb[5].size = 20
+plan = PB.bankPlan(fb, fopts)
+check("bankPlan: an equally good but bigger fresh stack does NOT displace the banked group",
+  plan.target[fb[2]] == 2 and plan.target[fb[5]] == nil)
+-- strictly better genome: it takes the first drone column
+fb[5].goodN = 3
+plan = PB.bankPlan(fb, fopts)
+check("bankPlan: a strictly better drone group takes column 2", plan.target[fb[5]] == 2, tostring(plan.target[fb[5]]))
+-- more than 64 identical drones roll over into the next column
+local big = { sb("princess", "Forest", 1, false, 2, 1), fd(60, 2, 2, "A"), fd(10, 1, 3, "A") }
+plan = PB.bankPlan(big, fopts)
+check("bankPlan: an identical group past 64 rolls into the next column",
+  plan.target[big[2]] == 2 and plan.target[big[3]] == 3, tostring(plan.target[big[3]]))
+
 -- BFS climb frontier
 local BY = {
   Blue = { { princess = "Forest", drone = "Diligent", chance = 10 } },

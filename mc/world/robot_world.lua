@@ -2535,6 +2535,8 @@ function M.syncBankChest(ctx, budget)
     end,
     isPerfect = function(g) return w_isPerfect(ctx, traits, g) end,
     good = function(r) return goodCount(r, traits) end,
+    -- identical stacks (same item + genome) share a bank column and merge
+    sameKey = function(r) return r.stack and SC.signature(r.stack) or nil end,
     fertile = function(r)
       local f = r.genotype and r.genotype.fertility
       return f ~= nil and f.active == "good"
