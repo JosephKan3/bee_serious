@@ -7,24 +7,25 @@
 --   dislocate flick         lever on then off (re-swaps the bound block)
 --   dislocate rest          just turn the lever off if it was left on
 --
--- Before each swap a player links the binder to the dislocator (right-click
--- the dislocator with it). Thaumic Tinkerer's binder is single-use: binding
--- the dislocator to a block empties it (ItemConnector.onItemUse, setY(-1)).
--- Watson cannot re-link it himself: the dislocator is only open on top, and a
--- robot's use from above never reaches it (the use ray starts just under the
--- robot and is too short).
+-- Watson does all the binding himself. Thaumic Tinkerer's binder is single-use
+-- (ItemConnector.onItemUse):
+--   * binder empty  + use on the dislocator -> binder links to the dislocator
+--   * binder linked + use on a block (<=16 away) -> the DISLOCATOR is bound to
+--     that block and the binder is empty again
+-- The dislocator keeps its binding after a swap; only the binder empties.
 --
--- A swap, as tested on 2026-11-30:
---   1. Watson stands NORTH of the block at its level, faces south, sneak-uses
---      it with the binder -> the dislocator is bound to it (the dislocator
---      keeps that binding; only the binder empties). From above fails.
---   2. Watson stands in the air cell above the dislocator, faces north and
---      flicks the floor lever on (rising edge = swap) and off again, so it
---      rests off for the next flick (if found on, it is turned off first).
---      From above fails: the lever is too short for the ray.
---   3. The dislocator swaps the bound block with the cell it faces (the
---      foundation under the apiary); the old foundation lands in the storage
---      cell. Flicking again without re-binding swaps them back.
+-- A swap (tested 2026-11-30), every use done with robot.useDown from the cell
+-- directly above (NOT robot.use(sides.down): that clicks the block IN FRONT,
+-- its "side" argument only picks which face):
+--   1. sneak-use the target block: spends a link the binder may still hold
+--      (a stale link would otherwise bind the dislocator to itself); harmless
+--      if it was empty
+--   2. plain use on the dislocator: binder linked
+--   3. sneak-use the target block: dislocator bound to it, binder empty
+--   4. from the air cell above the dislocator, facing north, flick the floor
+--      lever on (rising edge = swap) and off, so it rests off for next time
+-- The dislocator swaps the bound block with the cell it faces (the foundation
+-- under the apiary): the old foundation lands in the storage cell.
 local robot = require("robot")
 local sides = require("sides")
 local component = require("component")
@@ -131,6 +132,12 @@ local function flick()
   if leverOn() then error("lever still on after the flick") end
 end
 
+local function useBelow(what, sneaky)
+  local ok, why = robot.useDown(sides.up, sneaky)
+  print(("  %s -> %s %s"):format(what, tostring(ok), tostring(why)))
+  return ok
+end
+
 local function dislocate(t)
   local d = cfg.dislocator
   for i = 1, 3 do
@@ -141,8 +148,11 @@ local function dislocate(t)
   print("block at " .. table.concat(t, " ") .. ": " .. blockLabel(before, bm))
   if before == "air" then error("nothing to move there") end
 
-  beside(t, 2)                       -- north of it, facing south
-  useFront("bind dislocator to block", true)
+  useBelow("spend any old link on the block", true)
+  above(d)
+  useBelow("link binder to dislocator", false)
+  above(t)
+  useBelow("bind dislocator to block", true)
   flick()
   os.sleep(1)
 
@@ -151,7 +161,7 @@ local function dislocate(t)
   print("now at " .. table.concat(t, " ") .. ": " .. blockLabel(after, am))
   home()
   if after == before and am == bm then
-    error("no swap happened: was the binder linked to the dislocator?")
+    error("no swap happened (lever / dislocator facing?)")
   end
   print(blockLabel(before, bm) .. " is under the apiary; the old foundation (" ..
     blockLabel(after, am) .. ") is in its cell")

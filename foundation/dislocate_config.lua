@@ -10,8 +10,7 @@ return {
   apiary = { -193, 78, -15 },      -- the designated apiary
   lever = { -193, 78, -17 },       -- floor lever that powers the dislocator
 
-  -- where foundation blocks are kept (Watson looks at each from above and
-  -- binds each from its north side, which must stay air).
+  -- where foundation blocks are kept (Watson works on each from above).
   -- After a swap the old foundation block sits where the new one was, so
   -- blocks move between these cells and the foundation over time.
   storage = {
