@@ -141,8 +141,23 @@ local function main()
     tostring(config.honeyStoragePos and (config.honeyStoragePos.x .. "," .. config.honeyStoragePos.z)),
     tostring(config.trashPos and (config.trashPos.x .. "," .. config.trashPos.z))))
 
-  -- the robot MUST start on its charger facing the way it faced during the
-  -- setup scan (west, for the test pen): Nav is pure dead reckoning
+  -- Nav is pure dead reckoning from the charger, in the frame of the setup
+  -- scan's facing (config.homeFacing, west in every pen). Never ASSUME the
+  -- facing: a robot re-placed on its charger after a restart can face any
+  -- way (2026-12-01: Watson started rotated and flew out of his pen).
+  -- mc/world/orient probes the world facing (one step off the charger and
+  -- back, geolyzer scans) and turns to the home facing; no charger below or
+  -- an ambiguous probe -> refuse to start. config.orientProbe = false skips.
+  if config.orientProbe ~= false then
+    assert(component.isAvailable("geolyzer"), "startup: no geolyzer to check the facing with")
+    local ok, why = require("mc.world.orient").faceHome(robotLib, component.geolyzer,
+      require("sides"), config.homeFacing or "west")
+    if not ok then
+      pcall(function() require("computer").beep(200, 1) end)
+      error("startup: " .. tostring(why) .. " -- put the robot back on its charger; not starting", 0)
+    end
+    print("[orient] " .. why)
+  end
   Nav.setHome(nil)
 
   if mode == "cycle" then

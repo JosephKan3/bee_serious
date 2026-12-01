@@ -673,9 +673,14 @@ in flight at save time.
    through agentd.
 2. **Resume on boot.** Add an autorun (e.g. `/home/.shrc` or
    `/autorun.lua`) that starts agentd and the run.
-3. **Self-home at start.** The run assumes the robot is on its charger
-   facing west. If it stopped mid-trip, it must walk home and re-orient
-   first (fold in `tools/world/gohome.lua` and `orient.lua`).
+3. **Self-home at start.** *Facing: DONE 2026-12-01.* `mc/world/orient.lua`
+   probes the world facing at startup: it checks for the charger below, takes
+   geolyzer scans (world axes) before and after one step off the charger and
+   back, then turns to `config.homeFacing`. No charger, or an ambiguous probe,
+   means mc/run refuses to start. This came from Watson: re-placed on his
+   charger facing the wrong way, he flew out of his pen and emptied chests
+   he took for apiaries. Still open: a robot that stopped mid-trip, OFF the
+   charger, has to walk home first (fold in `tools/world/gohome.lua`).
 4. **Supervisor.** Restart the run if it errors, or if its log stops
    growing (like the scratchpad `watch.sh` STALL check).
 5. **Ship it.** Add `mc/` and `core/` to `legacy/installer.lua`, which
