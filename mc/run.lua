@@ -88,6 +88,10 @@ for i = #args, 1, -1 do
   if args[i] == "nocache" then useCache = false; table.remove(args, i) end
 end
 
+-- set when the robot finds itself off the charger at home: the failsafe must
+-- not fly it anywhere
+local LOST = false
+
 local function main()
   local writeBankReport -- set in cycle mode (bank_report.txt)
   local mode = args[1] or "probe"
@@ -159,6 +163,21 @@ local function main()
     print("[orient] " .. why)
   end
   Nav.setHome(nil)
+
+  -- RE-ANCHOR at every charge (2026-12-01: Watson drifted mid-run, flew
+  -- "home" to a cell with no charger and waited there forever). Home must
+  -- be the charger: below him = charger means the position is exact again,
+  -- so re-probe the facing and restart dead reckoning there. Not on the
+  -- charger = lost: stop where he is (never fly on a broken frame).
+  local function anchorAtHome()
+    if not Nav.gotoHome() then return false, "nav: could not get home" end
+    if config.orientProbe == false then return true, "no probe (config.orientProbe = false)" end
+    local ok, why = require("mc.world.orient").faceHome(robotLib, component.geolyzer,
+      require("sides"), config.homeFacing or "west")
+    if not ok then return false, why end
+    Nav.setHome(nil)
+    return true, why
+  end
 
   if mode == "cycle" then
     -- Special conditions: legacy's hardware default BEEPS and BLOCKS the
@@ -413,7 +432,16 @@ local function main()
         print(string.format("[mem] free %d KiB of %d", computer.freeMemory() // 1024, computer.totalMemory() // 1024))
       end
       writeBankReport()
-      if world.needCharge(ctx) then print("[cycle] " .. world.chargeAtHome(ctx)) end
+      if world.needCharge(ctx) then
+        local ok, why = anchorAtHome()
+        if not ok then
+          LOST = true
+          pcall(function() require("computer").beep(200, 1) end)
+          error("LOST: went home to charge, " .. tostring(why) .. " -- stopped where he is", 0)
+        end
+        print("[cycle] re-anchored on the charger: " .. why)
+        print("[cycle] " .. world.chargeAtHome(ctx))
+      end
       -- STOP between rounds: create /home/mc_stop (e.g. from the host) to end
       -- the run cleanly after this round; the file is removed
       local fs = require("filesystem")
@@ -477,7 +505,9 @@ if not ok then
   -- would start from the wrong place (tools/world/gohome.lua does the same
   -- by hand)
   local Nav = package.loaded["bee_keeper_nav"]
-  if Nav then
+  if LOST then
+    print("failsafe: robot is LOST (not on the charger at home): not moving it")
+  elseif Nav then
     local hok, hres = pcall(Nav.gotoHome)
     print("failsafe: returned home: " .. tostring(hok and hres))
     if hok and hres then

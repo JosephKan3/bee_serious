@@ -20,6 +20,13 @@ assert(x0 and x1 and z0 and z1, "usage: scanrect x0 x1 z0 z1 [save]")
 local SAVE = a[5] == "save"
 
 local geo, ic, down = component.geolyzer, component.inventory_controller, sides.down
+-- the scan's frame is the robot's facing: probe the real one first and turn
+-- to config.homeFacing (mc/world/orient), or the whole map comes out rotated
+do
+  local ok, why = require("mc.world.orient").faceHome(require("robot"), geo, sides, config.homeFacing or "west")
+  assert(ok, "facing probe: " .. tostring(why) .. " -- put the robot on its charger")
+  print("[orient] " .. why)
+end
 Nav.setHome(nil)
 local found = { apiary = {}, storage = {}, honey = {}, trash = {} }
 local n = 0
