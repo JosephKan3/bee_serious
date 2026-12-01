@@ -113,6 +113,13 @@ return {
   trashBlockNames = {
     "ExtraUtilities:trashcan",
   },
+  -- PRODUCT DUMP blocks (setup scan -> productPositions in the sites file):
+  -- harvested non-bee items (combs, pollen, royal jelly, ...) are ejected
+  -- into them; what doesn't fit goes to the trash. Must NOT be a block used
+  -- for bee storage (minecraft:chest is bee storage above).
+  productBlockNames = {
+    "IronChest:BlockIronChest",
+  },
 
   -- Whether bee_keeper_setup.lua flies the 4 corners (with a light flash)
   -- before scanning, in addition to the printed ASCII preview. Costs a
@@ -216,10 +223,12 @@ return {
   -- (robot_world._wikiTraitmaxJob, user 2026-12-01); nil = the sim-tuned breed
   traitmaxMethod = nil,
 
-  -- Trash harvested COMBS (they can't go into Apiarist's Chests and fill the
-  -- robot's cargo): true = drop every comb stack into the trash block at
-  -- trashPos (must be an inventory, e.g. a Trash Can) under cargo pressure
-  -- and at the end of each round. false = keep them (cargo fills up).
+  -- Eject harvested PRODUCTS (every non-bee item: combs, pollen, royal
+  -- jelly, ...; they can't go into Apiarist's Chests and fill the robot's
+  -- cargo): true = drop them into the product dump (productPositions), and
+  -- what doesn't fit / everything without a dump into the trash block at
+  -- trashPos, under cargo pressure and at the end of each round.
+  -- false = keep them (cargo fills up).
   trashCombs = true,
 
   -- DISCARD drones that aren't part of a bank (into the trash at trashPos):

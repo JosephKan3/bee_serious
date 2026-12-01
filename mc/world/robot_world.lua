@@ -450,18 +450,100 @@ local function toTrash(ctx, slots, what)
   return stacks, items
 end
 
+-- --------------------------------------------------------------------- --
+-- PRODUCTS (user 2026-12-01): every non-bee item a harvest brings out
+-- (combs, honeydew, jelly, pollen, ...) is EJECTED into the product dump
+-- (config.productPositions, or the sites file's productPositions from the
+-- setup scan: inventories whose geolyzer name is in config.productBlockNames,
+-- e.g. an Iron Chest / ME Interface). What doesn't fit, or everything when
+-- no dump exists, goes to the trash (config.trashCombs). Never a bee.
+-- --------------------------------------------------------------------- --
+local function isBeeStack(stack)
+  if stack.individual then return true end
+  local n = ((stack.name or "") .. " " .. (stack.label or "")):lower()
+  if not n:find("bee", 1, true) then return false end
+  return n:find("drone", 1, true) or n:find("princess", 1, true) or n:find("queen", 1, true)
+    or n:find("larva", 1, true)
+end
+local function isProduct(stack)
+  return stack ~= nil and stack.name ~= nil and not isBeeStack(stack)
+end
+M._isProduct = isProduct
+
+local function productPositions(w)
+  local p = w.config.productPositions or (w.config.productPos and { w.config.productPos })
+  if p then return p end
+  if w._productPos == nil then
+    w._productPos = false
+    -- the c21e413 run.lua copies don't pass the sites file's key through
+    local ok, ser = pcall(require, "serialization")
+    local f = ok and io and io.open and io.open(w.config.sitesFile or "/home/bee_keeper_sites.dat", "r")
+    if f then
+      local ok2, saved = pcall(ser.unserialize, f:read("*a"))
+      f:close()
+      if ok2 and type(saved) == "table" and type(saved.productPositions) == "table" then
+        w._productPos = saved.productPositions
+      end
+    end
+  end
+  return w._productPos or nil
+end
+M._productPositions = productPositions
+
+-- drop the cargo slots into the product dump(s); returns what is left over
+local function toProducts(ctx, slots)
+  local w = ctx.world
+  local left, moved = slots, 0
+  for _, pos in ipairs(productPositions(w) or {}) do
+    if #left == 0 then break end
+    if not w.nav.gotoXZ(pos.x, pos.z) then
+      print(string.format("[products] nav failed to the product dump at %d,%d", pos.x, pos.z))
+    else
+      local down = w.sides.down
+      local size = w.ic.getInventorySize(down)
+      if size and size > 0 then
+        local rest = {}
+        for _, slot in ipairs(left) do
+          w.robotLib.select(slot)
+          local st = w.ic.getStackInInternalSlot(slot)
+          local before = (st and st.size) or 0
+          -- try every dump slot until this stack is gone (merges fill partly)
+          for s = 1, size do
+            local cur = w.ic.getStackInInternalSlot(slot)
+            if not cur then break end
+            w.ic.dropIntoSlot(down, s)
+          end
+          local after = w.ic.getStackInInternalSlot(slot)
+          moved = moved + before - ((after and after.size) or 0)
+          if after then rest[#rest + 1] = slot end
+        end
+        left = rest
+      else
+        print(string.format("[products] the block at %d,%d is not an inventory", pos.x, pos.z))
+      end
+    end
+  end
+  return left, moved
+end
+M._toProducts = toProducts
+
 function M.trashCombs(ctx)
   local w = ctx.world
-  if not w.config.trashCombs then return "combs: kept (config.trashCombs off)" end
+  if not w.config.trashCombs then return "products: kept (config.trashCombs off)" end
   readCargo(ctx)
   local slots = {}
   for slot, st in pairs(ctx.state.cargo or {}) do
-    if slot ~= w.config.honeySlot and isComb(st) then slots[#slots + 1] = slot end
+    if slot ~= w.config.honeySlot and isProduct(st) then slots[#slots + 1] = slot end
   end
-  if #slots == 0 then return "combs: none" end
-  local stacks, items = toTrash(ctx, slots, "combs")
-  if not stacks then return "combs: " .. tostring(items) end
-  return string.format("combs: trashed %d stack(s), %d item(s)", stacks, items)
+  if #slots == 0 then return "products: none" end
+  table.sort(slots)
+  local n0 = #slots
+  local left, moved = toProducts(ctx, slots)
+  local msg = string.format("products: ejected %d item(s) from %d stack(s)", moved, n0 - #left)
+  if #left == 0 then readCargo(ctx); return msg end
+  local stacks, items = toTrash(ctx, left, "products")
+  if not stacks then return msg .. "; " .. #left .. " kept: " .. tostring(items) end
+  return msg .. string.format("; trashed %d stack(s), %d item(s)", stacks, items)
 end
 M._toTrash = toTrash
 

@@ -84,7 +84,7 @@ end
 
 -- Pure block classifier (testable). Given the geolyzer block name plus the
 -- inventory_controller name/size seen at that cell, decide what the block is:
---   "apiary" | "trash" | "honey" | "storage" | nil (uninteresting).
+--   "apiary" | "trash" | "product" | "honey" | "storage" | nil (uninteresting).
 -- Order matters: apiaries/trash are matched by their geolyzer block name FIRST
 -- (they're inventories too), THEN the honeydew drawer/barrel (kept separate --
 -- config.honeyStoreNames, default barrel/drawer), and everything else that is a
@@ -94,9 +94,22 @@ end
 function M.classifyBlock(config, blockName, invName, invSize)
   if matchesAny(blockName, config.apiaryBlockNames) then return "apiary" end
   if matchesAny(blockName, config.trashBlockNames) then return "trash" end
+  -- the PRODUCT DUMP (combs/pollen/jelly go there, robot_world.trashCombs)
+  if matchesAny(blockName, config.productBlockNames) then return "product" end
   if nameLooksLike(config.honeyStoreNames, blockName, invName) then return "honey" end
   if (invSize and invSize > 0) or matchesAny(blockName, config.storageBlockNames) then return "storage" end
   return nil
+end
+
+-- ROLE PROMPT (user 2026-12-01): every inventory the scan finds (not an
+-- apiary or trash can) is shown with the classifier's guess and the user
+-- picks its role: h = honey, p = products, s = free bee storage, b = bee
+-- bank. Blank keeps the guess. Pure; returns the role or nil (re-ask).
+local ROLE_KEYS = { h = "honey", p = "product", s = "storage", b = "bank" }
+function M.parseRole(line, guess)
+  local k = tostring(line or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+  if k == "" then return guess end
+  return ROLE_KEYS[k:sub(1, 1)]
 end
 
 -- Prints the raw geolyzer.analyze() result for the block directly below
@@ -306,7 +319,9 @@ function M.scanArea(config, width, depth)
   local downSide = sides().down
 
   local apiarySites, storageSites, honeySites, trashSites = {}, {}, {}, {}
+  local productSites, bankSites = {}, {}
   local cells = sweepCells(width, depth)
+  local readLine = config.readLine or function() return io.read() end
 
   for i, cell in ipairs(cells) do
     local ok = Nav.gotoXZ(cell[1], cell[2])
@@ -320,9 +335,24 @@ function M.scanArea(config, width, depth)
       local okN, invName = pcall(function() return ic.getInventoryName(downSide) end)
       local okS, invSize = pcall(function() return ic.getInventorySize(downSide) end)
       local cat = M.classifyBlock(config, blockName, okN and invName or nil, okS and invSize or nil)
+      if config.askInventoryRole and (cat == "honey" or cat == "product" or cat == "storage") then
+        local role
+        repeat
+          print(string.format("Inventory at (%d,%d): %s [%s], guess %s.",
+            cell[1], cell[2], tostring(okN and invName or blockName), tostring(blockName), cat))
+          io.write("  Role? h=honey p=products s=bee storage b=bee bank (Enter = guess): ")
+          role = M.parseRole(readLine(), cat)
+        until role
+        cat = role
+      end
       if cat == "apiary" then table.insert(apiarySites, { x = cell[1], z = cell[2] })
       elseif cat == "trash" then table.insert(trashSites, { x = cell[1], z = cell[2] })
+      elseif cat == "product" then table.insert(productSites, { x = cell[1], z = cell[2] })
       elseif cat == "honey" then table.insert(honeySites, { x = cell[1], z = cell[2] })
+      elseif cat == "bank" then
+        -- a bank chest is bee storage too (the storage network spans it)
+        table.insert(storageSites, { x = cell[1], z = cell[2] })
+        table.insert(bankSites, { x = cell[1], z = cell[2] })
       elseif cat == "storage" then table.insert(storageSites, { x = cell[1], z = cell[2] }) end
     else
       print(string.format("Skipped cell (%d,%d): could not reach it", cell[1], cell[2]))
@@ -335,7 +365,8 @@ function M.scanArea(config, width, depth)
   end
 
   return { apiarySites = apiarySites, storageSites = storageSites,
-    honeySites = honeySites, trashSites = trashSites }
+    honeySites = honeySites, trashSites = trashSites, productSites = productSites,
+    bankSites = bankSites }
 end
 
 -- ============================================================
@@ -382,7 +413,8 @@ function M.run(config)
     return existing
   end
 
-  print("Scanning...")
+  print("Scanning... (each chest found asks for its role)")
+  if config.askInventoryRole == nil then config.askInventoryRole = true end
   local result = M.scanArea(config, width, depth)
   Nav.gotoXZ(0, 0)
 
@@ -402,7 +434,10 @@ function M.run(config)
   -- since a lone store has to hold everything. Blank keeps the older count-only
   -- reserve protection with no physical separation.
   local bankStoragePositions = nil
-  if #storagePositions >= 2 then
+  if result.bankSites and #result.bankSites > 0 then
+    bankStoragePositions = result.bankSites
+    print(string.format("Bank = %d chest(s) picked during the scan.", #bankStoragePositions))
+  elseif #storagePositions >= 2 and not config.askInventoryRole then
     print("Which bee-storage block is the dedicated BANK (holds the inviolable purebred reserve)?")
     for i, p in ipairs(storagePositions) do
       print(string.format("  %d: (%d,%d)", i, p.x, p.z))
@@ -432,7 +467,8 @@ function M.run(config)
 
   local saved = { sites = sites, storagePositions = storagePositions, storagePos = storagePos,
     bankStoragePositions = bankStoragePositions,
-    honeyStoragePos = honeyStoragePos, trashPos = trashPos, width = width, depth = depth }
+    honeyStoragePos = honeyStoragePos, trashPos = trashPos, width = width, depth = depth,
+    productPositions = (result.productSites and #result.productSites > 0) and result.productSites or nil }
   saveFile(M.SITES_FILE, saved)
   print(string.format("Saved %d apiary site(s), %d bee-storage block(s)%s%s to %s.",
     #sites, #storagePositions,

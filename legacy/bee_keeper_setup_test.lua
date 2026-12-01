@@ -157,6 +157,49 @@ do
 end
 
 -- ============================================================
+-- Test: ROLE PROMPT -- each chest found asks h/p/s/b (Enter = the guess)
+-- ============================================================
+
+do
+  check("parseRole: blank keeps the guess", Setup.parseRole("", "storage") == "storage")
+  check("parseRole: p -> product, B -> bank", Setup.parseRole("p", "storage") == "product"
+    and Setup.parseRole(" B ", "storage") == "bank")
+  check("parseRole: junk -> nil (re-ask)", Setup.parseRole("x", "storage") == nil)
+  visitedCells = {}
+  blocksByCell = {
+    ["1:1"] = "Forestry:apiculture",
+    ["0:2"] = "minecraft:chest",
+    ["2:0"] = "unknown:apiaristchest",
+    ["3:3"] = "unknown:drawerblock",
+    ["3:0"] = "ExtraUtilities:trashcan",
+  }
+  invByCell = {
+    ["0:2"] = { name = "tile.chest", size = 27 },
+    ["2:0"] = { name = "tile.for.apicultureChest", size = 125 },
+    ["3:3"] = { name = "tile.fullDrawers1", size = 2 },
+    ["3:0"] = { name = "trash", size = 1 },
+  }
+  -- answers per chest (the robot hovers over it); the first ask at (0,2) is junk
+  local answers = { ["2:0"] = { "b" }, ["0:2"] = { "?", "p" }, ["3:3"] = { "" } }
+  local asked = 0
+  local config = {
+    apiaryBlockNames = { "Forestry:apiculture" },
+    storageBlockNames = { "minecraft:chest" },
+    trashBlockNames = { "ExtraUtilities:trashcan" },
+    honeyStoreNames = { "barrel", "drawer" },
+    askInventoryRole = true,
+    readLine = function() asked = asked + 1; return table.remove(answers[cellKey()], 1) end,
+  }
+  local result = Setup.scanArea(config, 4, 4)
+  local at = function(list, x, z) for _, p in ipairs(list) do if p.x == x and p.z == z then return true end end end
+  check("roles: apiary + trash never asked; a junk answer re-asks (4 reads for 3 chests)", asked == 4, "asked=" .. asked)
+  check("roles: apiarist chest -> bank (and bee storage)", at(result.bankSites, 2, 0) and at(result.storageSites, 2, 0))
+  check("roles: plain chest -> products", at(result.productSites, 0, 2) and not at(result.storageSites, 0, 2))
+  check("roles: drawer kept as honey (Enter)", at(result.honeySites, 3, 3))
+  invByCell = {}
+end
+
+-- ============================================================
 -- Test: sweep visits every cell exactly once, in boustrophedon order
 -- (alternating scan direction per column, not resetting to row 0 each time)
 -- ============================================================

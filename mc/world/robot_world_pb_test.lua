@@ -15,6 +15,8 @@ local CHEST2 = { x = 1, z = 3 }   -- the BANK CHEST (only when bankTest is on)
 local bankTest = false
 local TRASH = { x = 4, z = 3 }
 local trash = { voided = 0 }
+local PROD = { x = 3, z = 3 }      -- the product dump (only when config.productPositions is set)
+local prod = { inv = {}, size = 0 }
 local SITE = { name = "site1", x = 2, z = 2, mode = "traitmax" }
 local chest, cargo, apiary = {}, {}, {}
 local chest2 = {}
@@ -27,6 +29,7 @@ local function here()
   if bankTest and navAt.x == CHEST2.x and navAt.z == CHEST2.z then return chest2, 125 end
   if navAt.x == SITE.x and navAt.z == SITE.z then return apiary, 12 end
   if navAt.x == TRASH.x and navAt.z == TRASH.z then return trash.inv or {}, trash.size or 1 end
+  if navAt.x == PROD.x and navAt.z == PROD.z then return prod.inv, prod.size end
   return {}, 0
 end
 local function copy(t) if not t then return nil end local c = {} for k, v in pairs(t) do c[k] = v end return c end
@@ -899,6 +902,33 @@ cst = world.trashCombs(ctx)
 check("trash block not an inventory -> keep the combs (never drop into the world)",
   cargo[16] ~= nil and cst:find("not_an_inventory") ~= nil, cst)
 trash.size = 1
+
+-- products: pollen / royal jelly (not "comb") are products too; no dump -> trash
+cargo[14] = { name = "Forestry:pollen", label = "Pollen Cluster", size = 7, maxSize = 64 }
+cargo[15] = { name = "Forestry:royalJelly", label = "Royal Jelly", size = 3, maxSize = 64 }
+trash.voided = 0
+cst = world.trashCombs(ctx)
+check("PRODUCTS: pollen + royal jelly + combs are trashed when no product dump exists",
+  cargo[14] == nil and cargo[15] == nil and cargo[16] == nil and trash.voided == 15, cst)
+check("...the bee stays", cargo[9] and cargo[9].size == 3, cst)
+-- with a dump: products go into it; what doesn't fit goes to the trash
+config.productPositions = { PROD }
+prod.inv, prod.size = {}, 2
+prod.inv[1] = { name = "Forestry:pollen", label = "Pollen Cluster", size = 60, maxSize = 64 }
+cargo[14] = { name = "Forestry:pollen", label = "Pollen Cluster", size = 7, maxSize = 64 }
+cargo[15] = { name = "Forestry:royalJelly", label = "Royal Jelly", size = 3, maxSize = 64 }
+cargo[16] = { name = "Forestry:beeCombs", label = "Honey Comb", size = 5, maxSize = 64 }
+trash.voided = 0
+cst = world.trashCombs(ctx)
+check("PRODUCT DUMP: pollen merges (4) then fills slot 2 (3), jelly + comb don't fit -> trash",
+  prod.inv[1].size == 64 and prod.inv[2] and prod.inv[2].name == "Forestry:pollen" and prod.inv[2].size == 3
+  and cargo[14] == nil and cargo[15] == nil and cargo[16] == nil and trash.voided == 8, cst)
+prod.inv, prod.size = {}, 27
+cargo[15] = { name = "Forestry:royalJelly", label = "Royal Jelly", size = 3, maxSize = 64 }
+trash.voided = 0
+cst = world.trashCombs(ctx)
+check("PRODUCT DUMP: room -> nothing trashed", prod.inv[1] and prod.inv[1].size == 3 and trash.voided == 0, cst)
+config.productPositions = nil
 config.trashCombs = nil
 
 -- discard: drones that aren't part of a bank go to the trash
