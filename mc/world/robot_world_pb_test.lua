@@ -1119,13 +1119,13 @@ config.discardJunkDrones = true
 trash.voided = 0
 chest[5] = nil
 chest[20] = bee("drone", "Common", "Common", 12, { 4, 40 }, { 4, 40 })   -- the bank stack (fertility)
-chest[23] = bee("drone", "Common", "Common", 4, { 2, 40 }, { 4, 40 })    -- spare: fills 8 + 4
+chest[23] = bee("drone", "Common", "Common", 4, { 2, 40 }, { 4, 40 })    -- spare: the stack is full -> goes
 chest[22] = bee("drone", "Common", "Common", 1, { 2, 10 }, BAD)          -- the only short lifespan
 chest[21] = bee("drone", "Common", "Common", 4, BAD, BAD)                -- surplus
 world, ctx = newRun()
 local kam = world.purgeStorage(ctx)
-check("keep-aside: bank stack + spares kept, surplus purged",
-  chest[20] ~= nil and chest[23] ~= nil and chest[21] == nil, kam)
+check("ONE STACK: a full bank stack (12 >= 8) keeps no spares -- stack kept, spare + surplus purged",
+  chest[20] ~= nil and chest[23] == nil and chest[21] == nil, kam)
 check("keep-aside: the lone short-lifespan carrier stays past the cap", chest[22] ~= nil)
 config.discardJunkDrones = nil
 

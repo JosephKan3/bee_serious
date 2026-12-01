@@ -2878,6 +2878,11 @@ local function triageInfo(ctx, traits, recs)
       for _, e in ipairs(list) do
         if (e.line or e.bank) and not done[e.r.species] then n = n + (e.r.size or 1); goods(e.r, have) end
       end
+      -- ONE STACK ONLY (user, 2026-12-01: "the bank should only have 1
+      -- stack of min 16"): once the bank stack / line holds minD, the spare
+      -- drones go -- only the KEEP-ASIDE carriers stay off the stack (in-game
+      -- Lenny's Diligent: a 19-stack + 4 unstackable singles under keepN 20)
+      local full = n >= minD
       n = math.min(n, minD)
       for _, e in ipairs(list) do
         if done[e.r.species] then
@@ -2886,7 +2891,7 @@ local function triageInfo(ctx, traits, recs)
         elseif e.line or e.bank then -- kept above
         -- the reserve count (minD) is met whatever the stack sizes; past it
         -- a spare stack is kept only if it fits under keepN
-        elseif n < minD or n + (e.r.size or 1) <= keepN then n = n + (e.r.size or 1); goods(e.r, have)
+        elseif not full and (n < minD or n + (e.r.size or 1) <= keepN) then n = n + (e.r.size or 1); goods(e.r, have)
         elseif addsGood(e.r, have) then goods(e.r, have) -- kept: KEEP-ASIDE allele
         elseif rare and rare(e.r) then -- kept: rare good allele (pre giga bank)
         elseif e.r.stack then pureJunk[e.r.stack] = true end
