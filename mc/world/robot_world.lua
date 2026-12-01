@@ -3302,8 +3302,18 @@ function M.enqueueBreedingJob(ctx)
         plist, dlist = ggFirst(plist), ggFirst(dlist)
       end
       local bp, bd
+      if job.traitmaxOnly then
+        -- a REQUEST grow (core/nodes/req.lua): traitmax x traitmax only, so
+        -- every offspring drone is the traitmaxed genome the user ordered
+        for _, e in ipairs(plist) do if tm(e) then bp = e; break end end
+        if not bp then return "request_blocked: no traitmax princess in cargo" end
+        for _, e in ipairs(dlist) do if tm(e) then bd = e; break end end
+        if not bd then return "request_blocked: no traitmax drone in cargo" end
+      else
       for _, e in ipairs(plist) do if not tm(e) then bp = e; break end end
-      if bp then
+      end
+      if job.traitmaxOnly then -- picked above
+      elseif bp then
         for _, e in ipairs(dlist) do if not tm(e) then bd = e; break end end
         bd = bd or dlist[1]
       else
@@ -3389,6 +3399,128 @@ for _, name in ipairs(M.TODO) do
     ctx.state.mcTodo[name] = (ctx.state.mcTodo[name] or 0) + 1
     return "mc_todo:" .. name
   end
+end
+
+-- --------------------------------------------------------------------- --
+-- MVP REQUESTS (mc/features/requests.lua, user 2026-12-01): the menu chest
+-- holds one traitmaxed drone token per finished bank, the request chest is
+-- where the user puts tokens, the output chest gets a stack of traitmaxed
+-- drones per request. These are the world-side primitives; the planning is
+-- in the feature. Only SURPLUS above the bank reserve is ever handed out.
+-- --------------------------------------------------------------------- --
+
+M.isFoundationSite = isFoundationSite
+
+-- per species: traitmaxed (perfect) princesses / drones in cargo + storage,
+-- and the storage drone records (largest stack first) to withdraw from
+function M.traitmaxStock(ctx)
+  local traits = pbTraits(ctx)
+  local out = {}
+  if #traits == 0 then return out end
+  for _, r in ipairs(beeRecords(ctx, traits)) do
+    if r.species and w_isPerfect(ctx, traits, r.genotype) then
+      local s = out[r.species] or { princesses = 0, drones = 0, droneRecs = {} }
+      out[r.species] = s
+      if r.role == "princess" then s.princesses = s.princesses + (r.size or 1)
+      elseif r.role == "drone" then
+        s.drones = s.drones + (r.size or 1)
+        if r.where == "storage" then s.droneRecs[#s.droneRecs + 1] = r end
+      end
+    end
+  end
+  for _, s in pairs(out) do
+    table.sort(s.droneRecs, function(a, b) return (a.size or 0) > (b.size or 0) end)
+  end
+  return out
+end
+
+-- the bank reserve in drones (1/16 policy: config.genebank.minDrones)
+function M.reserveDrones(ctx)
+  local _, d = reserve(ctx)
+  return d
+end
+
+-- {slot, stack} of every stack in the chest at pos (flies there)
+function M.chestStacks(ctx, pos)
+  local w = ctx.world
+  if not (pos and w.nav.gotoXZ(pos.x, pos.z)) then return nil, "nav_failed" end
+  local down = w.sides.down
+  local size = w.ic.getInventorySize(down)
+  if not size or size <= 0 then return nil, "not_an_inventory" end
+  local out = {}
+  for s = 1, size do
+    local st = w.ic.getStackInSlot(down, s)
+    if st then out[#out + 1] = { slot = s, stack = st } end
+  end
+  return out
+end
+
+-- the species name of a bee item (analyzed or not), or nil
+function M.beeSpeciesOf(ctx, stack)
+  local w = ctx.world
+  local st0 = storage(ctx)
+  local classify = (st0 or {}).classify or legacyClassify(w)
+  local bee = stack and classify(stack)
+  return bee and bee.species or nil, bee and bee.role or nil
+end
+
+-- suck one chest slot (robot must be above that chest) into a free cargo slot
+function M.suckChestSlot(ctx, slot)
+  local w = ctx.world
+  local free = freeCargoSlot(ctx)
+  if not free then return nil, "cargo_full" end
+  w.robotLib.select(free)
+  local ok = w.ic.suckFromSlot(w.sides.down, slot)
+  readCargo(ctx)
+  if not ok then return nil, "suck_failed" end
+  return free
+end
+
+-- drop cargo slots into the chest at pos; returns items moved, slots left over
+function M.dropCargoAt(ctx, pos, slots)
+  local w = ctx.world
+  if not (pos and w.nav.gotoXZ(pos.x, pos.z)) then return 0, slots end
+  local down = w.sides.down
+  local size = w.ic.getInventorySize(down) or 0
+  local moved, rest = 0, {}
+  for _, slot in ipairs(slots) do
+    w.robotLib.select(slot)
+    local st = w.ic.getStackInInternalSlot(slot)
+    local before = (st and st.size) or 0
+    for s = 1, size do
+      if not w.ic.getStackInInternalSlot(slot) then break end
+      w.ic.dropIntoSlot(down, s)
+    end
+    local after = w.ic.getStackInInternalSlot(slot)
+    moved = moved + before - ((after and after.size) or 0)
+    if after then rest[#rest + 1] = slot end
+  end
+  readCargo(ctx)
+  return moved, rest
+end
+
+-- withdraw n traitmaxed drones of X from storage into cargo; never below
+-- `keep` (the reserve) counting every traitmaxed X drone. Returns the cargo
+-- slots and how many came out.
+function M.withdrawTraitmaxDrones(ctx, X, n, keep)
+  local st = storage(ctx)
+  if not st then return {}, 0, "no_storage_cache" end
+  local stock = M.traitmaxStock(ctx)[X]
+  if not stock then return {}, 0, "none" end
+  local spare = stock.drones - (keep or 0)
+  local want = math.min(n, spare)
+  local slots, got = {}, 0
+  for _, r in ipairs(stock.droneRecs) do
+    if got >= want then break end
+    local free = freeCargoSlot(ctx)
+    if not free then break end
+    local take = math.min(want - got, r.size or 1)
+    local moved = st:withdraw(r.store, r.slot, take, free)
+    syncFromCache(ctx, st)
+    if moved and moved > 0 then slots[#slots + 1] = free; got = got + moved end
+  end
+  readCargo(ctx)
+  return slots, got
 end
 
 -- --------------------------------------------------------------------- --

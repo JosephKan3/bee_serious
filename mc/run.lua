@@ -115,6 +115,7 @@ local function main()
     require("core.nodes.s1")
     require("core.nodes.pb")
     require("core.nodes.s2") -- spread loop (T11 -> Reach -> Sel2); world methods still stubs
+    require("core.nodes.req") -- MVP drone requests: Req -> VisitR -> rGrow -> rFetch -> EnqR, else Mode
   end
   local RobotWorld = require("mc.world.robot_world")
 
@@ -372,14 +373,14 @@ local function main()
       clearSiteState()
       local an = world.analyzePending(ctx)
       if an then print("[analyze] " .. an) end
-      local n, name = 0, "Mode"
+      local n, name = 0, "Req"
       while name and n < 40 do
         local r = Engine.step(ctx, name)
         n = n + 1
         -- Enq1 is the act of this descent (load, or an honest refusal);
         -- Chk1/Bank only matter once a donor is banked, which T7 already
         -- accounts for on the next round
-        if r.node == "Enq1" or r.node == "Enq2" or r.node == "Enq3" or r.node == "Cross2" then break end
+        if r.node == "Enq1" or r.node == "Enq2" or r.node == "Enq3" or r.node == "EnqR" or r.node == "Cross2" then break end
         name = r.next
       end
       -- [s1-diag]: when the scheduler concedes, dump exactly what it saw

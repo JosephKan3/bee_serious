@@ -195,6 +195,31 @@ bank chest, **one bee**, but only while X is above its drone reserve
 (`s1_scheduler_core.droneSurplus`). The reserve itself is never fetched (only `grow`
 reads the bank freely).
 
+#### DRONE REQUESTS (mc/ backend MVP, 2026-12-01)
+
+Every engine descent now starts at **`Req`** (`core/nodes/req.lua`), which runs in front of `Mode`:
+
+```mermaid
+flowchart TD
+    Req{"pending request this apiary may take?<br/>(req_core.pick)"} -->|yes| VisitR["visitApiary()"] --> rGrow["job = grow X,<br/>traitmax princess x traitmax drone"]
+    rGrow --> rFetch["fetchJobParents()"] --> EnqR["enqueueBreedingJob()"]
+    Req -->|no| Mode
+```
+
+**Inputs and claims**
+- `ctx.state.requestGrow` lists the species whose orders are still short. `mc/features/requests.lua` sets it at each round end.
+- The **foundation (special mutation) apiary never takes a request**. User rule: mutations come first there, and every other apiary puts requests first.
+- One apiary works per species, using the same claims as above (`_busyElsewhere`). Different species run in parallel.
+
+**The grow itself**
+- With `traitmaxOnly`, `enqueueBreedingJob` loads only a traitmaxed princess with a traitmaxed drone.
+- If either is missing, it answers `request_blocked: ...` and grows nothing.
+
+**Round-end feature (`requests.lua`)**
+- **Menu chest:** holds one traitmaxed drone token per finished bank, meaning a bank with a traitmax princess and drones above the reserve.
+- **`fulfil_requests` command:** the robot sucks the drone tokens out of the request chest, queues one 64-drone order per token, and puts the tokens back in the menu chest.
+- **Delivery:** an order is delivered to the output chest only when a full stack sits **above** `genebank.minDrones`. The reserve is never handed out. Delivery raises a `request_done` notice, or `output_full` if the chest is full.
+
 #### THE RESERVE INVARIANT (the bank is capital — spend only surplus)
 
 Each species keeps an **inviolable bank**: `minPrincesses` pure princesses (default 1)
