@@ -1189,5 +1189,40 @@ do
   PLAN.perTrait = nil
 end
 
+-- FERTILITY-1 DONOR (user, 2026-11-30, Timmy's Rocky at 1P/1D: "it's not
+-- like the bank has any value if it can't multiply"): the combine may spend
+-- its pure drones down to the last; an emptied fert-1 bank is not re-bred
+do
+  -- Majestic (lifespan donor) at fertility 1: 1 pure princess + 1 pure drone
+  resetPen()
+  chest[1] = bee("princess", "Majestic", "Majestic", 1, { 1, 10 }, { 1, 10 })
+  chest[2] = bee("drone", "Majestic", "Majestic", 1, { 1, 10 }, { 1, 10 })
+  chest[6] = bee("princess", "Common", "Noble", 1, { 4, 40 }, { 4, 40 })      -- fertility GG, needs lifespan
+  local world, ctx = newRun()
+  descendFromVisit3(ctx)
+  local job = ctx.state.currentJob or {}
+  check("fert-1 donor: its LAST pure drone feeds the combine (the lifespan source)",
+    job.drone and job.drone.species == "Majestic" and job.drone.pure,
+    job.drone and tostring(job.drone.species) or tostring(job.need or job.type))
+  check("...no donor breed or grow for the fert-1 donor",
+    ctx.state.pbDonorSpecies == nil and ctx.state.pbGrowSpecies == nil,
+    tostring(ctx.state.pbDonorSpecies) .. "/" .. tostring(ctx.state.pbGrowSpecies))
+  -- ... its drone spent: the empty fert-1 bank does not start a donor breed
+  chest[2] = nil
+  world, ctx = newRun()
+  world.computePerfectTraits(ctx)
+  check("fert-1 donor with no pure drone left -> no donor breed", ctx.state.pbDonorSpecies == nil,
+    tostring(ctx.state.pbDonorSpecies))
+  -- a FERTILE donor at its reserve keeps it (6 Majestic drones <= minD 8)
+  resetPen()
+  chest[6] = bee("princess", "Common", "Noble", 1, { 4, 40 }, { 4, 40 })
+  world, ctx = newRun()
+  descendFromVisit3(ctx)
+  job = ctx.state.currentJob or {}
+  check("fertile donor at its reserve: its pure drones stay banked",
+    not (job.drone and job.drone.species == "Majestic" and job.drone.pure),
+    job.drone and tostring(job.drone.species) or tostring(job.need or job.type))
+end
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

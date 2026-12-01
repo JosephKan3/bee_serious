@@ -1141,6 +1141,7 @@ function M.perfectBeeBanked(ctx)
   return ok
 end
 
+local fert1Species -- defined below (the X traitmax breed); used by p1 and p3
 -- p1: traits, census, and whether a donor needs growing first
 function M.computePerfectTraits(ctx)
   bump(ctx, "computePerfectTraits")
@@ -1197,7 +1198,10 @@ function M.computePerfectTraits(ctx)
   for _, sp in ipairs(donors) do
     local dt = M.donorTraits(ctx, sp, traits)
     local n = onIt[sp] or 0
-    if #dt > 0 and n < cap and (bestN == nil or n < bestN)
+    -- a FERTILITY-1 donor is never re-bred: its pure bees can't multiply,
+    -- so the combine spends them directly (selectQualityDrone) and its bank
+    -- running out is expected, not a lost allele
+    if #dt > 0 and n < cap and (bestN == nil or n < bestN) and not fert1Species(ctx, bees, sp)
         and not M.donorAllelesBanked(bees, sp, dt) and M.hasCarrierPrincess(bees, sp) then
       ctx.state.pbDonorSpecies, ctx.state.pbDonorTraits, bestN = sp, dt, n
     end
@@ -1363,8 +1367,13 @@ function M.selectQualityDrone(ctx)
   end
   local minP, minD, bankD = reserve(ctx)
   local banked = pb.T and PBC.lineBanked(pb.bees or {}, pb.T, pb.keys, minP, bankD, pendingPerfect(ctx))
+  -- a fertility-1 DONOR's drones are free to spend (PBC.spendable freeSpecies)
+  local free = {}
+  for sp in pairs((ctx.state.traitmaxPlan or {}).donorSet or {}) do
+    if fert1Species(ctx, pb.bees or {}, sp) then free[sp] = true end
+  end
   local _, drones = PBC.spendable(pb.bees or {}, minP, minD, nil,
-    { perfectMinD = bankD, bankFn = banked and pb.isLine or nil })
+    { perfectMinD = bankD, bankFn = banked and pb.isLine or nil, freeSpecies = free })
   -- CONVERGE: a perfect princess gets the perfect drone closest to the line
   -- genome (homozygous T on every chromosome = identical, stackable young)
   if pb.T and princess.gene and w.breeding.isPurebred(pb.traits, princess.genotype) then
@@ -1894,7 +1903,7 @@ end
 -- every free pure X princess has active fertility 1 (in-game: Rocky). A
 -- pure x pure cross then returns one drone for the one it spends, so X's
 -- bank can never grow; X needs fertility bred IN.
-local function fert1Species(ctx, recs, X)
+function fert1Species(ctx, recs, X)
   local any = false
   for _, r in ipairs(recs) do
     if r.pure and r.species == X and r.role == "princess" and r.where ~= "apiary" then

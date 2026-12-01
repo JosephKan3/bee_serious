@@ -111,7 +111,11 @@ function M.spendable(bees, minP, minD, isPerfectFn, opts)
       if ok and perfect then ok = perfP > minP end
       if ok then princesses[#princesses + 1] = b end
     elseif b.role == "drone" then
-      local ok = not b.pure or (r and r.drones > minD)
+      -- opts.freeSpecies[sp]: a FERTILITY-1 donor (user, 2026-11-30: "it's
+      -- not like the bank has any value if it can't multiply"): pure x pure
+      -- returns one drone per drone spent, so its reserve can never grow;
+      -- every pure drone of it is spendable, down to the last
+      local ok = not b.pure or (r and r.drones > minD) or (opts.freeSpecies or {})[b.species]
       if ok and perfect then ok = perfD > perfectMinD end
       if ok then drones[#drones + 1] = b end
     end
