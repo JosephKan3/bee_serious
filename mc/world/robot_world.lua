@@ -2177,6 +2177,7 @@ function M._wikiTraitmaxJob(ctx, X, recs, traits)
   table.sort(P, function(a, b) if a.c ~= b.c then return a.c < b.c end return a.n > b.n end)
   local NAME = { "finish", "het x het", "starter x fewest-missing carrier", "carrier x starter drone",
                  "recycle x starter drone" }
+  local lineGrow = false
   local rescueFloor = fert1Species(ctx, recs, X) and 1 or math.max(1, minD - (tonumber(w.config.rescueFromBank) or 2))
   for _, p in ipairs(P) do
     local d, rescue
@@ -2208,7 +2209,29 @@ function M._wikiTraitmaxJob(ctx, X, recs, traits)
         end
       end
     else
-      d = pick(starterDrone, good, p.ind) or pick(nearStarter, good, p.ind)
+      -- a starter drone = a giga LINE drone (recycling onto anything else
+      -- never makes a line-genome starter)
+      d = pick(function(e) return starterDrone(e) and isLine ~= nil and isLine(e.r) end, good, p.ind)
+      if not d and not lineGrow then
+        -- LINE GROW (in-game, Lenny 2026-12-01: the line had exactly its 64
+        -- reserve drones, none spendable): breed the line's bank princess
+        -- with a line drone (pure x pure: +fertility-1 line drones, the
+        -- princess comes back as her identical daughter) -- one apiary
+        lineGrow = true
+        local lineSp
+        for _, r in ipairs(recs) do if r.role == "drone" and isLine and isLine(r) then lineSp = r.species; break end end
+        if lineSp then
+          local TR, keysR, isLineR = speciesLine(ctx, recs, traits, lineSp)
+          local isPerfect = function(g) return w_isPerfect(ctx, traits, g) end
+          local pair = PBC.bankCross(recs, lineSp, isPerfect, droneScore(ctx, traits, isLineR, TR, keysR), isLineR)
+          if pair and isLine(pair.princess) and isLine(pair.drone) then
+            return { type = "imprint", princess = pair.princess, drone = pair.drone, score = 0,
+                     kind = "traitmax breed (wiki: grow the giga line for starter drones, " .. X .. ")",
+                     upgrade = lineSp }
+          end
+        end
+      end
+      d = d or pick(starterDrone, good, p.ind) or pick(nearStarter, good, p.ind)
     end
     if d then
       return { type = "imprint", princess = p.r, drone = d.r, score = 0,

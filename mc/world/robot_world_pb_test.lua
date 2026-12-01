@@ -596,6 +596,9 @@ check("wiki: a princess perfect but for species (X het) goes first: HET x HET",
 wj, wm = wikiJob(function() chest[11] = bee("princess", "Majestic", "Majestic", 1, GOOD, GOOD) end)
 check("wiki: a traitmaxed princess that is NOT the giga line genome is no starter (recycled instead)",
   tostring(wj.kind):find("wiki 3") == nil and wj.princess and wj.princess.species ~= "Noble", wm)
+wj, wm = wikiJob(function() chest[8].size = 8 end)                   -- line drones = the 8 reserve: none spendable
+check("wiki: no spendable giga line drone -> GROW the line (bank princess x line drone), reserve kept",
+  tostring(wj.kind):find("grow the giga line") ~= nil and wj.princess.slot == 7 and wj.drone and wj.drone.slot == 8, wm)
 do -- the wiki method runs in parallel: a claimed traitmax target stays pickable
   perfectPen()
   config.traitmaxMethod = "wiki"
