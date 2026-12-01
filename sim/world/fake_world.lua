@@ -2161,11 +2161,11 @@ function M.restockFromStorage(ctx)
 end
 
 -- ctx.world.needCharge(ctx) -- mirrors Nav.needCharge (bee_keeper_nav.lua:
--- 257): energy fraction below config.chargeThreshold (default 0.2). Free
+-- 257): energy fraction below config.chargeThreshold (default 0.3). Free
 -- (no travel) -- just reads the tracked energy level.
 function M.needCharge(ctx)
   local world = ctx.world._fake
-  local threshold = (ctx.state.config and ctx.state.config.chargeThreshold) or 0.2
+  local threshold = (ctx.state.config and ctx.state.config.chargeThreshold) or 0.3
   return (world.energy / world.maxEnergy) < threshold
 end
 

@@ -122,7 +122,7 @@ return {
   -- Charger position (dead-reckoned x,z, same origin as Nav.setHome) and
   -- whether to auto-return there when low on charge each cycle.
   needCharge = true,
-  chargeThreshold = 0.2,
+  chargeThreshold = 0.3, -- 0.2 until 2026-12-01: Watson ran dry off the charger
   chargerPos = { x = 0, z = 0 },
 
   -- Genebank: per-species purebred reserves that keep a breeding program from

@@ -607,7 +607,7 @@ end
 
 function M.needCharge(ctx)
   local threshold = (ctx.state.config and ctx.state.config.chargeThreshold)
-    or ctx.world.config.chargeThreshold or 0.2
+    or ctx.world.config.chargeThreshold or 0.3
   return ctx.world.nav.needCharge(threshold)
 end
 
