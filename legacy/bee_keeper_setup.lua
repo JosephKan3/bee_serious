@@ -94,6 +94,8 @@ end
 function M.classifyBlock(config, blockName, invName, invSize)
   if matchesAny(blockName, config.apiaryBlockNames) then return "apiary" end
   if matchesAny(blockName, config.trashBlockNames) then return "trash" end
+  -- MVP lamp alert: the lever the robot flips (useDown) to light the lamp
+  if blockName and tostring(blockName):lower():find("lever") then return "lever" end
   -- the PRODUCT DUMP (combs/pollen/jelly go there, robot_world.trashCombs)
   if matchesAny(blockName, config.productBlockNames) then return "product" end
   if nameLooksLike(config.honeyStoreNames, blockName, invName) then return "honey" end
@@ -104,8 +106,13 @@ end
 -- ROLE PROMPT (user 2026-12-01): every inventory the scan finds (not an
 -- apiary or trash can) is shown with the classifier's guess and the user
 -- picks its role: h = honey, p = products, s = free bee storage, b = bee
--- bank. Blank keeps the guess. Pure; returns the role or nil (re-ask).
-local ROLE_KEYS = { h = "honey", p = "product", s = "storage", b = "bank" }
+-- bank; MVP (2026-12-01): o = output (bees for the user: manual mutation
+-- pairs, request drones), i = input (the user's finished mutations / fresh
+-- bees), m = menu (one traitmaxed drone token per bank), r = request.
+-- Blank keeps the guess. Pure; returns the role or nil (re-ask).
+local ROLE_KEYS = { h = "honey", p = "product", s = "storage", b = "bank",
+  o = "output", i = "input", m = "menu", r = "request" }
+M.ROLE_KEYS = ROLE_KEYS
 function M.parseRole(line, guess)
   local k = tostring(line or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
   if k == "" then return guess end
@@ -320,6 +327,7 @@ function M.scanArea(config, width, depth)
 
   local apiarySites, storageSites, honeySites, trashSites = {}, {}, {}, {}
   local productSites, bankSites = {}, {}
+  local roleSites = {} -- MVP: output / input / menu / request chests, the lamp lever
   local cells = sweepCells(width, depth)
   local readLine = config.readLine or function() return io.read() end
 
@@ -340,7 +348,7 @@ function M.scanArea(config, width, depth)
         repeat
           print(string.format("Inventory at (%d,%d): %s [%s], guess %s.",
             cell[1], cell[2], tostring(okN and invName or blockName), tostring(blockName), cat))
-          io.write("  Role? h=honey p=products s=bee storage b=bee bank (Enter = guess): ")
+          io.write("  Role? h=honey p=products s=bee storage b=bee bank o=output i=input m=menu r=request (Enter = guess): ")
           role = M.parseRole(readLine(), cat)
         until role
         cat = role
@@ -353,7 +361,11 @@ function M.scanArea(config, width, depth)
         -- a bank chest is bee storage too (the storage network spans it)
         table.insert(storageSites, { x = cell[1], z = cell[2] })
         table.insert(bankSites, { x = cell[1], z = cell[2] })
-      elseif cat == "storage" then table.insert(storageSites, { x = cell[1], z = cell[2] }) end
+      elseif cat == "storage" then table.insert(storageSites, { x = cell[1], z = cell[2] })
+      elseif cat == "output" or cat == "input" or cat == "menu" or cat == "request" then
+        roleSites[cat] = roleSites[cat] or { x = cell[1], z = cell[2] } -- first one wins
+      elseif cat == "lever" then
+        roleSites.lever = roleSites.lever or { x = cell[1], z = cell[2] } end
     else
       print(string.format("Skipped cell (%d,%d): could not reach it", cell[1], cell[2]))
     end
@@ -366,7 +378,7 @@ function M.scanArea(config, width, depth)
 
   return { apiarySites = apiarySites, storageSites = storageSites,
     honeySites = honeySites, trashSites = trashSites, productSites = productSites,
-    bankSites = bankSites }
+    bankSites = bankSites, roleSites = roleSites }
 end
 
 -- ============================================================
@@ -468,7 +480,13 @@ function M.run(config)
   local saved = { sites = sites, storagePositions = storagePositions, storagePos = storagePos,
     bankStoragePositions = bankStoragePositions,
     honeyStoragePos = honeyStoragePos, trashPos = trashPos, width = width, depth = depth,
-    productPositions = (result.productSites and #result.productSites > 0) and result.productSites or nil }
+    productPositions = (result.productSites and #result.productSites > 0) and result.productSites or nil,
+    -- MVP chest roles + the lamp lever (mc/run reads these; mc/features use them)
+    outputPos = result.roleSites and result.roleSites.output,
+    inputPos = result.roleSites and result.roleSites.input,
+    menuPos = result.roleSites and result.roleSites.menu,
+    requestPos = result.roleSites and result.roleSites.request,
+    lampLeverPos = result.roleSites and result.roleSites.lever }
   saveFile(M.SITES_FILE, saved)
   print(string.format("Saved %d apiary site(s), %d bee-storage block(s)%s%s to %s.",
     #sites, #storagePositions,

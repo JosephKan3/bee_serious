@@ -139,6 +139,11 @@ local function main()
   config.storagePos = config.storagePos or saved.storagePos
   config.honeyStoragePos = config.honeyStoragePos or saved.honeyStoragePos
   config.trashPos = config.trashPos or saved.trashPos
+  -- MVP chest roles picked at setup (legacy/bee_keeper_setup ROLE_KEYS) and
+  -- the lamp lever it found; each {x,z} or nil. Used by mc/features/*.
+  for _, k in ipairs({ "outputPos", "inputPos", "menuPos", "requestPos", "lampLeverPos" }) do
+    config[k] = config[k] or saved[k]
+  end
   config.workingSlots = L.resolveWorkingSlots(config)
   print(string.format("sites=%d storages=%d honey=%s trash=%s",
     #config.sites, #(config.storagePositions or {}),
@@ -312,6 +317,26 @@ local function main()
   print("storage: " .. (useCache and "slot cache (mc/world/storage_cache)" or "legacy calls (nocache)"))
   local ctx = Context.new(world, { config = { chargeThreshold = config.chargeThreshold } })
 
+  -- MVP features (mc/features.lua): each session's code hooks in here
+  local Out, Notices, Cmds = require("mc.out"), require("mc.notices"), require("mc.user_cmds")
+  Out.configure({ debug = config.debug, screen = print })
+  local Features = require("mc.features")
+  local features = Features.load(config)
+  local stopWhy
+  local fx = { config = config, world = world, ctx = ctx, nav = Nav, robot = robotLib,
+    component = component, sides = require("sides"), out = Out,
+    notices = Notices.load(), cmds = Cmds.load(),
+    requestStop = function(why) stopWhy = why or "requested" end }
+  for _, e in ipairs(features) do
+    if e.broken then print("[features] " .. e.name .. " failed to load: " .. e.broken) end
+  end
+  local function runHook(hook, ...)
+    fx.notices, fx.cmds = Notices.load(), Cmds.load()
+    for _, err in ipairs(Features.call(features, hook, fx, ...)) do print("[features] " .. err) end
+    Notices.save(fx.notices); Cmds.save(fx.cmds)
+  end
+  runHook("startup")
+
   Engine.onStep = function(r)
     print(string.format("[step] %s -> %s : %s",
       table.concat(r.path, ">"), tostring(r.next), tostring(r.status)))
@@ -439,7 +464,12 @@ local function main()
         print(string.format("[mem] free %d KiB of %d", computer.freeMemory() // 1024, computer.totalMemory() // 1024))
       end
       writeBankReport()
-      if world.needCharge(ctx) then
+      runHook("roundEnd", round)
+      if world.needCharge(ctx) and not config.reanchorOnCharge then
+        -- user rule (2026-12-01): the re-anchor stays Watson-only unless the
+        -- drift shows up elsewhere -> config.reanchorOnCharge (his config)
+        print("[cycle] " .. world.chargeAtHome(ctx))
+      elseif world.needCharge(ctx) then
         local ok, why = anchorAtHome()
         if not ok then
           LOST = true
@@ -457,6 +487,10 @@ local function main()
         print(string.format("[cycle] mc_stop found: stopping after round %d/%d", round, rounds))
         break
       end
+      if stopWhy then
+        print(string.format("[cycle] stop requested (%s): stopping after round %d/%d", stopWhy, round, rounds))
+        break
+      end
       if round < rounds then os_.sleep(5) end
     end
   else
@@ -470,6 +504,7 @@ local function main()
   end
 
   if writeBankReport then writeBankReport() end
+  runHook("runEnd")
   local ok, reason = Nav.gotoHome()
   print("returned home: " .. tostring(ok) .. " " .. tostring(reason or ""))
   -- Nav.gotoHome restores position but NOT facing, and the next run's

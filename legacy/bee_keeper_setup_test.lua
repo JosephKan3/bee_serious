@@ -165,6 +165,9 @@ do
   check("parseRole: p -> product, B -> bank", Setup.parseRole("p", "storage") == "product"
     and Setup.parseRole(" B ", "storage") == "bank")
   check("parseRole: junk -> nil (re-ask)", Setup.parseRole("x", "storage") == nil)
+  check("parseRole: MVP roles o/i/m/r", Setup.parseRole("o", "storage") == "output"
+    and Setup.parseRole("i", "storage") == "input" and Setup.parseRole("m", "storage") == "menu"
+    and Setup.parseRole("r", "storage") == "request")
   visitedCells = {}
   blocksByCell = {
     ["1:1"] = "Forestry:apiculture",
