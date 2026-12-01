@@ -1417,5 +1417,24 @@ do
     job.drone and tostring(job.drone.species) or tostring(job.need or job.type))
 end
 
+-- TIMING: config.timing wraps the world API + hardware, one [timing] block per round
+do
+  resetPen()
+  config.timing = true
+  local printed = {}
+  local realPrint = print
+  print = function(s) printed[#printed + 1] = tostring(s) end
+  local tw, tctx = newRun()
+  tw.visitAllApiaries(tctx)
+  tw.syncBankChest(tctx)
+  print = realPrint
+  config.timing = nil
+  local block = table.concat(printed, " | ")
+  check("TIMING: a [timing] block after the round's bank sync, with api + hw lines",
+    block:find("%[timing%] round:") and block:find("api: .*visitAllApiaries") and block:find("hw: .*legacy%.harvestSite"), block)
+  check("TIMING: the robot still works through the timed proxies (scan read the chest)",
+    tctx.state.storage ~= nil or tctx.state.cargo ~= nil)
+end
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)

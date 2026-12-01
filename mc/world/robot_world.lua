@@ -3349,10 +3349,41 @@ function M.new(opts)
     foundation = opts.foundation,     -- Watson's dislocator (mc/run; see specialGate)
     backend = "mc",
   }
+  -- TIMING (config.timing): time every world step + the hardware under it,
+  -- one [timing] block per round (mc/world/timing.lua)
+  local T
+  if opts.config.timing then
+    T = require("mc.world.timing").new()
+    world.timing = T
+    world.nav = T.wrapLib(world.nav, "nav")
+    world.ic = T.wrapLib(world.ic, "ic")
+    world.robotLib = T.wrapLib(world.robotLib, "robot")
+    world.beekeeper = T.wrapLib(world.beekeeper, "beekeeper")
+    world.legacy = T.wrapLib(world.legacy, "legacy")
+    if os and os.sleep and not M._sleepTimed then
+      local sleep = os.sleep
+      M._sleepTimed = true
+      os.sleep = function(...) local t = world.timing; if t then return t.hw("os.sleep", sleep)(...) end return sleep(...) end
+    end
+  end
   for k, v in pairs(M) do
     if type(v) == "function" and k ~= "new" and k ~= "readCargo" and k ~= "refreshCensus"
         and k ~= "_conditionGate" and k ~= "_storage" and k ~= "bankReport" then
-      world[k] = v
+      if T and k:sub(1, 1) ~= "_" then
+        local f = T.api(k, v)
+        if k == "syncBankChest" then
+          -- the end of a round: print where its time went
+          world[k] = function(...)
+            local r = table.pack(f(...))
+            if T.depth == 0 then print(T.report("round")) end
+            return table.unpack(r, 1, r.n)
+          end
+        else
+          world[k] = f
+        end
+      else
+        world[k] = v
+      end
     end
   end
   return world

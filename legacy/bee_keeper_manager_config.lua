@@ -231,6 +231,11 @@ return {
   -- false = keep them (cargo fills up).
   trashCombs = true,
 
+  -- TIMING diagnostics (mc/world/timing.lua): one [timing] block per round
+  -- in the log: wall time, the slowest world steps, the slowest hardware
+  -- calls (flight, slot reads, harvests, sleeps) and pure-Lua time.
+  timing = true,
+
   -- DISCARD drones that aren't part of a bank (into the trash at trashPos):
   --   discardJunkDrones   true = trash them from cargo each round and purge
   --                       up to purgeStacksPerRound stacks from the chests
