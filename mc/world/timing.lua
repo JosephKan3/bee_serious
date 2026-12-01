@@ -63,6 +63,27 @@ function M.wrapProxy(p, tag)
   rawset(p, "__timed", true)
 end
 
+-- Put OpenOS's own os.sleep back (boot/02_os.lua, verbatim). The first
+-- timing build (dd679b3) wrapped os.sleep in a closure over that run's whole
+-- world, re-wrapping on every mc/run start: each restart kept the previous
+-- run's world alive (in-game: 921 -> 84 KiB free after the scan, then OOM).
+-- os.sleep is global, so only replacing it frees them.
+function M.resetSleep()
+  local okC, computer = pcall(require, "computer")
+  local okE, event = pcall(require, "event")
+  if not (okC and okE and type(computer) == "table" and type(event) == "table"
+      and computer.uptime and event.pull) then return false end
+  os.sleep = function(timeout)
+    checkArg(1, timeout, "number", "nil")
+    local deadline = computer.uptime() + (timeout or 0)
+    repeat
+      event.pull(deadline - computer.uptime())
+    until computer.uptime() >= deadline
+  end
+  shared.sleepWrapped = false
+  return true
+end
+
 -- os.sleep, once per boot
 function M.wrapSleep()
   if not os.sleep or shared.sleepWrapped then return end

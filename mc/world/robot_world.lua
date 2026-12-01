@@ -36,6 +36,9 @@
 local M = {}
 local SC = require("mc.world.storage_cache")
 local PBC = require("core.nodes.pb_core")
+-- every mc/run start: drop any os.sleep wrapper an older build left behind
+-- (it pinned a whole previous run in memory; see timing.resetSleep)
+pcall(function() require("mc.world.timing").resetSleep() end)
 local S1C = require("core.nodes.s1_scheduler_core")
 
 -- --------------------------------------------------------------------- --
