@@ -354,21 +354,31 @@ end
 -- still needs building), the loop moves on to the NEXT step rather than
 -- blocking immediately — matching legacy's `if job then return job end`
 -- inside the same for-loop (not "stop at the first unmet tier").
+-- TWO PASSES (2026-11-30, Bobby stuck 30 rounds toward Machinist): a
+-- parent's "princess_surplus" tier exists only to feed its child step, so
+-- every step's reserve / drones tiers go first and the surplus tiers after.
+-- In one pass the parent (earlier in the tree) won: seedPrincess Industrious
+-- made a Diligent/Industrious princess, the next round Diligent's surplus
+-- convert took her (she counts as a Diligent carrier) back to Diligent, and
+-- Industrious' fix (that princess x one of 48 carrier drones) never ran.
+-- Same loop Noble <-> Imperial.
 function M.deepestUnmetStep(state)
-  for _, step in ipairs(state.steps or {}) do
-    local tier = not M.isBusy(state, step.result) and M.unmetTier(state, step)
-    if tier then
-      local X, A, B = step.result, step.princess, step.drone
-      local job
-      if tier == "princess_reserve" or tier == "princess_surplus" then
-        job = M.buildPrincessJob(state, X, A, B)
-      else
-        job = M.buildDroneJob(state, X, A, B)
+  for pass = 1, 2 do
+    for _, step in ipairs(state.steps or {}) do
+      local tier = not M.isBusy(state, step.result) and M.unmetTier(state, step)
+      if tier and (tier == "princess_surplus") == (pass == 2) then
+        local X, A, B = step.result, step.princess, step.drone
+        local job
+        if tier == "princess_reserve" or tier == "princess_surplus" then
+          job = M.buildPrincessJob(state, X, A, B)
+        else
+          job = M.buildDroneJob(state, X, A, B)
+        end
+        if job then return { step = step, tier = tier, job = job } end
       end
-      if job then return { step = step, tier = tier, job = job } end
+      -- this step's bank is satisfied for now (or nothing on hand can
+      -- advance it yet) -> continue up the tree to the next step.
     end
-    -- this step's bank is satisfied for now (or nothing on hand can
-    -- advance it yet) -> continue up the tree to the next step.
   end
   return nil
 end

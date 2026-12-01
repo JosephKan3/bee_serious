@@ -62,6 +62,32 @@ local function withReady(extra)
 end
 
 -- ============================================================
+-- the parent's SURPLUS tier never converts away a child's carrier princess
+-- (2026-11-30, Bobby: seedPrincess Industrious <-> convert Diligent, 30
+-- rounds): the child's reserve tier (fix) runs first
+do
+  local st = {
+    banks = { Common = b(3, 40), Cultivated = b(3, 40), Diligent = b(1, 32), Industrious = b(0, 0) },
+    convertible = { Diligent = 1, Industrious = 1 },     -- ONE Diligent/Industrious princess
+    convertibleDrones = { Industrious = 48 },
+    steps = { { result = "Diligent", princess = "Common", drone = "Cultivated" },
+              { result = "Industrious", princess = "Diligent", drone = "Cultivated" } },
+    baseSpecies = { Common = true, Cultivated = true }, target = "Industrious",
+    minPrincesses = 1, minDrones = 16,
+  }
+  local u = S.deepestUnmetStep(st)
+  check("child's carrier princess: fix Industrious, not the parent's surplus convert to Diligent",
+    u and u.job.type == "fix" and u.job.species == "Industrious",
+    u and (u.job.type .. " " .. tostring(u.job.species or u.job.to)) or "nil")
+  -- no Industrious carrier princess: the parent's surplus still gets built
+  st.convertible = { Diligent = 1 }
+  u = S.deepestUnmetStep(st)
+  check("...with no child carrier, the parent's surplus tier still runs (convert Diligent)",
+    u and u.job.type == "convert" and u.job.to == "Diligent",
+    u and (u.job.type .. " " .. tostring(u.job.species or u.job.to)) or "nil")
+end
+
+-- ============================================================
 -- Reached
 do
   local j = nextJob(state({ Noble = b(1, 0) }))

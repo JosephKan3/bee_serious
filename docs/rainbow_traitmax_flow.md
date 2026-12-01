@@ -18,7 +18,8 @@ The chart is executed as a **goal stack with numbered priorities**:
 - A **childless (leaf) node is popped**, and control returns to its parent, which then
   tries its next-lower-priority child (or is itself popped). This is exactly how
   `nextJob` already behaves: base-species tier before intermediate tier, and within a
-  step `princess-reserve(1) → drones(2) → princess-surplus(3)`; the first unmet tier
+  step `princess-reserve(1) → drones(2) → princess-surplus(3)` (mc/ c4: tiers 1-2 of
+  every step first, then the surplus tiers, so a parent never converts away its child's carrier); the first unmet tier
   emits the job, otherwise the step is "popped" and the next step up the tree is tried.
 - The whole traversal is a **pure function** `decide(state) → action`. That's the
   validation hook you want: **sim and Minecraft both call the same `decide`** on the
@@ -206,7 +207,10 @@ flowchart TB
     c4 -->|"none open: every unmet species busy"| cIdle["job = blocked: idle, no parallel job (apiary stays empty)"]
     c4 -->|"1: princess<reserve"| bpj["buildPrincessJob(X,A,B)"]
     c4 -->|"2: drones<reserve+surplus"| bdj["buildDroneJob(X,A,B)<br/>last rung: free hybrid princess x X drone (seedCarrier)"]
-    c4 -->|"3: princess<surplus owed"| bpj
+    c4 -->|"3: princess<surplus owed (SECOND pass: only after every step's tiers 1-2 found no job)"| bpj
+  %% 2026-11-30 (Bobby, 30 rounds stuck toward Machinist): in one pass the parent's
+  %% surplus convert (Diligent) took the child's carrier princess (Diligent/Industrious)
+  %% back to the parent before the child's fix could run. Surplus tiers go last now.
     bpj --> spec["jobParentSpec(job) → {princess spec, drone spec}"]
     bdj --> spec
     spec --> dir["DIRECTION: princess = allele1 (A), drone = allele2 (B). mutate may fall back to a CARRIER (V:A / W:B)"]
