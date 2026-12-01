@@ -4,7 +4,7 @@
 -- real bee item from the chests (for the item/tag shape) and rewrites every
 -- chromosome to the species' template below.
 --
---   mkbee Rocky <princesses> <drones> [dry] [pen2|pen3|pen4|watson|sherlock|martin|fister|elly]
+--   mkbee Rocky <princesses> <drones> [dry] [pen2|pen3|pen4|watson|sherlock|martin|martin_in|fister|elly]
 --   mkbee analyze <chest 1|2> <slot> ...   mark those slots analyzed
 --   mkbee remove <chest 1|2> <slot> ...    remove those stacks (undo a bad spawn)
 local w = require("component").debug.getWorld()
@@ -18,6 +18,7 @@ local PEN_CHESTS = {
   watson = { { -190, 78, 6 }, { -190, 78, 7 } },   -- Watson's Plains pen
   sherlock = { { -178, 78, 6 }, { -178, 78, 7 } }, -- Watson's pen cloned 12 east
   martin = { { -166, 78, 6 }, { -166, 78, 7 } },   -- Sherlock's pen cloned 12 east
+  martin_in = { { -166, 78, 4 } },  -- Martin's INPUT chest (envcheck scan_input tests)
   fister = { { -154, 78, 6 }, { -154, 78, 7 } },    -- ... 24 east
   elly = { { -142, 78, 6 }, { -142, 78, 7 } },  -- ... 36 east
 }

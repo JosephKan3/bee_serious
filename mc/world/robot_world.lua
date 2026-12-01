@@ -842,6 +842,11 @@ function M._busyElsewhere(ctx)
   -- for the rest of the round too: in-game (Timmy, rounds 53-62) three
   -- apiaries a round chose Forest, each failing on the same fetch
   for sp in pairs(ctx.state.failedThisRound or {}) do busy[sp] = true end
+  -- species this pen can't breed (mc/features/envcheck: climate / biome /
+  -- foundation / dimension / date) are taken for good: the user breeds them
+  -- by hand from the pair in the output chest (in-game, Martin's apiaries
+  -- retried "grow Sinister" every round with no princess to grow from)
+  for sp in pairs(ctx.state.envBlocked or {}) do busy[sp] = true end
   return busy
 end
 

@@ -1191,6 +1191,8 @@ do
   local busy = RW._busyElsewhere(c2)
   check("reservation: a target whose load failed this round is busy for the next apiary",
     busy.Forest == true and busy.Common == true)
+  c2.state.envBlocked = { Sinister = true } -- mc/features/envcheck: can't be bred in this pen
+  check("envcheck: a species this pen can't breed is busy for every apiary", RW._busyElsewhere(c2).Sinister == true)
 end
 
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
