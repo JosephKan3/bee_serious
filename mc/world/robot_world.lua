@@ -2419,6 +2419,31 @@ function M._spreadJob(ctx, X)
   if class ~= "rebank" then
     local pair = PBC.bankCross(recs, X, isPerfect, score, isLineX)
     if not pair then return { type = "blocked", need = class .. " " .. X .. ": no pair" }, class, s end
+    -- UPGRADE GAIN (in-game 2026-12-01, Timmy): the most-good-alleles drone
+    -- was a 199-drone stack GG on everything but lifespan, the princess the
+    -- same, so every cross copied her (+4 drones a round, no progress) while
+    -- the one Shortest-lifespan drone sat unused. Upgrade first takes the
+    -- drone bringing a good allele on the most traits the princess lacks.
+    if class == "upgrade" and pair.princess.genotype then
+      local pg = pair.princess.genotype
+      local function gain(d)
+        local n = 0
+        for _, t in ipairs(traits) do
+          local a, b = pg[t], d.genotype and d.genotype[t]
+          local pGG = a and a.active == "good" and a.inactive == "good"
+          if not pGG and b and (b.active == "good" or b.inactive == "good") then n = n + 1 end
+        end
+        return n
+      end
+      local best, bg, bs = pair.drone, gain(pair.drone), score(pair.drone)
+      for _, r in ipairs(recs) do
+        if r.pure and r.species == X and r.role == "drone" and r.where ~= "apiary" then
+          local g, sc = gain(r), score(r)
+          if g > bg or (g == bg and g > 0 and sc > bs) then best, bg, bs = r, g, sc end
+        end
+      end
+      pair.drone = best
+    end
     return { type = "imprint", princess = pair.princess, drone = pair.drone, score = 0,
              kind = class, upgrade = X }, class, s
   end

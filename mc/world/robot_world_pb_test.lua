@@ -455,6 +455,15 @@ chest[3] = bee("princess", "Cultivated", "Cultivated", 1, { 4, 40 }, { 4, 40 }) 
 world, ctx = newRun()
 check("upgrade: a good allele missing from every pure bee -> no upgrade (imprint's job)",
   world._upgradePair(ctx, "Cultivated") == nil)
+-- UPGRADE GAIN (Timmy, 2026-12-01): a big stack GG on fertility only and
+-- ONE drone carrying the good lifespan the princess lacks -> that drone
+chest[4] = bee("drone", "Cultivated", "Cultivated", 30, { 4, 40 }, { 4, 40 })   -- the stack: copies her
+chest[12] = bee("drone", "Cultivated", "Cultivated", 1, { 2, 10 }, { 2, 40 })   -- good lifespan, het
+world, ctx = newRun()
+local up3 = world._upgradePair(ctx, "Cultivated")
+check("UPGRADE GAIN: the drone bringing the princess's missing allele, not the bigger good stack",
+  up3 and up3.drone.slot == 12, up3 and tostring(up3.drone.slot) or "nil")
+chest[12] = nil
 
 -- Sel2 prefers a target that can be upgraded right now
 perfectPen()

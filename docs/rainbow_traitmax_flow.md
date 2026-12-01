@@ -182,6 +182,7 @@ flowchart TB
   %% donated trait tied a one-copy carrier: in-game Cultivated's breed took a
   %% Machinist/Industrious princess).
   %% FERTILITY-1 donors (Rocky; user: "the bank has no value if it can't multiply"):
+  %% spread UPGRADE (bank princess x pure X drone): the drone carrying the most good alleles the princess is not GG on comes first (2026-12-01)
   %% p3 CONVERGE (perfect princess x line drone) keeps at least genebank.lineFloorDrones (16) line drones in storage (2026-12-01)
   %% p3 may spend their pure drones down to the last (PBC.spendable freeSpecies), and pD
   %% skips them (never re-bred: pure x pure only replaces the drone it spends).
