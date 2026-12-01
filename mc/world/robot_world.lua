@@ -3118,9 +3118,13 @@ function M.syncBankChest(ctx, budget)
     local inB = r.where == "storage" and r.store == B
     if t and not (inB and r.slot == t) then
       place[#place + 1] = { where = r.where, store = r.store, slot = r.slot, target = t, size = r.size or 1,
-        sig = r.stack and SC.signature(r.stack) or nil }
+        sig = r.stack and SC.signature(r.stack) or nil,
+        what = string.format("%s%s %s x%d", r.role == "princess" and "P" or "D", r.pure and "" or "~",
+          tostring(r.species), r.size or 1) }
     elseif inB and not t then
-      evict[#evict + 1] = { store = B, slot = r.slot }
+      evict[#evict + 1] = { store = B, slot = r.slot,
+        what = string.format("%s%s %s x%d", r.role == "princess" and "P" or "D", r.pure and "" or "~",
+          tostring(r.species), r.size or 1) }
     end
   end
   -- non-bee junk sitting in the bank chest (combs etc.) is evicted too
@@ -3135,6 +3139,7 @@ function M.syncBankChest(ctx, budget)
     return n
   end
   local moves, stuck, skipped = 0, 0, 0
+  local moveLog = {}
   -- REFUSED PLACEMENTS (2026-12-01 timing: Bobby moved the same 4 look-alike
   -- stacks -- hidden NBT differs, the row's drone columns taken -- out of
   -- the working chest and back every round, ~23 s a round): a genome whose
@@ -3154,6 +3159,7 @@ function M.syncBankChest(ctx, budget)
     local moved = st:withdraw(e.store, e.slot, nil, free)
     if moved and moved > 0 then
       moves = moves + 1
+      moveLog[#moveLog + 1] = "out " .. tostring(e.what or "?") .. " B" .. e.slot
       st:deposit(free, work)
     end
   end
@@ -3176,6 +3182,8 @@ function M.syncBankChest(ctx, budget)
     end
     if cslot then
       moves = moves + 1
+      moveLog[#moveLog + 1] = string.format("in %s %s%s->B%d", p.what or "?",
+        p.where == "cargo" and "c" or ("s" .. tostring(p.store) .. ":"), tostring(p.slot), p.target)
       local moved = st:placeInto(B, p.target, cslot)
       local left = w.ic.getStackInInternalSlot(cslot)
       if left and left.name then
@@ -3199,6 +3207,9 @@ function M.syncBankChest(ctx, budget)
   end
   readCargo(ctx)
   syncFromCache(ctx, st)
+  if #moveLog > 0 and w.config.bankMoveLog ~= false then
+    print("[bank-moves] " .. table.concat(moveLog, ", "))
+  end
   local left = math.max(0, #place + #evict - moves - skipped)
   return string.format("bank: chest %d holds %d species row(s); moved %d stack(s)%s%s", B, #plan.rows, moves,
     left > 0 and (", " .. left .. " still to sort") or ", sorted",
