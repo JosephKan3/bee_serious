@@ -236,6 +236,10 @@ flowchart TB
 
   %% ----- SPREAD LOOP (combine / imprint perfect traits onto every species) -----
   Reach --> Sel2["selectNextTargetSpecies() — pop next reachable species"]
+  %% TODO (2026-11-30, user): not every target earns a full traitmax. A species
+  %% with a low-grade product (docs/bee_tierlist.md Product column) gets either
+  %% NO traitmax, or an EXPEDITED one: only the breeding traits (species,
+  %% fertility, lifespan). See "TODO: product-gated traitmax" below.
   %% 2026-11-29 BFS CLIMB (user: "just kind of BFS through the available nodes
   %% until we have a better business logic based priority system"). Reach's
   %% targets = the climbed species + every other species with a pure bee
@@ -567,3 +571,36 @@ Guidelines for the pass:
 - **Make `visitApiary`'s honey/deposit checks explicit and unconditionally EVALUATED**
   (not unconditionally *fired* — discard stays pressure-gated per Gap #4/#9) so a
   cargo-full mid-climb can never strand a bee (the v0.7.5 fix lives here).
+
+## TODO: product-gated traitmax
+
+*Status: open (user, 2026-11-30). Not implemented, and the chart above does not branch on it yet.*
+
+Today every target in the spread loop gets the same full traitmax (its own 1/16 bank). That
+is wasted time on bees whose product nobody wants. Pick the traitmax depth per species from
+its **Product** grade in [bee_tierlist.md](bee_tierlist.md):
+
+- **Full traitmax:** good products, and bees with a good parent grade (rule to be decided).
+- **Expedited traitmax:** only the traits that make breeding work.
+  - **Species:** pure, so the bank breeds true.
+  - **Fertility:** so the bank can multiply.
+  - **Lifespan:** so a cycle is quick.
+
+  The production traits (speed, flowering, territory, effect, tolerances and so on) are
+  skipped.
+- **Skip:** a bee with a low product grade that is only a stepping stone. Bank it pure and
+  don't traitmax it at all.
+
+Open questions:
+
+- [ ] Grade cutoffs. Which Product grade means skip, which means expedited? Should the
+      Parent grade raise a bee into the expedited tier?
+- [ ] Where the grade comes from at run time. Export a `species → depth` table from
+      `tools/bee_tierlist.py` (like `mc/plains_targets.lua`) or set it per run in config.
+- [ ] What "done" means for each depth. Done is the 1/16 traitmax today. An expedited bank
+      would be done at 1/16 pure and homozygous on species, fertility and lifespan only.
+- [ ] Does a bank traitmaxxed later still work as a parent? Parents pass all their traits on,
+      so a skipped bee's poor alleles could reach its children. Check whether the combine
+      overwrites them anyway.
+- [ ] Update `docs/decision_flow.md` and the chart above when this is implemented.
+
