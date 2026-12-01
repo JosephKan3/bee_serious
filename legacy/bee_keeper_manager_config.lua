@@ -212,6 +212,9 @@ return {
   -- LINE TIEBREAK: up to this much added to a drone's score when its
   -- non-target chromosomes match the princess's (the bank then stacks). 0 = off.
   lineTiebreak = 0.4,
+  -- "wiki" = the GTNH wiki trait-transfer method for the X traitmax breed
+  -- (robot_world._wikiTraitmaxJob, user 2026-12-01); nil = the sim-tuned breed
+  traitmaxMethod = nil,
 
   -- Trash harvested COMBS (they can't go into Apiarist's Chests and fill the
   -- robot's cargo): true = drop every comb stack into the trash block at
