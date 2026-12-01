@@ -59,18 +59,18 @@ MACHINES["watson"] = _home(WATSON_UUID)
 SHERLOCK_UUID = "ddd1f248-20b7-45d8-aaa5-59942aa71a6f"
 MACHINES["sherlock"] = _home(SHERLOCK_UUID)
 
-# Mycroft / Hudson / Lestrade (2026-12-01, user: "make 3 more sherlock pens"):
+# Martin / Fister / Elly (2026-12-01, user: "make 3 more sherlock pens"):
 # Sherlock's pen (x -180..-169, y 76..81, z -1..9) cloned 12 / 24 / 36 blocks
 # east with penclone. Chargers at (-159|-147|-135, 79, 7), facing west;
 # foundation_offset = {24|36|48,0,0} (relative to Watson). Drives = copies of
 # Sherlock's with logs / state cleared; the robots are "Billy the Bee" item
 # copies repointed with rehdd.lua
-MYCROFT_UUID = "a01da1a3-c5f7-4d12-bb21-06c34aeff808"
-HUDSON_UUID = "27c98b6f-c5ed-40e4-a756-a5ef925fe6de"
-LESTRADE_UUID = "525b3edf-84c5-4488-a8fe-4d7586541527"
-MACHINES["mycroft"] = _home(MYCROFT_UUID)
-MACHINES["hudson"] = _home(HUDSON_UUID)
-MACHINES["lestrade"] = _home(LESTRADE_UUID)
+MARTIN_UUID = "a01da1a3-c5f7-4d12-bb21-06c34aeff808"
+FISTER_UUID = "27c98b6f-c5ed-40e4-a756-a5ef925fe6de"
+ELLY_UUID = "525b3edf-84c5-4488-a8fe-4d7586541527"
+MACHINES["martin"] = _home(MARTIN_UUID)
+MACHINES["fister"] = _home(FISTER_UUID)
+MACHINES["elly"] = _home(ELLY_UUID)
 
 # Jimmy the Bee (2026-12-01, user: "Add Jimmy the Bee based on Timmy"): pen 4 =
 # Timmy's pen 3 cloned Z - 10 (penclone -226 -217 76 79 -36 -29 0 -10, OC cable

@@ -20,7 +20,7 @@ from pens import robot_home
 TREES = ["core", "mc"]
 # foundation/ (the transvector dislocator) goes ONLY to robots that have one:
 # its config switches mc/run's foundation routing on
-FOUNDATION_ROBOTS = {"watson", "sherlock", "mycroft", "hudson", "lestrade"}
+FOUNDATION_ROBOTS = {"watson", "sherlock", "martin", "fister", "elly"}
 
 
 def files(trees=TREES):
