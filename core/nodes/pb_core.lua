@@ -91,6 +91,18 @@ function M.spendable(bees, minP, minD, isPerfectFn, opts)
       end
     end
   end
+  -- opts.stackKeys: each species' BANK STACK (M.bankTarget: one identical
+  -- homozygous genome) is spendable only beyond minD of it; the other pure
+  -- drones follow the count rule below
+  local bankT, bankN = {}, {}
+  if opts.stackKeys then
+    for _, b in ipairs(bees) do
+      if b.role == "drone" and b.pure and bankT[b.species] == nil then
+        bankT[b.species] = M.bankTarget(bees, b.species, opts.stackKeys, opts.stackRank, minD) or false
+        bankN[b.species] = M.bankCount(bees, b.species, bankT[b.species] or nil, opts.stackKeys)
+      end
+    end
+  end
   local princesses, drones = {}, {}
   for _, b in ipairs(bees) do
     local r = b.pure and stock[b.species]
@@ -116,6 +128,10 @@ function M.spendable(bees, minP, minD, isPerfectFn, opts)
       -- returns one drone per drone spent, so its reserve can never grow;
       -- every pure drone of it is spendable, down to the last
       local ok = not b.pure or (r and r.drones > minD) or (opts.freeSpecies or {})[b.species]
+      if ok and b.pure and bankT[b.species] and not (opts.freeSpecies or {})[b.species]
+        and M.isLine(b, bankT[b.species], opts.stackKeys) then
+        ok = (bankN[b.species] or 0) > minD
+      end
       if ok and perfect then ok = perfD > perfectMinD end
       if ok then drones[#drones + 1] = b end
     end
@@ -204,6 +220,58 @@ function M.isLine(b, T, keys)
   return T ~= nil and b.gene ~= nil and M.lineScore(b, T, keys) == 2 * #keys
 end
 
+-- X's PURE BANK STACK (user, 2026-12-01: the pure bank must be "a single
+-- stack of 16 with identical traits, just like the traitmax logic works"):
+-- the genome of a group of pure X drones homozygous on ONE genome (any
+-- traits), else the most common allele per chromosome (M.lineTarget) -- the
+-- genome the build converges on. nil without a pure X drone. Groups rank by
+-- min(count, minD) (a FULL stack beats a smaller one, but past minD size
+-- stops mattering), then rankFn(bee) (e.g. good alleles: in-game 65 junk
+-- Common drones must not out-rank a good stack of 20), then the count.
+function M.bankTarget(bees, X, keys, rankFn, minD)
+  local sub, groups, order = {}, {}, {}
+  for _, b in ipairs(bees) do
+    if b.role == "drone" and b.pure and b.species == X and b.where ~= "apiary" then
+      sub[#sub + 1] = b
+      local hk = homKey(b, keys)
+      if hk then
+        if not groups[hk] then groups[hk] = { n = 0, bee = b }; order[#order + 1] = hk end
+        groups[hk].n = groups[hk].n + (b.size or 1)
+      end
+    end
+  end
+  local best, bk
+  for _, hk in ipairs(order) do
+    local g = groups[hk]
+    local key = { math.min(g.n, minD or math.huge), rankFn and rankFn(g.bee) or 0, g.n }
+    local better = not best
+    if best then
+      for i = 1, 3 do
+        if key[i] ~= bk[i] then better = key[i] > bk[i]; break end
+      end
+    end
+    if better then best, bk = g.bee, key end
+  end
+  if best then
+    local T = {}
+    for n = 1, #keys do T[n] = best.gene[2 * n - 1] end
+    return T
+  end
+  return M.lineTarget(sub, function() return true end, keys)
+end
+
+-- pure X drones of the bank stack genome T (they stack: ONE slot)
+function M.bankCount(bees, X, T, keys)
+  if not T then return 0 end
+  local n = 0
+  for _, b in ipairs(bees) do
+    if b.role == "drone" and b.pure and b.species == X and b.where ~= "apiary" and M.isLine(b, T, keys) then
+      n = n + (b.size or 1)
+    end
+  end
+  return n
+end
+
 -- giga banked: >= minP line princesses and >= bankD line drones
 function M.lineBanked(bees, T, keys, minP, bankD, extraPrincesses)
   local p, d = extraPrincesses or 0, 0
@@ -269,9 +337,13 @@ end
 -- isLineFn (optional): X's ONE-GENOME traitmax line (M.lineTarget over X's
 -- pure bees); lineP / lineD count bees of it (drones that stack together).
 -- Without it lineP / lineD = perfP / perfD.
-function M.speciesBank(bees, X, isPerfectFn, pendingP, isLineFn)
+-- keys (optional): bankD = the drones of X's BANK STACK (M.bankTarget /
+-- M.bankCount: one identical genome); without keys bankD is nil and the
+-- bank counts every pure drone (pureD).
+function M.speciesBank(bees, X, isPerfectFn, pendingP, isLineFn, keys, rankFn, minD)
   local s = { pureP = pendingP or 0, freeP = 0, perfP = 0, pureD = 0, perfD = 0, carrierP = 0, carrierD = 0,
               lineP = 0, lineD = 0 }
+  if keys then s.bankD = M.bankCount(bees, X, M.bankTarget(bees, X, keys, rankFn, minD), keys) end
   for _, b in ipairs(bees) do
     local n = b.size or 1
     if b.pure and b.species == X then
@@ -302,7 +374,9 @@ end
 --   wait     its pure princess is breeding in an apiary
 --   rebank   a pure princess but NO pure drone: breed X again from its
 --            mutation parents with a spare princess (M.rebankJob)
---   build    pure drones below minD: bank princess x best pure X drone
+--   build    the bank stack (bankD: drones of ONE identical genome; pureD
+--            without keys) below minD: bank princess x the pure X drone
+--            closest to the bank genome
 --   upgrade  full pure bank and the pure drones carry every good allele:
 --            bank princess x best pure X drone, until the traitmax bank is full
 --            (also: pure drones exactly minD and an allele missing -- grow
@@ -315,7 +389,7 @@ function M.spreadClass(s, minP, minD, covered)
   if s.pureP < minP then return "seed" end
   if s.freeP < 1 then return "wait" end
   if s.pureD < 1 then return "rebank" end
-  if s.pureD < minD then return "build" end
+  if s.pureD < minD or (s.bankD or s.pureD) < minD then return "build" end
   if covered then return "upgrade" end
   -- imprint spends an X drone (the seed X-carrier): grow a SURPLUS first
   -- (in-game round 31: Imperial/Rocky/... at exactly 16 pure drones, all
@@ -342,6 +416,9 @@ function M.bankCross(bees, X, isPerfectFn, score, isLineFn)
         -- one drone per cross: the bank can't grow)
         local fg = b.genotype and b.genotype.fertility
         if fg and fg.active == "good" then rank = rank + 0.5 end
+        -- then the princess closest to the drones' target genome (score: the
+        -- build's bank genome), so her young match the stack (< 0.5 total)
+        rank = rank + math.min(0.0019 * (score(b) or 0), 0.45)
         if not princess or rank > pRank then princess, pPerfect, pRank = b, perfect, rank end
       elseif b.role == "drone" then
         local sc = score(b)

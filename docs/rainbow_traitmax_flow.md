@@ -278,12 +278,25 @@ flowchart TB
   %% 2026-11-30 SURPLUS PURE DRONES, BEFORE THE GIGA BANK TOO (Bobby: 100 pure
   %% Common + 52 Noble filled both chests with no perfect bee yet, 24 drones
   %% that don't stack jammed cargo, every fetch failed: a livelock). Each
-  %% species keeps its best config.pureDroneKeep pure drones (default minD --
-  %% 2 x minD until 2026-11-30, when Timmy's working chest filled with ~100
-  %% single pure drones under it and every spread fetch failed on cargo_full;
-  %% never below minD, so the reserve is untouched; line > perfect > most good
-  %% alleles > biggest stack); the rest are junk for discardSurplus / purge.
+  %% species keeps its BANK STACK + traitmax line, then its best other pure
+  %% drones up to config.pureDroneKeep in all (default minD + 4 = 20 since
+  %% 2026-12-01; minD on 11-30 made every spent drone re-trigger a build;
+  %% 2 x minD before, when Timmy's working chest filled with ~100 single pure
+  %% drones and every spread fetch failed on cargo_full; never below minD, so
+  %% the reserve is untouched; line > perfect > most good alleles > biggest
+  %% stack; past minD a spare stack must FIT under the keep); the rest are
+  %% junk for discardSurplus / purge, except KEEP-ASIDE: the best carrier of
+  %% each good allele (e.g. shortest lifespan) no kept drone has.
   %% Before the giga bank a pure drone carrying a RARE good allele is kept.
+  %% 2026-12-01 THE PURE BANK IS ONE STACK (user: "a single stack of 16 with
+  %% identical traits, just like the traitmax logic works"): X's bank = its
+  %% BANK STACK (pb_core.bankTarget: homozygous groups of pure X drones ranked
+  %% min(count, minD) > good alleles > count; else the majority genome).
+  %% spreadClass builds while that stack < minD; the build drone is the one
+  %% closest to the stack genome (the princess too, as a tiebreak), so the
+  %% young stack with it. PBC.spendable(stackKeys) spends a stack drone only
+  %% beyond minD of the stack; the X traitmax breed spends off-stack pure X
+  %% drones first.
   %% 2026-11-30 FIXED CLIMB LIST (Watson; user: "targetting the A-S tier plains
   %% bees instead of a BFS"). config.climbList = "plains" loads
   %% mc/plains_targets.lua (tools/plains_targets.py): every species to breed for
@@ -393,7 +406,7 @@ flowchart TB
   %% drone picks use (1) and (2) too.
   q1 -->|"fertility-1 X (build/upgrade/imprint), or ANY X at imprint"| xt["X TRAITMAX BREED: spare princess by the user's score x best drone over species+traits (+line tiebreak); no X carrier left -> RESCUE with a pure X drone"]
   xt --> Enq2
-  q1 -->|"build: pure drones < 16, or = 16 with an allele missing"| up["BANK CROSS: bank princess x best pure X drone (traitmax first; pure x pure)"]
+  q1 -->|"build: bank STACK (one identical genome) < 16, pure drones < 16, or = 16 with an allele missing"| up["BANK CROSS: bank princess x best pure X drone (traitmax first, then closest to the bank stack genome; pure x pure)"]
   q1 -->|"upgrade: full pure bank, alleles covered"| up
   q1 -->|"rebank: pure princess, 0 pure drones"| rb["REBANK with a SPARE princess: X carriers -> fix; else make an A princess (spare x pure A drone, purify) -> A x pure B drone until mutation. Parent drones may dip (>= 1 kept); BUILD refills them"]
   up --> Enq2

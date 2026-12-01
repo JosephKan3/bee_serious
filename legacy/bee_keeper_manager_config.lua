@@ -230,11 +230,12 @@ return {
   discardJunkDrones = true,
   keepWorkingDrones = true,
   purgeStacksPerRound = 24,
-  -- once the giga bank exists: per species keep the perfect pure drones plus
-  -- the best pureDroneKeep other pure drones; surplus pure drones are
-  -- discarded too (nil = minDrones, the bank itself -- was 2 x minDrones
-  -- until 2026-11-30; false = keep every pure drone)
-  pureDroneKeep = nil,
+  -- per species keep the BANK STACK (one identical genome) + the traitmax
+  -- line, and pure drones up to pureDroneKeep in all (the bank's 16 + 4 to
+  -- spend), plus one carrier per good allele the kept drones lack; surplus
+  -- pure drones are discarded (nil = minDrones + 4; minDrones 2026-11-30 ->
+  -- 12-01: every spent drone re-triggered a build; false = keep every one)
+  pureDroneKeep = 20,
 
   -- TRAITMAX settings (read by mc/run via mc/traitmax_settings.lua):
   --   prioritizeProduction  make production SPEED a traitmax target

@@ -650,6 +650,20 @@ procedure".
     Industrious drone -> BUILD (bank princess x it). Memory ~490-500 KiB
     free per round.
 
+57. **The pure bank is ONE identical stack (user, 12-01).** With the keep
+    at minD (11-30) Timmy spent 18 of 43 jobs rebuilding banks: any spent
+    drone dropped a species to 15, and 16 drones of mixed genomes are 16
+    slots, not a bank. Now a bank is 1 pure princess + minD drones of ONE
+    homozygous genome (`pb_core.bankTarget` / `bankCount`, `speciesBank`
+    `bankD`), "just like the traitmax logic". The build converges on that
+    genome (`droneScore` BT; `bankCross` princess tiebreak); spends never
+    take a stack drone below minD of the stack (`spendable` `stackKeys`; the
+    X traitmax breed spends off-stack drones first). The purge keeps the
+    stack + the traitmax line, spares up to `pureDroneKeep` (now 20 = minD
+    + 4) that fit, and KEEP-ASIDE the best carrier of each good allele the
+    kept drones lack (user: "keep aside important alleles like shortest
+    lifespan"). The s1 climb's "banked" check still counts pure drones.
+
 ## 2026-11-30 (world restart)
 
 ### TODO (required before mc/run ships): survive a world restart

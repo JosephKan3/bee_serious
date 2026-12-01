@@ -132,9 +132,9 @@ local function st(t) return setmetatable(t, { __index = function() return 0 end 
 check("spreadClass: 1 line princess + 16 line drones (one stack) -> done",
   PB.spreadClass(st({ pureP = 1, freeP = 1, perfP = 1, pureD = 16, perfD = 16, lineP = 1, lineD = 16 }), 1, 16) == "done")
 check("spreadClass: 16 traitmax drones in mixed genomes (not one stack) -> not done",
-  PB.spreadClass(st({ pureP = 1, freeP = 1, perfP = 1, pureD = 16, perfD = 16, lineP = 1, lineD = 5 }), 1, 16, true) == "upgrade")
+  PB.spreadClass(st({ pureP = 1, freeP = 1, perfP = 1, pureD = 16, perfD = 16, lineP = 1, lineD = 5, bankD = 16 }), 1, 16, true) == "upgrade")
 check("spreadClass: a traitmax princess alone is not done (fills via upgrade)",
-  PB.spreadClass(st({ pureP = 1, freeP = 1, perfP = 1, pureD = 16, perfD = 2 }), 1, 16, true) == "upgrade")
+  PB.spreadClass(st({ pureP = 1, freeP = 1, perfP = 1, pureD = 16, perfD = 2, bankD = 16 }), 1, 16, true) == "upgrade")
 check("spreadClass: pure drones below 16 -> build first",
   PB.spreadClass(st({ pureP = 1, freeP = 1, pureD = 5 }), 1, 16, true) == "build")
 check("spreadClass: a pure princess and no pure drone -> rebank",
@@ -142,7 +142,46 @@ check("spreadClass: a pure princess and no pure drone -> rebank",
 check("spreadClass: the bank princess is breeding -> wait",
   PB.spreadClass(st({ pureP = 1, freeP = 0, pureD = 3 }), 1, 16) == "wait")
 check("spreadClass: full pure bank, an allele missing -> imprint",
-  PB.spreadClass(st({ pureP = 1, freeP = 1, pureD = 20 }), 1, 16, false) == "imprint")
+  PB.spreadClass(st({ pureP = 1, freeP = 1, pureD = 20, bankD = 16 }), 1, 16, false) == "imprint")
+-- the pure bank is ONE identical stack (user, 2026-12-01)
+check("spreadClass: 20 pure drones but the largest identical stack is 9 -> build",
+  PB.spreadClass(st({ pureP = 1, freeP = 1, pureD = 20, bankD = 9 }), 1, 16, true) == "build")
+check("spreadClass: no bank count (no keys) -> every pure drone counts",
+  PB.spreadClass({ pureP = 1, freeP = 1, pureD = 20, perfP = 0, perfD = 0, lineP = 0, lineD = 0 }, 1, 16, true) == "upgrade")
+do
+  local function pd(n, sa, pa, pi, where)
+    return { role = "drone", pure = true, species = sa, size = n, genotype = GGG, gene = { sa, sa, pa, pi },
+             where = where or "storage" }
+  end
+  local bees = { pd(9, "X", "fast", "fast"), pd(6, "X", "slow", "slow"), pd(5, "X", "fast", "slow"),
+                 pd(30, "Y", "fast", "fast"), pd(40, "X", "slow", "slow", "apiary") }
+  local T = PB.bankTarget(bees, "X", KEYS)
+  check("bankTarget: the largest identical homozygous group of pure X (fast x9)", T and T[2] == "fast",
+    T and tostring(T[2]) or "nil")
+  check("bankCount: only that one genome's drones (9, not 20)", PB.bankCount(bees, "X", T, KEYS) == 9)
+  local s = PB.speciesBank(bees, "X", nil, 0, nil, KEYS)
+  check("speciesBank(keys): bankD = the bank stack (pureD counts all)", s.bankD == 9 and s.pureD == 60, s.bankD .. "/" .. s.pureD)
+  check("speciesBank without keys: no bankD", PB.speciesBank(bees, "X").bankD == nil)
+  -- spendable(stackKeys): a stack drone only beyond minD of the stack
+  bees[#bees] = nil
+  bees[#bees + 1] = pd(10, "X", "fast", "fast") -- the stack: 19 fast
+  local _, d = PB.spendable(bees, 1, 16, nil, { stackKeys = KEYS })
+  local stackOk, offOk = false, false
+  for _, b in ipairs(d) do
+    if b.species == "X" and b.gene[3] == "fast" and b.gene[4] == "fast" then stackOk = true end
+    if b.species == "X" and b.gene[3] ~= b.gene[4] then offOk = true end
+  end
+  check("spendable(stackKeys): 19-drone stack > 16 -> stack drones spendable", stackOk)
+  check("spendable(stackKeys): off-stack drones follow the count rule (30 > 16)", offOk)
+  bees[#bees] = nil -- stack back to 9
+  _, d = PB.spendable(bees, 1, 16, nil, { stackKeys = KEYS })
+  stackOk, offOk = false, false
+  for _, b in ipairs(d) do
+    if b.species == "X" and b.gene[3] == "fast" and b.gene[4] == "fast" then stackOk = true end
+    if b.species == "X" and b.gene[3] ~= b.gene[4] then offOk = true end
+  end
+  check("spendable(stackKeys): a 9-drone stack is never spent (20 pure X in all)", not stackOk and offOk)
+end
 check("spreadClass: exactly 16 pure drones (all reserve), an allele missing -> build a surplus",
   PB.spreadClass(st({ pureP = 1, freeP = 1, pureD = 16 }), 1, 16, false) == "build")
 

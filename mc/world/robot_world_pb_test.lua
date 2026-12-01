@@ -945,21 +945,22 @@ do
   check("harvestFully: an empty apiary takes one pass", RW._harvestFully(fake, SITE) == 0 and passes == 1)
 end
 
--- surplus PURE drones go once the giga bank exists: keep the perfect ones
--- plus the best pureDroneKeep others per species
+-- surplus PURE drones go once the giga bank exists: keep the BANK STACK
+-- (one identical genome; user 2026-12-01) and the perfect line, plus the
+-- best pureDroneKeep others per species
 perfectPen()
 config.trashPos = TRASH
 config.discardJunkDrones = true
 config.pureDroneKeep = 8
 trash.voided = 0
-chest[20] = bee("drone", "Common", "Common", 10, BAD, BAD)               -- surplus: worst
-chest[21] = bee("drone", "Common", "Common", 10, { 4, 40 }, { 2, 40 })   -- best 8+ (fertility good)
+chest[20] = bee("drone", "Common", "Common", 10, BAD, BAD)               -- the bank stack (identical)
+chest[21] = bee("drone", "Common", "Common", 10, { 4, 40 }, { 2, 40 })   -- mixed: can't stack, surplus
 chest[22] = bee("drone", "Common", "Common", 1, GOOD, GOOD)              -- perfect: always kept
 world, ctx = newRun()
 check("(setup) giga bank met", world.perfectBeeBanked(ctx) == true)
 local ppm = world.purgeStorage(ctx)
-check("surplus pure drones: the worst Common stack is purged, the best + the perfect stay",
-  chest[20] == nil and chest[21] ~= nil and chest[22] ~= nil, ppm)
+check("surplus pure drones: the mixed Common stack is purged, the bank stack + the perfect stay",
+  chest[20] ~= nil and chest[21] == nil and chest[22] ~= nil, ppm)
 check("...and the giga bank line stays", chest[8] ~= nil)
 config.pureDroneKeep = false
 chest[20] = bee("drone", "Common", "Common", 10, BAD, BAD)
@@ -970,15 +971,16 @@ config.pureDroneKeep, config.discardJunkDrones = nil, nil
 
 -- ...and BEFORE the giga bank too (2026-11-30, Bobby: 100 pure Common + 52
 -- Noble filled both chests with no perfect bee yet, cargo jammed, every
--- fetch failed). Keep = minD = 8 here (the default since 2026-11-30); a rare
--- good allele is kept.
+-- fetch failed). Keep = minD + 4 = 12 here (the default since 2026-12-01);
+-- a rare good allele is kept. The bank stack is chest[20] (a FULL stack with
+-- good alleles), not the bigger bad 65 + 5 group.
 resetPen()
 config.trashPos = TRASH
 config.discardJunkDrones = true
 trash.voided = 0
 chest[20] = bee("drone", "Common", "Common", 20, { 4, 40 }, { 4, 40 })   -- best: 20 >= keep
 chest[21] = bee("drone", "Common", "Common", 1, { 2, 10 }, BAD)          -- rare lifespan carrier
-chest[22] = bee("drone", "Common", "Common", 3, BAD, BAD)                 -- surplus
+chest[22] = bee("drone", "Common", "Common", 5, BAD, BAD)                 -- surplus (over the 4 spare)
 -- chest[5] (65 BAD pure Common) is surplus now as well
 world, ctx = newRun()
 check("(setup) no perfect bee banked", world.perfectBeeBanked(ctx) == false)
@@ -1003,8 +1005,50 @@ chest[20] = bee("drone", "Common", "Common", 10, { 4, 40 }, { 4, 40 })
 chest[21] = bee("drone", "Common", "Common", 5, BAD, BAD)
 world, ctx = newRun()
 local dkm = world.purgeStorage(ctx)
-check("default pureDroneKeep = minD: drones past the bank's 8 are purged",
+check("default pureDroneKeep = minD + 4: a stack past the bank's 8 + 4 spare is purged",
   chest[20] ~= nil and chest[21] == nil, dkm)
+config.discardJunkDrones = nil
+
+-- THE PURE BANK IS ONE STACK (user, 2026-12-01: "a single stack of 16 with
+-- identical traits, just like the traitmax logic works")
+resetPen()
+chest[5] = nil
+chest[7] = bee("princess", "Common", "Common", 1, BAD, BAD)
+chest[20] = bee("drone", "Common", "Common", 5, BAD, BAD)                 -- the one homozygous group
+chest[21] = bee("drone", "Common", "Common", 5, { 4, 40 }, { 2, 40 })     -- mixed
+chest[22] = bee("drone", "Common", "Common", 5, { 2, 40 }, { 4, 40 })     -- mixed
+world, ctx = newRun()
+do
+  local cls, st = world._spreadStatus(ctx, "Common")
+  check("one-stack bank: 15 pure Common but the identical stack is 5 -> build",
+    cls == "build" and st.bankD == 5 and st.pureD == 15, tostring(cls) .. " " .. tostring(st and st.bankD))
+  local job = world._spreadJob(ctx, "Common")
+  check("one-stack bank: the build drone is the bank stack's genome (converge on ONE stack)",
+    job and job.type == "imprint" and job.drone.slot == 20,
+    job and (tostring(job.type) .. " " .. tostring(job.drone and job.drone.slot) .. " " .. tostring(job.need)) or "nil")
+end
+chest[20].size = 9
+world, ctx = newRun()
+check("one-stack bank: an identical stack of 9 (>= minD 8) is a full pure bank",
+  world._spreadStatus(ctx, "Common") ~= "build")
+
+-- KEEP-ASIDE (user: "we still would need to keep aside important alleles
+-- like shortest lifespan"): past the keep, the best carrier of a good allele
+-- no kept drone has stays (giga banked: no rare-carrier rule)
+perfectPen()
+config.trashPos = TRASH
+config.discardJunkDrones = true
+trash.voided = 0
+chest[5] = nil
+chest[20] = bee("drone", "Common", "Common", 12, { 4, 40 }, { 4, 40 })   -- the bank stack (fertility)
+chest[23] = bee("drone", "Common", "Common", 4, { 2, 40 }, { 4, 40 })    -- spare: fills 8 + 4
+chest[22] = bee("drone", "Common", "Common", 1, { 2, 10 }, BAD)          -- the only short lifespan
+chest[21] = bee("drone", "Common", "Common", 4, BAD, BAD)                -- surplus
+world, ctx = newRun()
+local kam = world.purgeStorage(ctx)
+check("keep-aside: bank stack + spares kept, surplus purged",
+  chest[20] ~= nil and chest[23] ~= nil and chest[21] == nil, kam)
+check("keep-aside: the lone short-lifespan carrier stays past the cap", chest[22] ~= nil)
 config.discardJunkDrones = nil
 
 -- SPREAD RESERVATION (2026-11-30, Timmy: all 5 apiaries picked Machinist s39

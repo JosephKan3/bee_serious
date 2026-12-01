@@ -1222,6 +1222,37 @@ local function speciesLine(ctx, recs, traits, X)
 end
 M._speciesLine = speciesLine
 
+-- good alleles a bee carries on the coverable traits (0..2 per trait)
+local function goodCount(r, traits)
+  local score = 0
+  for _, t in ipairs(traits) do
+    local gt = r.genotype[t]
+    if gt and gt.active == "good" then score = score + 1 end
+    if gt and gt.inactive == "good" then score = score + 1 end
+  end
+  return score
+end
+
+-- X's PURE BANK STACK genome (PBC.bankTarget: the largest identical
+-- homozygous group of pure X drones, any traits), cached per record-list
+-- version; + isBank(bee)
+local function speciesBankStack(ctx, recs, X)
+  local w = ctx.world
+  local keys = lineKeys(w)
+  local traits = pbTraits(ctx)
+  local _, minD = reserve(ctx)
+  w._spBank = (w._spBankV == w._recsVersion and recs == w._recs) and w._spBank or {}
+  w._spBankV = w._recsVersion
+  local c = w._spBank[X]
+  if c == nil then
+    c = PBC.bankTarget(recs, X, keys, function(b) return goodCount(b, traits) end, minD) or false
+    w._spBank[X] = c
+  end
+  local T = c or nil
+  return T, keys, function(b) return T ~= nil and PBC.isLine(b, T, keys) end
+end
+M._speciesBankStack = speciesBankStack
+
 -- T11 / Chk3: enough perfect princesses + drones exist (any species)
 function M.perfectBeeBanked(ctx)
   local w = ctx.world
@@ -1475,7 +1506,8 @@ function M.selectQualityDrone(ctx)
     if fert1Species(ctx, pb.bees or {}, sp) then free[sp] = true end
   end
   local _, drones = PBC.spendable(pb.bees or {}, minP, minD, nil,
-    { perfectMinD = bankD, bankFn = banked and pb.isLine or nil, freeSpecies = free })
+    { perfectMinD = bankD, bankFn = banked and pb.isLine or nil, freeSpecies = free, stackKeys = lineKeys(w),
+      stackRank = function(b) return goodCount(b, pbTraits(ctx)) end })
   -- CONVERGE: a perfect princess gets the perfect drone closest to the line
   -- genome (homozygous T on every chromosome = identical, stackable young)
   if pb.T and princess.gene and w.breeding.isPurebred(pb.traits, princess.genotype) then
@@ -1657,7 +1689,8 @@ local function combinePools(ctx, target)
   local _, _, isLine = lineOf(ctx, recs, traits)
   local sp, sd = PBC.spendable(recs, minP, minD,
     function(g) return w.breeding.isPurebred(traits, g) end,
-    { perfectMinD = bankD, bankFn = isLine })
+    { perfectMinD = bankD, bankFn = isLine, stackKeys = lineKeys(w),
+      stackRank = function(b) return goodCount(b, pbTraits(ctx)) end })
   local spendable = {}
   for _, r in ipairs(sp) do spendable[r] = true end
   for _, r in ipairs(sd) do spendable[r] = true end
@@ -1894,23 +1927,20 @@ end
 -- offspring of an earlier upgrade); after that the best pure X drone keeps
 -- it going (in-game the one perfect drone was spent on the first cross and
 -- the loop stalled with half-good offspring). nil = nothing to upgrade.
-local function goodCount(r, traits)
-  local score = 0
-  for _, t in ipairs(traits) do
-    local gt = r.genotype[t]
-    if gt and gt.active == "good" then score = score + 1 end
-    if gt and gt.inactive == "good" then score = score + 1 end
-  end
-  return score
-end
 -- drone quality for the bank cross / rebank: traitmax first, then good
 -- alleles; a LINE drone (the giga bank's one genome) beats other traitmax
 -- drones so line x line stays one identical stack
 -- traitmax drones rank by X's line next: a line drone first, then the
 -- closest to the line genome, so the bank converges on ONE stack
-local function droneScore(ctx, traits, isLine, T, keys)
+-- BT (the BUILD): a non-traitmax drone ranks by closeness to X's bank stack
+-- genome first (so the 16 converge on ONE identical stack), good alleles
+-- as the tiebreak
+local function droneScore(ctx, traits, isLine, T, keys, BT)
   return function(b)
-    if not w_isPerfect(ctx, traits, b.genotype) then return goodCount(b, traits) end
+    if not w_isPerfect(ctx, traits, b.genotype) then
+      if BT then return PBC.lineScore(b, BT, keys) + goodCount(b, traits) / 100 end
+      return goodCount(b, traits)
+    end
     return 100 + ((isLine and b.gene and isLine(b)) and 100 or 0) + (T and PBC.lineScore(b, T, keys) or 0)
   end
 end
@@ -1925,8 +1955,10 @@ function M._spreadStatus(ctx, X)
   local pending = 0
   for _, sp in pairs(ctx.state.pendingGrowQueens or {}) do if sp == X then pending = pending + 1 end end
   local _, _, isLineX = speciesLine(ctx, recs, traits, X)
-  local s = PBC.speciesBank(recs, X, isPerfect, pending, isLineX)
+  -- bankD: the pure bank is ONE identical stack (user, 2026-12-01)
   local minP, minD = reserve(ctx)
+  local s = PBC.speciesBank(recs, X, isPerfect, pending, isLineX, lineKeys(ctx.world),
+    function(b) return goodCount(b, traits) end, minD)
   -- covered: X's free pure bees (drones + a free princess) together carry a
   -- good allele on every trait, so pure x pure crosses can reach traitmax
   -- without other species
@@ -2053,7 +2085,8 @@ function M._xTraitmaxJob(ctx, X, recs, traits, opts)
   local minP, minD, bankD = reserve(ctx)
   local _, _, isLine = lineOf(ctx, recs, traits)
   local sp, sd = PBC.spendable(recs, minP, minD, function(g) return w.breeding.isPurebred(traits, g) end,
-    { perfectMinD = bankD, bankFn = isLine })
+    { perfectMinD = bankD, bankFn = isLine, stackKeys = lineKeys(w),
+      stackRank = function(b) return goodCount(b, pbTraits(ctx)) end })
   -- princess: the USER'S SCORE (2026-11-30, pb_core.princessScore; the
   -- species-first +100 is gone: tools/traitmax_sim.lua found no reliability
   -- gain from it), ties -> most good alleles
@@ -2085,6 +2118,16 @@ function M._xTraitmaxJob(ctx, X, recs, traits, opts)
   end
   local nPure = 0
   for _, r in ipairs(pureX) do nPure = nPure + (r.size or 1) end
+  -- X's BANK STACK (one identical genome) is spent last: off-stack pure
+  -- drones first, a stack drone only beyond minD of it
+  local _, _, isBankX = speciesBankStack(ctx, recs, X)
+  local stackN = 0
+  for _, r in ipairs(pureX) do if isBankX(r) then stackN = stackN + (r.size or 1) end end
+  local offStack = {}
+  for _, r in ipairs(pureX) do if not isBankX(r) then offStack[#offStack + 1] = r end end
+  for _, r in ipairs(pureX) do if isBankX(r) then offStack[#offStack + 1] = r end end
+  pureX = offStack
+  local function stackOk(r) return not isBankX(r) or stackN > minD end
   local pool, seen = {}, {}
   local function add(r)
     local key = r.stack and SC.signature(r.stack) or r
@@ -2106,7 +2149,7 @@ function M._xTraitmaxJob(ctx, X, recs, traits, opts)
   if opts and opts.pureInPool then
     local floor = fert1Species(ctx, recs, X) and 1
       or math.max(1, minD - (tonumber(w.config.rescueFromBank) or 2))
-    if nPure > floor then for _, r in ipairs(pureX) do add(r) end end
+    if nPure > floor then for _, r in ipairs(pureX) do if stackOk(r) then add(r) end end end
   end
   -- a princess without X: SEED with an X-carrying drone; if no drone
   -- carries X any more, RESCUE with a pure X drone (user, 2026-11-30:
@@ -2183,7 +2226,8 @@ function M._spreadJob(ctx, X)
   local isPerfect = function(g) return w_isPerfect(ctx, traits, g) end
   local _, _, isLine = lineOf(ctx, recs, traits)
   local TX, keysX, isLineX = speciesLine(ctx, recs, traits, X)
-  local score = droneScore(ctx, traits, isLineX, TX, keysX)
+  local BT = class == "build" and speciesBankStack(ctx, recs, X) or nil
+  local score = droneScore(ctx, traits, isLineX, TX, keysX, BT)
   if class ~= "rebank" then
     local pair = PBC.bankCross(recs, X, isPerfect, score, isLineX)
     if not pair then return { type = "blocked", need = class .. " " .. X .. ": no pair" }, class, s end
@@ -2436,9 +2480,12 @@ function M.bankReport(ctx, emit)
   for _, name in ipairs(names) do
     local x = sp[name]
     local status
-    if haveGenetics and M._spreadStatus(ctx, name) == "done" then status = "TRAITMAX BANK"
+    local cls, st = nil, nil
+    if haveGenetics then cls, st = M._spreadStatus(ctx, name) end
+    if cls == "done" then status = "TRAITMAX BANK"
     elseif x.tP + x.tD >= 1 then status = "traitmaxing"
-    elseif x.pP >= minP and x.pD >= minD then status = "pure bank"
+    -- the pure bank = ONE identical stack of minD (st.bankD)
+    elseif x.pP >= minP and x.pD >= minD and (not st or (st.bankD or x.pD) >= minD) then status = "pure bank"
     elseif x.pP >= 1 then status = "building"
     else status = "carriers only" end
     counts[status] = (counts[status] or 0) + 1
@@ -2546,8 +2593,9 @@ local function triageInfo(ctx, traits, recs)
       return false
     end
   end
-  -- SURPLUS PURE DRONES (config.pureDroneKeep, default minD -- the bank's
-  -- own 16; was 2 x minD until 2026-11-30, when Timmy's working chest
+  -- SURPLUS PURE DRONES (config.pureDroneKeep, default minD + 4 -- the
+  -- bank's own 16 + 4 to spend; minD on 2026-11-30 made every spent drone
+  -- re-trigger a build; was 2 x minD until 2026-11-30, when Timmy's working chest
   -- filled with ~100 single unstackable pure drones under that cap and every
   -- spread fetch failed on cargo_full for 10+ rounds; false =
   -- keep every pure drone): a species' bank is its line / perfect pure
@@ -2562,19 +2610,46 @@ local function triageInfo(ctx, traits, recs)
   -- allele is kept whatever the count (it is PB raw material).
   local pureJunk
   if w.config.pureDroneKeep ~= false then
-    local keepN = math.max(tonumber(w.config.pureDroneKeep) or minD, minD)
-    local by = {}
+    local keepN = math.max(tonumber(w.config.pureDroneKeep) or (minD + 4), minD)
+    local by, bankFns = {}, {}
     for _, r in ipairs(recs) do
       if r.role == "drone" and r.pure then
         local perfect = w_isPerfect(ctx, traits, r.genotype)
         local f = lineFns[r.species]
+        if not bankFns[r.species] then
+          local _, _, fb = speciesBankStack(ctx, recs, r.species)
+          bankFns[r.species] = fb
+        end
         by[r.species] = by[r.species] or {}
         table.insert(by[r.species], { r = r, perfect = perfect, good = goodCount(r, traits),
-                                      line = perfect and (f == nil or f(r)) or false })
+                                      line = perfect and (f == nil or f(r)) or false,
+                                      bank = bankFns[r.species](r) })
       end
     end
-    -- line first, then perfect, then most good alleles, then the biggest
-    -- stack; the cap applies to perfect drones too (in-game ~20 single
+    -- the good alleles (by trait) a kept drone carries
+    local function goods(r, into)
+      for _, t in ipairs(traits) do
+        local gt = r.genotype and r.genotype[t]
+        if gt and (gt.active == "good" or gt.inactive == "good") then into[t] = true end
+      end
+    end
+    local function addsGood(r, have)
+      for _, t in ipairs(traits) do
+        local gt = r.genotype and r.genotype[t]
+        if gt and (gt.active == "good" or gt.inactive == "good") and not have[t] then return true end
+      end
+      return false
+    end
+    -- THE BANK IS ONE STACK (user, 2026-12-01: "a single stack of 16 with
+    -- identical traits, just like the traitmax logic"): X's bank stack
+    -- (speciesBankStack) and its traitmax line are always kept -- each is
+    -- one slot -- and count toward keepN up to minD; then the best others
+    -- up to keepN (the spare drones to spend). KEEP-ASIDE (user: "we still
+    -- would need to keep aside important alleles like shortest lifespan"):
+    -- beyond the cap, the best drone carrying a good allele no kept drone
+    -- has is kept too (one per missing allele).
+    -- Others: line first, then perfect, then most good alleles, then the
+    -- biggest stack; the cap applies to perfect drones too (in-game ~20 single
     -- perfect Cultivated drones that don't stack kept cargo full). Junk is
     -- keyed by STACK table, which survives record rebuilds (purge reuses
     -- this info).
@@ -2586,12 +2661,20 @@ local function triageInfo(ctx, traits, recs)
         if a.good ~= b.good then return a.good > b.good end
         return (a.r.size or 1) > (b.r.size or 1)
       end)
-      local n = 0
+      local n, have = 0, {}
+      for _, e in ipairs(list) do
+        if (e.line or e.bank) and not done[e.r.species] then n = n + (e.r.size or 1); goods(e.r, have) end
+      end
+      n = math.min(n, minD)
       for _, e in ipairs(list) do
         if done[e.r.species] then
           -- a done species keeps its line (one stack) and nothing off it
           if not e.line and e.r.stack then pureJunk[e.r.stack] = true end
-        elseif n < keepN then n = n + (e.r.size or 1)
+        elseif e.line or e.bank then -- kept above
+        -- the reserve count (minD) is met whatever the stack sizes; past it
+        -- a spare stack is kept only if it fits under keepN
+        elseif n < minD or n + (e.r.size or 1) <= keepN then n = n + (e.r.size or 1); goods(e.r, have)
+        elseif addsGood(e.r, have) then goods(e.r, have) -- kept: KEEP-ASIDE allele
         elseif rare and rare(e.r) then -- kept: rare good allele (pre giga bank)
         elseif e.r.stack then pureJunk[e.r.stack] = true end
       end
