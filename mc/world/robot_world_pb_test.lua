@@ -1255,6 +1255,19 @@ for _, v in pairs(chest) do if v.label == "Majestic Drone" and v.size == 3 then 
 check("bank sync: a refused look-alike bounces once (stuck) ...", m1:find("stuck") ~= nil and still, m1)
 check("...and the next round leaves it alone (no move)", m2:find("moved 0") ~= nil and m2:find("refused earlier") ~= nil, m2)
 config.bankColumns = nil
+-- IN-ROW SHUFFLE (Bobby [bank-moves]: Forest x19/x1 swapped B12<->B13 every
+-- round): two different drone stacks already in their row stay where they are
+for k in pairs(chest) do chest[k] = nil end
+for k in pairs(chest2) do chest2[k] = nil end
+chest2[6] = bee("princess", "Majestic", "Majestic", 1, GOOD, GOOD)
+chest2[7] = bee("drone", "Majestic", "Majestic", 3, GOOD, GOOD); chest2[7].hidden = "h-other"
+chest2[8] = bee("drone", "Majestic", "Majestic", 10, GOOD, GOOD)
+world, ctx = newRun()
+local r1 = world.syncBankChest(ctx)
+local r2 = world.syncBankChest(ctx)
+print("   " .. r1 .. " / " .. r2)
+check("bank sync: different stacks already in their row are not shuffled",
+  r2:find("moved 0") ~= nil and chest2[6] and chest2[6].label == "Majestic Princess", r2)
 bankTest = false
 
 -- HARVEST-ONLY PICK (Billy, rounds 101-117): the only target left is

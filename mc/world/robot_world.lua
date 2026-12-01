@@ -3113,9 +3113,26 @@ function M.syncBankChest(ctx, budget)
   })
   -- coordinates only: the cache replaces stack tables as things move
   local place, evict = {}, {}
+  -- IN-ROW SHUFFLES (2026-12-01 [bank-moves]: Bobby's Rocky singles rotated
+  -- B7->B9->B8->B10 and Forest x19/x1 swapped B12<->B13 every round): a
+  -- drone already in its row whose target column holds a DIFFERENT stack
+  -- would only bounce back into a free column of the same row. Column order
+  -- within a row is cosmetic, so it stays put; an identical target (merge)
+  -- or an empty one still moves.
+  local Bslots = st.stores[B].slots
+  local function settledInRow(r, t)
+    if (r.slot - 1) % cols == 0 or (t - 1) % cols == 0 then return false end
+    if math.floor((r.slot - 1) / cols) ~= math.floor((t - 1) / cols) then return false end
+    local occ = Bslots[t]
+    if not occ then return false end
+    return not (r.stack and SC.signature(occ) == SC.signature(r.stack))
+  end
   for _, r in ipairs(recs) do
     local t = plan.target[r]
     local inB = r.where == "storage" and r.store == B
+    if t and inB and r.slot ~= t and settledInRow(r, t) then
+      t = r.slot
+    end
     if t and not (inB and r.slot == t) then
       place[#place + 1] = { where = r.where, store = r.store, slot = r.slot, target = t, size = r.size or 1,
         sig = r.stack and SC.signature(r.stack) or nil,
@@ -3188,7 +3205,11 @@ function M.syncBankChest(ctx, budget)
       local left = w.ic.getStackInInternalSlot(cslot)
       if left and left.name then
         -- refused (hidden NBT differs) or the slot is taken: the next empty
-        -- drone column of the same row, else back to working storage
+        -- drone column of the same row, else back to working storage. Either
+        -- way the plan's slot refused it: a chest stack is left alone for
+        -- bankRetryRounds (a look-alike landing in another free column of
+        -- the row was re-planned every round otherwise)
+        if p.sig and p.where ~= "cargo" then refused[p.sig] = round end
         local row0 = math.floor((p.target - 1) / cols) * cols
         for c = 2, cols do
           if not st.stores[B].slots[row0 + c] then
