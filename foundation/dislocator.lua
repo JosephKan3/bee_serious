@@ -35,6 +35,8 @@ local M = {}
 M.CONFIG_FILE = "/home/foundation/dislocate_config.lua"
 M.POS_FILE = "/home/dislocator_pos.txt"
 M.STATE_FILE = "/home/foundation_state.txt"
+-- a cloned pen: { dx, dy, dz } added to every config coordinate (C.shift)
+M.OFFSET_FILE = "/home/foundation_offset.txt"
 
 local function readTable(path)
   local f = io.open(path, "r")
@@ -52,7 +54,7 @@ end
 M.readTable, M.writeTable = readTable, writeTable
 
 function M.config()
-  return C.resolve(dofile(M.CONFIG_FILE), readTable(M.POS_FILE))
+  return C.resolve(C.shift(dofile(M.CONFIG_FILE), readTable(M.OFFSET_FILE)), readTable(M.POS_FILE))
 end
 
 -- which block (config key) is the foundation now, as far as Watson knows

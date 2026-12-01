@@ -125,4 +125,21 @@ for _, label in ipairs(plan.foundations) do
   assert(key, "no array block for the plan's foundation " .. label)
 end
 
+-- a cloned pen: C.shift moves every config coordinate by the offset
+do
+  local base = dofile("foundation/dislocate_config.lua")
+  local off = { 40, 0, -3 }
+  local s = C.resolve(C.shift(base, off))
+  local b = C.resolve(base)
+  for _, k in ipairs({ "dislocator", "home", "view", "foundation", "apiary", "lever" }) do
+    assert(s[k][1] == b[k][1] + 40 and s[k][2] == b[k][2] and s[k][3] == b[k][3] - 3, "shift " .. k)
+    n = n + 1
+  end
+  assert(#s.storage == #b.storage and s.storage[1][1] == b.storage[1][1] + 40, "shift storage")
+  assert(s.blocks.order.homeCell[3] == b.blocks.order.homeCell[3] - 3, "shift homeCell")
+  assert(s.blocks.clay.name == "minecraft:clay" and base.dislocator[1] == b.dislocator[1], "shift copies, never edits")
+  assert(C.shift(base, nil) == base, "no offset file = the config as is")
+  n = n + 4
+end
+
 print("dislocator_core_test: " .. n .. " checks passed")

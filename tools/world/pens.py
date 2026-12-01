@@ -48,6 +48,13 @@ MACHINES["timmy"] = _home(TIMMY_UUID)
 WATSON_UUID = "d25ce92a-8230-429f-82b5-3d8c78ae65ec"
 MACHINES["watson"] = _home(WATSON_UUID)
 
+# Holmes (2026-11-30, user: "make another watson based pen with everything"):
+# Watson's pen cloned 12 blocks east (tools/world/penclone.lua, x -180..-169,
+# z -1..9; apiaries inside the Plains biome patch), robot from clonebot.lua,
+# charger cell (-171,79,7); /home/foundation_offset.txt = {12,0,0}
+HOLMES_UUID = "ddd1f248-20b7-45d8-aaa5-59942aa71a6f"
+MACHINES["holmes"] = _home(HOLMES_UUID)
+
 
 def robot_home(pen_or_machine):
     """Home folder for a pen name ('pen2') or machine name ('bob')."""

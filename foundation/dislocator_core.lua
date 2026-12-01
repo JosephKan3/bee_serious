@@ -25,6 +25,29 @@ local function add(p, dx, dy, dz) return { p[1] + dx, p[2] + dy, p[3] + dz } end
 -- cfg.dislocator = {x, y, z}, cfg.facing = "south" (or 2..5). An override
 -- table (from `dislocate setpos`) replaces both. Returns a new table with
 -- foundation / apiary / lever filled in.
+-- a CLONED pen (same build, moved): every world coordinate of the config
+-- shifted by off = { dx, dy, dz } (/home/foundation_offset.txt), so all
+-- foundation pens share one dislocate_config.lua
+function M.shift(cfg, off)
+  if not off then return cfg end
+  local dx, dy, dz = off[1] or 0, off[2] or 0, off[3] or 0
+  local function sh(p) return p and { p[1] + dx, p[2] + dy, p[3] + dz } or nil end
+  local out = {}
+  for k, v in pairs(cfg) do out[k] = v end
+  for _, k in ipairs({ "dislocator", "home", "view", "foundation", "apiary", "lever" }) do out[k] = sh(cfg[k]) end
+  if cfg.cruiseY then out.cruiseY = cfg.cruiseY + dy end
+  out.storage = {}
+  for i, c in ipairs(cfg.storage or {}) do out.storage[i] = sh(c) end
+  out.blocks = {}
+  for key, b in pairs(cfg.blocks or {}) do
+    local nb = {}
+    for k, v in pairs(b) do nb[k] = v end
+    nb.homeCell = sh(b.homeCell)
+    out.blocks[key] = nb
+  end
+  return out
+end
+
 function M.resolve(cfg, override)
   local out = {}
   for k, v in pairs(cfg) do out[k] = v end
