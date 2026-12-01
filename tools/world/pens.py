@@ -27,6 +27,7 @@ PENS = {
     "pen1": {"robot": "billy", "chests": [(-221, 78, -11), (-221, 78, -12)]},
     "pen2": {"robot": "bob", "chests": [(-225, 78, -21), (-225, 78, -22)]},
     "pen3": {"robot": "timmy", "chests": [(-225, 78, -31), (-225, 78, -32)]},
+    "pen4": {"robot": "jimmy", "chests": [(-225, 78, -41), (-225, 78, -42)]},
 }
 
 # Bob(by) (pen 2): his hard drive's filesystem uuid (he started as a copy of Billy
@@ -56,6 +57,15 @@ MACHINES["watson"] = _home(WATSON_UUID)
 # so tools/world/rehdd.lua repointed it (robot address 26cbf3b0)
 SHERLOCK_UUID = "ddd1f248-20b7-45d8-aaa5-59942aa71a6f"
 MACHINES["sherlock"] = _home(SHERLOCK_UUID)
+
+# Jimmy the Bee (2026-12-01, user: "Add Jimmy the Bee based on Timmy"): pen 4 =
+# Timmy's pen 3 cloned Z - 10 (penclone -226 -217 76 79 -36 -29 0 -10, OC cable
+# at Y 75 under X -222 from Z -40 to pen 3's at Z -30: zline.lua). The user
+# placed a "Billy the Bee" item copy on the charger cell (-218,79,-41): its HDD
+# shared Billy's b92dcee9 folder, so rehdd.lua repointed it to a copy of
+# Timmy's drive (logs / state cleared)
+JIMMY_UUID = "0f6ef6b0-ef67-4a50-beef-d75db60a2e49"
+MACHINES["jimmy"] = _home(JIMMY_UUID)
 
 
 def robot_home(pen_or_machine):
