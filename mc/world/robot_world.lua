@@ -735,10 +735,10 @@ local function refreshCensus(ctx)
   -- the cargo census only depends on the cargo contents, so it is rebuilt
   -- only when a fresh read shows the cargo changed (slot-exact signature)
   readCargo(ctx)
-  local parts = {}
-  for slot, sig in pairs(w._cargoSig or {}) do parts[#parts + 1] = slot .. "=" .. sig end
-  table.sort(parts)
-  local key = table.concat(parts, ";")
+  -- readCargo moves cargoGen exactly when a slot's contents changed (the
+  -- slot-exact signature compare), so it is the key: no big string to
+  -- build (a concatenated signature key ran Billy's 2 MB out of memory)
+  local key = ctx.state.cargoGen
   local memo = w._cargoCensusMemo
   local cSum, cConv, cKeys, cConvD
   if memo and memo.key == key then
