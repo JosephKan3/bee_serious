@@ -44,6 +44,13 @@ local READ_ONLY = {
 }
 M.READ_ONLY = READ_ONLY
 
+-- calls that change only the selected slot (transferTo: + its target)
+local SELECTED_ONLY = {
+  inventory_controller = { dropIntoSlot = true, equip = true },
+  robot = { drop = true, transferTo = true },
+}
+M.SELECTED_ONLY = SELECTED_ONLY
+
 local function deepCopy(v)
   if type(v) ~= "table" then return v end
   local c = {}
@@ -87,6 +94,18 @@ shared.call = function(ctype, method, orig, ...)
     local r = orig(...)
     if type(slot) == "number" then shared.selected = r end
     return r
+  end
+  -- calls that only take from the SELECTED slot (and, transferTo, put into
+  -- its target): forget just those slots. Sucks can spill into any slot and
+  -- beekeeper calls touch the honey slot too: those forget everything.
+  local sel = SELECTED_ONLY[ctype] and SELECTED_ONLY[ctype][method]
+  if sel and shared.selected then
+    shared.slots[shared.selected] = nil
+    if method == "transferTo" then
+      local target = ...
+      if type(target) == "number" then shared.slots[target] = nil else shared.slots = {} end
+    end
+    return orig(...)
   end
   local ro = READ_ONLY[ctype]
   if not (ro == true or (type(ro) == "table" and ro[method])) then
