@@ -1511,9 +1511,19 @@ function M.selectQualityDrone(ctx)
   -- CONVERGE: a perfect princess gets the perfect drone closest to the line
   -- genome (homozygous T on every chromosome = identical, stackable young)
   if pb.T and princess.gene and w.breeding.isPurebred(pb.traits, princess.genotype) then
+    -- LINE FLOOR (user, 2026-12-01): converge may dip into the 64-drone
+    -- giga line, but never below lineFloorDrones (16) line drones in storage
+    local floor = (w.config.genebank or {}).lineFloorDrones or 16
+    local lineD = 0
+    for _, b in ipairs(pb.bees or {}) do
+      if b.role == "drone" and b.where ~= "apiary" and pb.isLine and pb.isLine(b) then
+        lineD = lineD + (b.size or 1)
+      end
+    end
     local best, bs
     for _, b in ipairs(drones) do
-      if w.breeding.isPurebred(pb.traits, b.genotype) then
+      if w.breeding.isPurebred(pb.traits, b.genotype)
+          and (lineD > floor or not (pb.isLine and pb.isLine(b))) then
         local s = PBC.lineScore(b, pb.T, pb.keys) * 1000 + b.size
         if not best or s > bs then best, bs = b, s end
       end

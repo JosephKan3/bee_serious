@@ -767,6 +767,17 @@ for _, t in ipairs(tr) do print("   " .. t) end
 job = ctx.state.currentJob or {}
 check("CONVERGE: perfect princess x the line drone (homozygous target genome)",
   job.drone and job.drone.slot == 8, job.drone and tostring(job.drone.slot) or "nil")
+-- LINE FLOOR: at 16 line drones converge leaves the line alone
+perfectPen()
+chest[8].size = 16
+chest[19] = bee("drone", "Noble", "Common", 30, GOOD, GOOD)
+chest[20] = bee("princess", "Noble", "Common", 1, GOOD, GOOD)
+world, ctx = newRun()
+descendFromVisit3(ctx)
+job = ctx.state.currentJob or {}
+check("LINE FLOOR: 16 line drones -> converge uses no line drone",
+  not (job.drone and job.drone.slot == 8), job.drone and tostring(job.drone.slot) or "nil")
+chest[8].size = 20
 chest[19], chest[20] = nil, nil
 config.genebank.perfectBankDrones = nil
 local recs = {}
