@@ -2165,7 +2165,7 @@ end
 -- (no travel) -- just reads the tracked energy level.
 function M.needCharge(ctx)
   local world = ctx.world._fake
-  local threshold = (ctx.state.config and ctx.state.config.chargeThreshold) or 0.3
+  local threshold = (ctx.state.config and ctx.state.config.chargeThreshold) or 0.2
   return (world.energy / world.maxEnergy) < threshold
 end
 
