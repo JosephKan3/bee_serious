@@ -593,6 +593,31 @@ end)
 check("wiki: a princess perfect but for species (X het) goes first: HET x HET",
   tostring(wj.kind):find("wiki 2") ~= nil and wj.princess.slot == 12 and wj.drone and wj.drone.slot == 13, wm)
 
+wj, wm = wikiJob(function() chest[11] = bee("princess", "Majestic", "Majestic", 1, GOOD, GOOD) end)
+check("wiki: a traitmaxed princess that is NOT the giga line genome is no starter (recycled instead)",
+  tostring(wj.kind):find("wiki 3") == nil and wj.princess and wj.princess.species ~= "Noble", wm)
+do -- the wiki method runs in parallel: a claimed traitmax target stays pickable
+  perfectPen()
+  config.traitmaxMethod = "wiki"
+  world, ctx = newRun()
+  local RW = require("mc.world.robot_world")
+  local realStatus, realJob, realBfs = RW._spreadStatus, RW._spreadJob, RW.bfsClimbTarget
+  RW.bfsClimbTarget = function() return nil end
+  RW._spreadStatus = function(_, sp) return sp == "Majestic" and "imprint" or "done", {} end
+  RW._spreadJob = function() return { type = "imprint" }, "imprint" end
+  ctx.state.currentSite = { name = "site1", x = 2, z = 2 }
+  ctx.state.reachable = { Majestic = true, Cultivated = true }
+  ctx.state.siteJobs = { site2 = { type = "imprint", species = "Majestic" } }
+  local msg = world.selectNextTargetSpecies(ctx)
+  check("wiki: a traitmax target in another apiary is SHARED, not idle",
+    ctx.state.currentSpreadTarget == "Majestic" and not ctx.state.spreadIdle
+    and tostring(msg):find("wiki, shared") ~= nil, tostring(msg))
+  config.traitmaxMethod = nil
+  msg = world.selectNextTargetSpecies(ctx)
+  check("...without the wiki switch it stays one apiary per species (idle)", ctx.state.spreadIdle == true, tostring(msg))
+  RW._spreadStatus, RW._spreadJob, RW.bfsClimbTarget = realStatus, realJob, realBfs
+end
+
 -- BFS CLIMB: nothing left to spread onto -> one layer out to a new species,
 -- bred like a rebank (spare princess -> parent -> mutate)
 perfectPen()

@@ -310,7 +310,7 @@ local function takeBest(drones, ok, score)
   if bi then table.remove(drones, bi) end
   return best
 end
-local function wikiPairs(princesses, drones, apiaries)
+local function wikiPairs(princesses, drones, apiaries, s)
   local function carrier(g) return st(g)[SPEC] > 0 end
   local function noX(d) return st(d)[SPEC] == 0 end
   local function toStarter(d) return lineLike(d) + 0.01 * (d.a[FERT] + d.b[FERT]) end
@@ -319,7 +319,8 @@ local function wikiPairs(princesses, drones, apiaries)
   for _, p in ipairs(princesses) do
     local c
     if carrier(p) and restPerfect(p) then c = st(p)[SPEC] == 2 and 1 or 2 -- finish / het x het
-    elseif not carrier(p) and restPerfect(p) then c = 3                    -- starter
+    elseif not carrier(p) and restPerfect(p) and (not s.lineStarter or lineLike(p) == 2 * NG) then
+      c = 3                                                               -- starter
     elseif carrier(p) then c = 4                                          -- carrier x starter drones
     else c = 5 end                                                        -- recycle
     p.wc = c + rnd() * 0.01
@@ -405,7 +406,7 @@ local function run(scn, s, cap)
     table.sort(princesses, function(x, y) return x.ps > y.ps end)
     local longest, born = 0, {}
     if s.wiki then
-      for _, pr in ipairs(wikiPairs(princesses, drones, apiaries)) do
+      for _, pr in ipairs(wikiPairs(princesses, drones, apiaries, s)) do
         local q, d = pr[1], pr[2]
         crosses = crosses + 1
         born[#born + 1] = child(q, d, mut)
@@ -513,6 +514,7 @@ local DRONE = {
 DRONE[#DRONE + 1] = { " +line+rescue", { line = true, rescue = true } }
 DRONE[#DRONE + 1] = { " +line+rescue+fertC", { line = true, rescue = true, fertCarrier = 10 } }
 add("wiki", { wiki = true })
+add("wiki/line", { wiki = true, lineStarter = true })
 for _, dr in ipairs(DRONE) do
   for _, pk in ipairs(PICK) do
     local t = {}

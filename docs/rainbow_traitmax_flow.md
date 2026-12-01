@@ -409,7 +409,8 @@ flowchart TB
   %% 2026-12-01 config.traitmaxMethod = "wiki" (pen 5 test): xt is the GTNH wiki method
   %% instead (robot_world._wikiTraitmaxJob): finish > het x het > STARTER princess x the
   %% X-carrier drone missing the fewest > X-carrier princess x starter drone > recycle x
-  %% starter drone; each starter used once, then repaired by classes 4 / 5.
+  %% starter drone; each starter used once, then repaired by classes 4 / 5. A starter is a
+  %% giga LINE princess (the line genome). Sel2 lets several apiaries share a wiki target.
   q1 -->|"build: bank STACK (one identical genome) < 16, pure drones < 16, or = 16 with an allele missing"| up["BANK CROSS: bank princess x best pure X drone (traitmax first, then closest to the bank stack genome; pure x pure)"]
   q1 -->|"upgrade: full pure bank, alleles covered"| up
   q1 -->|"rebank: pure princess, 0 pure drones"| rb["REBANK with a SPARE princess: X carriers -> fix; else make an A princess (spare x pure A drone, purify) -> A x pure B drone until mutation. Parent drones may dip (>= 1 kept); BUILD refills them"]

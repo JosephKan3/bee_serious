@@ -1835,10 +1835,26 @@ function M.selectNextTargetSpecies(ctx)
   -- this apiary's job (one apiary per species / bank)
   local busy, busyList = M._busyElsewhere(ctx), {}
   ctx.state.spreadIdle = nil
+  -- THE WIKI METHOD runs in PARALLEL (user, 2026-12-01: "parallelize a bunch
+  -- of traitmaxxed princesses, then each one is only 'used' once"): a target
+  -- at its traitmax stage may take several apiaries, each with its own
+  -- princess (princessTakenThisRound), after the targets no apiary is on yet
+  local wikiPar = ctx.world.config.traitmaxMethod == "wiki"
+  local failed = ctx.state.failedThisRound or {}
   for _, sp in ipairs(targets) do
     local class = M._spreadStatus(ctx, sp)
+    local shared = busy[sp] and wikiPar and class == "imprint" and not failed[sp]
+    if shared then
+      local job = M._spreadJob(ctx, sp)
+      if not job or job.type == "blocked" then shared = false end
+    end
     if class == "done" then
       ctx.state.spreadBanked[sp] = true
+    elseif shared then
+      left = left + 1
+      local rank = (PBC.SPREAD_ORDER[class] or 9) + 5
+      notes[#notes + 1] = sp .. "=" .. tostring(class) .. "(wiki, shared)"
+      if not pickRank or rank < pickRank then pick, pickRank = sp, rank end
     elseif busy[sp] then
       left = left + 1
       busyList[#busyList + 1] = sp
@@ -2078,11 +2094,14 @@ end
 -- Species is just another trait. Princess classes, best first:
 --   1 FINISH    X GG, every other trait GG   x  the best X GG / X-carrier perfect drone
 --   2 HET x HET X carrier, every other GG    x  an X-carrier drone perfect on the rest
---   3 STARTER   no X, every other trait GG   x  the X-carrier drone MISSING THE FEWEST
+--   3 STARTER   a GIGAMAX LINE princess (the giga bank's one genome, no X; user
+--               2026-12-01 "tighten": not any traitmaxed princess -- a hybrid
+--               starter carries stray alleles on the unscored chromosomes)
+--                                            x  the X-carrier drone MISSING THE FEWEST
 --               (no good copy = 10, one copy = 1; the newest of a tie)
 --   4 CARRIER   X carrier, others missing    x  a STARTER drone (no X, the rest GG; a
 --               giga line drone first): repairs her, spreads X into her litter
---   5 RECYCLE   no X, others missing         x  a starter drone: back to a starter
+--   5 RECYCLE   no X, not a line princess    x  a starter drone: back to a starter
 -- Many starters are bred in parallel and each one is only used once before
 -- going back through 4 / 5 (user: "each one is only 'used' once before
 -- needing to be repaired"). No X carrier anywhere: a pure X drone RESCUEs a
@@ -2148,7 +2167,8 @@ function M._wikiTraitmaxJob(ctx, X, recs, traits)
       local g, ind = geno(r)
       if g then
         local x, rest = copies(g, "species"), restPerfect(g)
-        local c = (x == 2 and rest) and 1 or (x == 1 and rest) and 2 or (x == 0 and rest) and 3 or (x > 0) and 4 or 5
+        local starter = x == 0 and rest and isLine ~= nil and isLine(r)
+        local c = (x == 2 and rest) and 1 or (x == 1 and rest) and 2 or starter and 3 or (x > 0) and 4 or 5
         P[#P + 1] = { r = r, g = g, ind = ind, c = c, n = goodCount(r, traits) }
       end
     end

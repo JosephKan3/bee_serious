@@ -116,3 +116,22 @@ rounds slower once starter princesses exist: it always spends a starter on the
 fewest-missing carrier and repairs every used princess with starter drones, where the
 sim-tuned breed crosses the best carrier princess with the best carrier drone directly.
 In-game test: pen 5 (Timmy's stock, `traitmaxMethod = "wiki"`).
+
+### Tightened (2026-12-01): starters = giga line princesses only (`wiki/line`)
+
+User: "tighten". A starter must be the LINE genome on every gene (`lineStarter`), not any
+princess with the targets GG. 1000 trials, apiaries=5, seed 1:
+
+```
+scenario  starters  wiki  rounds p90   wiki/line rounds p90   user/het+line+rescue rounds p90
+foreignX1    0              18   21              19   24                   16   20
+foreignX1    4              11   13              11   13                    8   10
+rockyPR      0              11   14              12   14                   11   13
+rockyPR      4              10   12              11   13                    7    9
+```
+
+Strict starters cost ~1 round (recycled princesses take longer to become one) and make the
+final stack cleaner in-game (no stray alleles on the chromosomes the sim doesn't model). The
+sim always filled every apiary, so the in-game parallel change (several apiaries on one wiki
+target) is not what the ~3-round gap to the sim-tuned breed comes from: that gap is the
+method itself (a starter per cross, repairs in between).
