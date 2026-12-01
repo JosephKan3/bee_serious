@@ -530,7 +530,7 @@ local function toProducts(ctx, slots)
 end
 M._toProducts = toProducts
 
-function M.trashCombs(ctx)
+function M.trashCombs(ctx, force)
   local w = ctx.world
   if not w.config.trashCombs then return "products: kept (config.trashCombs off)" end
   readCargo(ctx)
@@ -539,6 +539,16 @@ function M.trashCombs(ctx)
     if slot ~= w.config.honeySlot and isProduct(st) then slots[#slots + 1] = slot end
   end
   if #slots == 0 then return "products: none" end
+  -- BATCHED (2026-12-01 timing: a ~6 s trip every round for 1-2 items): the
+  -- end-of-round call waits for config.productEjectStacks product stacks,
+  -- unless cargo is short of room; under cargo pressure it always goes
+  local used = 0
+  for _ in pairs(ctx.state.cargo or {}) do used = used + 1 end
+  local free = (ctx.state.cargoSize or 0) - used
+  local batch = tonumber(w.config.productEjectStacks) or 3
+  if not force and #slots < batch and free >= 4 then
+    return string.format("products: %d stack(s) held (ejected at %d)", #slots, batch)
+  end
   table.sort(slots)
   local n0 = #slots
   local left, moved = toProducts(ctx, slots)
@@ -553,7 +563,7 @@ M._toTrash = toTrash
 function M.depositToStorage(ctx)
   bump(ctx, "depositToStorage")
   local w = ctx.world
-  if w.config.trashCombs then print("[combs] " .. M.trashCombs(ctx)) end
+  if w.config.trashCombs then print("[combs] " .. M.trashCombs(ctx, true)) end
   -- legacy keeps a resident working set and only offloads surplus (bank
   -- reserve first) -- the real cargo-pressure valve
   local st = storage(ctx)
@@ -3107,7 +3117,8 @@ function M.syncBankChest(ctx, budget)
     local t = plan.target[r]
     local inB = r.where == "storage" and r.store == B
     if t and not (inB and r.slot == t) then
-      place[#place + 1] = { where = r.where, store = r.store, slot = r.slot, target = t, size = r.size or 1 }
+      place[#place + 1] = { where = r.where, store = r.store, slot = r.slot, target = t, size = r.size or 1,
+        sig = r.stack and SC.signature(r.stack) or nil }
     elseif inB and not t then
       evict[#evict + 1] = { store = B, slot = r.slot }
     end
@@ -3123,7 +3134,16 @@ function M.syncBankChest(ctx, budget)
     for _, i in ipairs(work) do n = n + st:freeSlots(i) end
     return n
   end
-  local moves, stuck = 0, 0
+  local moves, stuck, skipped = 0, 0, 0
+  -- REFUSED PLACEMENTS (2026-12-01 timing: Bobby moved the same 4 look-alike
+  -- stacks -- hidden NBT differs, the row's drone columns taken -- out of
+  -- the working chest and back every round, ~23 s a round): a genome whose
+  -- placement bounced is left alone for bankRetryRounds rounds
+  ctx.state.bankSyncRound = (ctx.state.bankSyncRound or 0) + 1
+  local round = ctx.state.bankSyncRound
+  ctx.state.bankRefused = ctx.state.bankRefused or {}
+  local refused = ctx.state.bankRefused
+  local retry = tonumber(w.config.bankRetryRounds) or 10
   -- 1. evict what isn't bank (a mixed chest that became the bank: in-game
   --    storage 2 held ~40 working stacks)
   for _, e in ipairs(evict) do
@@ -3140,6 +3160,11 @@ function M.syncBankChest(ctx, budget)
   -- 2. bring each bank bee to its row slot (identical line stacks merge)
   for _, p in ipairs(place) do
     if moves >= budget then break end
+    local bounced = p.sig and refused[p.sig]
+    if bounced and round - bounced < retry and p.where ~= "cargo" then
+      skipped = skipped + 1
+      goto nextPlace
+    end
     local cslot
     if p.where == "cargo" then
       cslot = p.slot
@@ -3166,16 +3191,19 @@ function M.syncBankChest(ctx, budget)
         end
         if left and left.name and p.where ~= "cargo" then
           st:deposit(cslot, work); stuck = stuck + 1
+          if p.sig then refused[p.sig] = round end
         end
       end
     end
+    ::nextPlace::
   end
   readCargo(ctx)
   syncFromCache(ctx, st)
-  local left = math.max(0, #place + #evict - moves)
+  local left = math.max(0, #place + #evict - moves - skipped)
   return string.format("bank: chest %d holds %d species row(s); moved %d stack(s)%s%s", B, #plan.rows, moves,
     left > 0 and (", " .. left .. " still to sort") or ", sorted",
-    stuck > 0 and (" (" .. stuck .. " stuck: working storage full?)") or "")
+    stuck > 0 and (" (" .. stuck .. " stuck: refused or working storage full)") or "")
+    .. (skipped > 0 and (" (" .. skipped .. " refused earlier, retried in " .. retry .. " rounds)") or "")
 end
 
 function M.enqueueBreedingJob(ctx)

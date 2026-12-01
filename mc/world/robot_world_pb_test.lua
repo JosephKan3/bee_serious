@@ -890,15 +890,15 @@ cargo[9] = bee("drone", "Common", "Common", 3, BAD, BAD)
 config.trashPos = TRASH
 config.trashCombs = false
 world, ctx = newRun()
-local cst = world.trashCombs(ctx)
+local cst = world.trashCombs(ctx, true)
 check("trashCombs off: combs are kept", cargo[16] ~= nil and cst:find("kept") ~= nil, cst)
 config.trashCombs = true
-cst = world.trashCombs(ctx)
+cst = world.trashCombs(ctx, true)
 check("trashCombs on: the comb stack goes into the trash", cargo[16] == nil and trash.voided == 40, cst)
 check("...bees and the honey slot are untouched", cargo[9] and cargo[9].size == 3 and cargo[1] ~= nil)
 trash.size = 0
 cargo[16] = { name = "Forestry:beeCombs", label = "Honey Comb", size = 5, maxSize = 64 }
-cst = world.trashCombs(ctx)
+cst = world.trashCombs(ctx, true)
 check("trash block not an inventory -> keep the combs (never drop into the world)",
   cargo[16] ~= nil and cst:find("not_an_inventory") ~= nil, cst)
 trash.size = 1
@@ -907,7 +907,7 @@ trash.size = 1
 cargo[14] = { name = "Forestry:pollen", label = "Pollen Cluster", size = 7, maxSize = 64 }
 cargo[15] = { name = "Forestry:royalJelly", label = "Royal Jelly", size = 3, maxSize = 64 }
 trash.voided = 0
-cst = world.trashCombs(ctx)
+cst = world.trashCombs(ctx, true)
 check("PRODUCTS: pollen + royal jelly + combs are trashed when no product dump exists",
   cargo[14] == nil and cargo[15] == nil and cargo[16] == nil and trash.voided == 15, cst)
 check("...the bee stays", cargo[9] and cargo[9].size == 3, cst)
@@ -919,16 +919,26 @@ cargo[14] = { name = "Forestry:pollen", label = "Pollen Cluster", size = 7, maxS
 cargo[15] = { name = "Forestry:royalJelly", label = "Royal Jelly", size = 3, maxSize = 64 }
 cargo[16] = { name = "Forestry:beeCombs", label = "Honey Comb", size = 5, maxSize = 64 }
 trash.voided = 0
-cst = world.trashCombs(ctx)
+cst = world.trashCombs(ctx, true)
 check("PRODUCT DUMP: pollen merges (4) then fills slot 2 (3), jelly + comb don't fit -> trash",
   prod.inv[1].size == 64 and prod.inv[2] and prod.inv[2].name == "Forestry:pollen" and prod.inv[2].size == 3
   and cargo[14] == nil and cargo[15] == nil and cargo[16] == nil and trash.voided == 8, cst)
 prod.inv, prod.size = {}, 27
 cargo[15] = { name = "Forestry:royalJelly", label = "Royal Jelly", size = 3, maxSize = 64 }
 trash.voided = 0
-cst = world.trashCombs(ctx)
+cst = world.trashCombs(ctx, true)
 check("PRODUCT DUMP: room -> nothing trashed", prod.inv[1] and prod.inv[1].size == 3 and trash.voided == 0, cst)
+-- BATCHED: the end-of-round call (no force) holds 1-2 product stacks while cargo has room
 config.productPositions = nil
+cargo[15] = { name = "Forestry:royalJelly", label = "Royal Jelly", size = 3, maxSize = 64 }
+trash.voided = 0
+cst = world.trashCombs(ctx)
+check("PRODUCTS BATCHED: 1 stack with room in cargo -> held, no trip", cargo[15] ~= nil and trash.voided == 0, cst)
+cargo[14] = { name = "Forestry:pollen", label = "Pollen Cluster", size = 2, maxSize = 64 }
+cargo[16] = { name = "Forestry:beeCombs", label = "Honey Comb", size = 5, maxSize = 64 }
+cst = world.trashCombs(ctx)
+check("PRODUCTS BATCHED: 3 stacks -> ejected", cargo[14] == nil and cargo[15] == nil and cargo[16] == nil
+  and trash.voided == 10, cst)
 config.trashCombs = nil
 
 -- discard: drones that aren't part of a bank go to the trash
@@ -1227,6 +1237,24 @@ end
 check("bank sync: the non-bank stack left the bank chest; the off-line drone stays in working",
   evicted and offline, smsg)
 check("bank sync: a second sync has nothing to move", world.syncBankChest(ctx):find("moved 0") ~= nil)
+-- REFUSED PLACEMENT: a look-alike line stack (hidden NBT differs) with no
+-- free drone column bounces once, then is left alone (no move every round)
+config.bankColumns = 2
+for k in pairs(chest) do chest[k] = nil end
+for k in pairs(chest2) do chest2[k] = nil end
+chest[1] = bee("princess", "Majestic", "Majestic", 1, GOOD, GOOD)
+chest[2] = bee("drone", "Majestic", "Majestic", 10, GOOD, GOOD)
+world, ctx = newRun()
+world.syncBankChest(ctx)
+chest[20] = bee("drone", "Majestic", "Majestic", 3, GOOD, GOOD); chest[20].hidden = "h-other"
+world, ctx = newRun()
+local m1 = world.syncBankChest(ctx)
+local m2 = world.syncBankChest(ctx)
+local still = false
+for _, v in pairs(chest) do if v.label == "Majestic Drone" and v.size == 3 then still = true end end
+check("bank sync: a refused look-alike bounces once (stuck) ...", m1:find("stuck") ~= nil and still, m1)
+check("...and the next round leaves it alone (no move)", m2:find("moved 0") ~= nil and m2:find("refused earlier") ~= nil, m2)
+config.bankColumns = nil
 bankTest = false
 
 -- HARVEST-ONLY PICK (Billy, rounds 101-117): the only target left is
