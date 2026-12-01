@@ -58,13 +58,13 @@ local function openLog()
   logFile = io.open(LOG, "a")
 end
 openLog()
+-- MVP (mc/out): print() is now a DIAGNOSTIC (out.dbg): always logged, on the
+-- screen only with config.debug (everything shows until config is read).
+-- Lines meant for the user go through out.say.
 local realPrint = print
-_G.print = function(...)
-  realPrint(...)
+local Out = require("mc.out")
+local function logLine(line)
   if logFile then
-    local parts = {}
-    for i = 1, select("#", ...) do parts[i] = tostring(select(i, ...)) end
-    local line = table.concat(parts, "\t")
     logFile:write(line, "\n")
     logFile:flush()
     logBytes = logBytes + #line + 1
@@ -78,6 +78,12 @@ _G.print = function(...)
       if f then f:close() end
     end
   end
+end
+Out.configure({ sink = logLine, screen = realPrint, debug = true })
+_G.print = function(...)
+  local parts = {}
+  for i = 1, select("#", ...) do parts[i] = tostring(select(i, ...)) end
+  Out.dbg(table.concat(parts, "\t"))
 end
 
 local args = { ... }
@@ -145,6 +151,7 @@ local function main()
     config[k] = config[k] or saved[k]
   end
   config.workingSlots = L.resolveWorkingSlots(config)
+  Out.configure({ debug = config.debug == true })
   print(string.format("sites=%d storages=%d honey=%s trash=%s",
     #config.sites, #(config.storagePositions or {}),
     tostring(config.honeyStoragePos and (config.honeyStoragePos.x .. "," .. config.honeyStoragePos.z)),
@@ -318,8 +325,7 @@ local function main()
   local ctx = Context.new(world, { config = { chargeThreshold = config.chargeThreshold } })
 
   -- MVP features (mc/features.lua): each session's code hooks in here
-  local Out, Notices, Cmds = require("mc.out"), require("mc.notices"), require("mc.user_cmds")
-  Out.configure({ debug = config.debug, screen = print })
+  local Notices, Cmds = require("mc.notices"), require("mc.user_cmds")
   local Features = require("mc.features")
   local features = Features.load(config)
   local stopWhy
@@ -437,7 +443,7 @@ local function main()
       print(summary)
     end
     for round = 1, rounds do
-      print(string.format("== round %d/%d", round, rounds))
+      Out.say("== round %d/%d", round, rounds)
       ctx.state.failedThisRound = nil
       ctx.state.princessTakenThisRound = nil
       for _, site in ipairs(Nav.orderByProximity(config.sites)) do
@@ -484,11 +490,11 @@ local function main()
       local fs = require("filesystem")
       if fs.exists("/home/mc_stop") then
         fs.remove("/home/mc_stop")
-        print(string.format("[cycle] mc_stop found: stopping after round %d/%d", round, rounds))
+        Out.say("[cycle] mc_stop found: stopping after round %d/%d", round, rounds)
         break
       end
       if stopWhy then
-        print(string.format("[cycle] stop requested (%s): stopping after round %d/%d", stopWhy, round, rounds))
+        Out.say("stopping after round %d (%s)", round, stopWhy)
         break
       end
       if round < rounds then os_.sleep(5) end
@@ -506,7 +512,7 @@ local function main()
   if writeBankReport then writeBankReport() end
   runHook("runEnd")
   local ok, reason = Nav.gotoHome()
-  print("returned home: " .. tostring(ok) .. " " .. tostring(reason or ""))
+  Out.say("returned home: " .. tostring(ok) .. " " .. tostring(reason or ""))
   -- Nav.gotoHome restores position but NOT facing, and the next run's
   -- Nav.setHome assumes the startup facing (internal 1). Turn back so a
   -- restart without re-placing the robot keeps dead reckoning valid.
@@ -541,17 +547,18 @@ end
 
 local ok, err = xpcall(main, debug.traceback)
 if not ok then
-  print("mc/run FAILED: " .. tostring(err))
+  Out.say("mc/run FAILED: " .. tostring(err):match("^[^\n]*"))
+  print(tostring(err))
   -- never strand the robot: Nav (dead reckoning) is still loaded, so fly
   -- home and restore the startup facing, or the next run's Nav.setHome
   -- would start from the wrong place (tools/world/gohome.lua does the same
   -- by hand)
   local Nav = package.loaded["bee_keeper_nav"]
   if LOST then
-    print("failsafe: robot is LOST (not on the charger at home): not moving it")
+    Out.say("failsafe: robot is LOST (not on the charger at home): not moving it")
   elseif Nav then
     local hok, hres = pcall(Nav.gotoHome)
-    print("failsafe: returned home: " .. tostring(hok and hres))
+    Out.say("failsafe: returned home: " .. tostring(hok and hres))
     if hok and hres then
       local robotLib = require("robot")
       local delta = (1 - Nav.getFacing()) % 4
@@ -561,3 +568,5 @@ if not ok then
   end
 end
 if logFile then logFile:close() end
+-- OC globals outlive the program: give the shell its own print back
+_G.print = realPrint
