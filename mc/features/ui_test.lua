@@ -141,6 +141,9 @@ check("visit not due: idle", not UI.lampVisitDue({}, {}, 5, true, 5))
 local cells = UI.leverSearchCells(1)
 check("search ring 1 = 8 cells, adjacent first", #cells == 8 and math.abs(cells[1].x) + math.abs(cells[1].z) == 1)
 check("search ring 2 = 24 cells", #UI.leverSearchCells(2) == 24)
+local lc = UI.leverCandidates({ x = 1, z = 0 })
+check("lever candidates: lamp's 4 sides minus the charger", #lc == 3)
+check("lever candidates far lamp: 4", #UI.leverCandidates({ x = 1, z = 1 }) == 4)
 check("lever meta 8 = on", UI.leverIsOn(8) and UI.leverIsOn(13) and not UI.leverIsOn(5) and not UI.leverIsOn(nil))
 check("honey verdict", UI.honeyVerdict(10, 10, 32) == "low" and UI.honeyVerdict(0, 40, 32) == "ok")
 
@@ -151,6 +154,7 @@ local Out = require("mc.out")
 local function fakeWorld(opts)
   local w = { pos = { x = 0, z = 0 }, moves = 0, uses = 0, screen = {} }
   w.lever = opts.lever          -- {x,z,meta}
+  w.lamp = opts.lamp            -- {x,z}
   w.honey = opts.honey or 0     -- honey items in the chest
   local grid = {}
   local gpu = {
@@ -164,6 +168,9 @@ local function fakeWorld(opts)
     if w.pos.x == 0 and w.pos.z == 0 then return { name = "opencomputers:charger", metadata = 0 } end
     if w.lever and w.pos.x == w.lever.x and w.pos.z == w.lever.z then
       return { name = "minecraft:lever", metadata = w.lever.meta }
+    end
+    if w.lamp and w.pos.x == w.lamp.x and w.pos.z == w.lamp.z then
+      return { name = "minecraft:redstone_lamp", metadata = 0 }
     end
     return { name = "minecraft:grass", metadata = 0 }
   end
@@ -261,6 +268,14 @@ UI.startup(f2)
 check("clean restart: flag consumed, no dirty notice", files[UI.CLEAN_FLAG] == nil and #f2.notices.list == 0)
 UI.cleanup()
 check("cleanup drops the listener", listeners.key_down == nil)
+
+-- lamp next to the charger, lever OUTSIDE the search ring (on the lamp's far side)
+for k in pairs(files) do files[k] = nil end
+local w4 = fakeWorld({ lamp = { x = 0, z = 1 }, lever = { x = 0, z = 2, meta = 0 } })
+local f4 = newF(w4)
+UI.startup(f4)
+check("lever found via the lamp", files[UI.LAMP_FILE]:find("2") and w4.lever.meta == 8)
+UI.cleanup()
 
 -- no lever anywhere: one search, no flips, still works
 for k in pairs(files) do files[k] = nil end

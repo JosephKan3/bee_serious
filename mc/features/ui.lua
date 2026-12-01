@@ -11,7 +11,7 @@
       CLEAN_FLAG; the next startup consumes it. No flag = the last run did
       not end cleanly -> `dirty_shutdown` notice (mc/boot.lua also asks the
       user to put the robot on its charger before mc/run's orient probe)
-    * the lamp: a lever next to the charger (found by the robot itself,
+    * the lamp: a lever on a side of the lamp next to the charger (found by the robot itself,
       cached in LAMP_FILE). Unacknowledged notice -> the robot flips the
       lever ON (useDown from above); the user flips it OFF = acknowledged.
       Checked when a notice is new, when the robot is about to charge, and
@@ -246,6 +246,17 @@ function M.leverSearchCells(radius)
   return cells
 end
 
+-- the lever sits on one of the lamp's 4 cardinal sides (user design,
+-- 2026-12-01); never the charger cell itself
+function M.leverCandidates(lamp)
+  local out = {}
+  for _, d in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+    local x, z = lamp.x + d[1], lamp.z + d[2]
+    if not (x == 0 and z == 0) then out[#out + 1] = { x = x, z = z } end
+  end
+  return out
+end
+
 -- lever metadata: bit 8 = powered
 function M.leverIsOn(meta)
   return math.floor((tonumber(meta) or 0) / 8) % 2 == 1
@@ -423,27 +434,38 @@ local function analyzeDown(f)
 end
 
 local function isLever(b) return b and tostring(b.name):lower():find("lever", 1, true) ~= nil end
+local function isLamp(b) return b and tostring(b.name):lower():find("lamp", 1, true) ~= nil end
 
--- find the lever: the cached spot, the setup scan's spot, then the cells
--- around home. Returns {x,z} or nil. The robot ends wherever it stopped.
+-- find the lever: the cached spot, the setup scan's spot, else the LAMP in
+-- the cells around home and then the lamp's 4 cardinal sides. Returns
+-- {x,z} or nil. The robot ends wherever it stopped.
 local function locateLever(f)
-  local tried = {}
-  local function try(p, src)
-    if not p then return nil end
+  local seen = {}   -- "x,z" -> analyze result (false = unreachable)
+  local function look(p)
     local k = p.x .. "," .. p.z
-    if tried[k] then return nil end
-    tried[k] = true
-    if not f.nav.gotoXZ(p.x, p.z) then return nil end
-    if isLever(analyzeDown(f)) then
+    if seen[k] == nil then
+      seen[k] = f.nav.gotoXZ(p.x, p.z) and (analyzeDown(f) or false) or false
+    end
+    return seen[k]
+  end
+  local function leverAt(p, src)
+    if p and isLever(look(p)) then
       f.out.dbg("[lamp] lever at (%d,%d) (%s)", p.x, p.z, src)
       return { x = p.x, z = p.z }
     end
   end
-  local p = try(S.lamp.pos, "cached") or try(f.config.lampLeverPos, "setup scan")
+  local p = leverAt(S.lamp.pos, "cached") or leverAt(f.config.lampLeverPos, "setup scan")
   if p then return p end
   for _, c in ipairs(M.leverSearchCells(f.config.lampSearchRadius or 1)) do
-    p = try(c, "searched")
-    if p then return p end
+    local b = look(c)
+    if isLever(b) then return leverAt(c, "searched") end
+    if isLamp(b) then
+      f.out.dbg("[lamp] lamp at (%d,%d)", c.x, c.z)
+      for _, n in ipairs(M.leverCandidates(c)) do
+        p = leverAt(n, "next to the lamp")
+        if p then return p end
+      end
+    end
   end
   f.out.dbg("[lamp] no lever found around home")
   return nil
