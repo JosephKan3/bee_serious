@@ -563,6 +563,36 @@ rk = ctx.state.currentJob or {}
 check("...a fertile pure Rocky princess -> plain bank cross with HER (the bank can grow now)",
   rk.type == "imprint" and rk.upgrade == "Rocky" and rk.princess.slot == 32, tostring(rk.kind))
 
+-- THE WIKI METHOD (config.traitmaxMethod = "wiki", user 2026-12-01)
+local function wikiJob(extra)
+  perfectPen()
+  chest[3] = bee("princess", "Cultivated", "Cultivated", 1, { 4, 40 }, { 4, 40 }) -- imprint
+  if extra then extra() end
+  config.traitmaxMethod = "wiki"
+  world, ctx = newRun()
+  world.getAllReachableSpecies(ctx)
+  world.selectNextTargetSpecies(ctx)
+  local msg = world.computeWorkingTrait(ctx)
+  config.traitmaxMethod = nil
+  return ctx.state.currentJob or {}, msg
+end
+local wj, wm = wikiJob(function() chest[11] = bee("princess", "Noble", "Noble", 1, GOOD, GOOD) end)
+check("wiki: a spare STARTER princess (perfect, no X) x the X-carrier drone missing the fewest",
+  tostring(wj.kind):find("wiki 3") ~= nil and wj.princess.species == "Noble" and wj.drone and wj.drone.slot == 9, wm)
+wj, wm = wikiJob(function() chest[10] = bee("princess", "Cultivated", "Common", 1, GOOD, BAD) end)
+check("wiki: no starter -> the X-carrier princess x a STARTER drone (giga line drone)",
+  tostring(wj.kind):find("wiki 4") ~= nil and wj.princess.slot == 10 and wj.drone and wj.drone.slot == 8, wm)
+wj, wm = wikiJob()
+check("wiki: no starter, no carrier princess -> RECYCLE a spare princess with a starter drone",
+  tostring(wj.kind):find("wiki 5") ~= nil and wj.princess.slot == 6 and wj.drone and wj.drone.slot == 8, wm)
+wj, wm = wikiJob(function()
+  chest[11] = bee("princess", "Noble", "Noble", 1, GOOD, GOOD)
+  chest[12] = bee("princess", "Cultivated", "Noble", 1, GOOD, GOOD)     -- X het, the rest perfect
+  chest[13] = bee("drone", "Cultivated", "Noble", 1, GOOD, GOOD)
+end)
+check("wiki: a princess perfect but for species (X het) goes first: HET x HET",
+  tostring(wj.kind):find("wiki 2") ~= nil and wj.princess.slot == 12 and wj.drone and wj.drone.slot == 13, wm)
+
 -- BFS CLIMB: nothing left to spread onto -> one layer out to a new species,
 -- bred like a rebank (spare princess -> parent -> mutate)
 perfectPen()

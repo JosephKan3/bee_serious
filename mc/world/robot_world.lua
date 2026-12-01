@@ -2073,8 +2073,135 @@ end
 -- of which ONE is kept (the bank princess stays put; the last pure drone
 -- goes only to SEED the first carriers: the base start is 1 princess + 1
 -- drone of each base species).
+-- THE GTNH WIKI METHOD (user, 2026-12-01: "Let's not re-invent the wheel";
+-- config.traitmaxMethod = "wiki"; tools/traitmax_sim.lua strategy "wiki").
+-- Species is just another trait. Princess classes, best first:
+--   1 FINISH    X GG, every other trait GG   x  the best X GG / X-carrier perfect drone
+--   2 HET x HET X carrier, every other GG    x  an X-carrier drone perfect on the rest
+--   3 STARTER   no X, every other trait GG   x  the X-carrier drone MISSING THE FEWEST
+--               (no good copy = 10, one copy = 1; the newest of a tie)
+--   4 CARRIER   X carrier, others missing    x  a STARTER drone (no X, the rest GG; a
+--               giga line drone first): repairs her, spreads X into her litter
+--   5 RECYCLE   no X, others missing         x  a starter drone: back to a starter
+-- Many starters are bred in parallel and each one is only used once before
+-- going back through 4 / 5 (user: "each one is only 'used' once before
+-- needing to be repaired"). No X carrier anywhere: a pure X drone RESCUEs a
+-- starter (above the rescue floor), as in the normal breed.
+function M._wikiTraitmaxJob(ctx, X, recs, traits)
+  local w = ctx.world
+  local TL = { "species" }
+  for _, t in ipairs(traits) do TL[#TL + 1] = t end
+  local function geno(r)
+    local ind = r.stack and w.legacy.readIndividual(r.stack)
+    if not ind then return nil, nil end
+    return w.traitCfg.normalizeGenotype(TL, ind.active, ind.inactive, X), ind
+  end
+  local function copies(g, t)
+    local x = g[t] or {}
+    return (x.active == "good" and 1 or 0) + (x.inactive == "good" and 1 or 0)
+  end
+  local function restPerfect(g)
+    for _, t in ipairs(traits) do if copies(g, t) < 2 then return false end end
+    return true
+  end
+  local function missing(g)
+    local n = 0
+    for _, t in ipairs(TL) do local c = copies(g, t); n = n + (c == 0 and 10 or c == 1 and 1 or 0) end
+    return n
+  end
+  local minP, minD, bankD = reserve(ctx)
+  local _, _, isLine = lineOf(ctx, recs, traits)
+  local sp, sd = PBC.spendable(recs, minP, minD, function(g) return w.breeding.isPurebred(traits, g) end,
+    { perfectMinD = bankD, bankFn = isLine, stackKeys = lineKeys(w),
+      stackRank = function(b) return goodCount(b, pbTraits(ctx)) end })
+  -- drones: the spendable ones, never a pure X drone (X's bank / rescue reserve)
+  local drones, seen = {}, {}
+  local function add(r, rescue)
+    local key = r.stack and SC.signature(r.stack) or r
+    if seen[key] then return end
+    local g, ind = geno(r)
+    if g then seen[key] = true; drones[#drones + 1] = { r = r, g = g, ind = ind, rescue = rescue } end
+  end
+  for _, r in ipairs(sd) do
+    if r.role == "drone" and r.where ~= "apiary" and not (r.pure and r.species == X) then add(r) end
+  end
+  local penalty = tonumber(w.config.infertileDronePenalty) or 0.5
+  local lineW = tonumber(w.config.lineTiebreak) or 0.4
+  local function pick(ok, score, pInd)
+    local best, bs
+    for _, d in ipairs(drones) do
+      if ok(d) then
+        local s = score(d) - penalty * PBC.fert1Alleles(d.ind) + lineW * PBC.neutralMatch(pInd, d.ind, TL)
+        if not bs or s > bs then best, bs = d, s end
+      end
+    end
+    return best
+  end
+  local function carrier(d) return copies(d.g, "species") > 0 end
+  local function starterDrone(d) return copies(d.g, "species") == 0 and restPerfect(d.g) end
+  local function nearStarter(d) return copies(d.g, "species") == 0 end
+  local function good(d) return goodCount(d.r, traits) + ((isLine and isLine(d.r)) and 10 or 0) end
+  -- princesses by class
+  local P = {}
+  for _, r in ipairs(sp) do
+    if r.role == "princess" and r.where ~= "apiary" then
+      local g, ind = geno(r)
+      if g then
+        local x, rest = copies(g, "species"), restPerfect(g)
+        local c = (x == 2 and rest) and 1 or (x == 1 and rest) and 2 or (x == 0 and rest) and 3 or (x > 0) and 4 or 5
+        P[#P + 1] = { r = r, g = g, ind = ind, c = c, n = goodCount(r, traits) }
+      end
+    end
+  end
+  if #P == 0 then return { type = "blocked", need = "traitmax " .. X .. " (wiki): no spendable princess" } end
+  table.sort(P, function(a, b) if a.c ~= b.c then return a.c < b.c end return a.n > b.n end)
+  local NAME = { "finish", "het x het", "starter x fewest-missing carrier", "carrier x starter drone",
+                 "recycle x starter drone" }
+  local rescueFloor = fert1Species(ctx, recs, X) and 1 or math.max(1, minD - (tonumber(w.config.rescueFromBank) or 2))
+  for _, p in ipairs(P) do
+    local d, rescue
+    if p.c == 1 then
+      d = pick(function(e) return copies(e.g, "species") == 2 and restPerfect(e.g) end,
+        function(e) return 2 * PBC.neutralMatch(p.ind, e.ind, TL) end, p.ind)
+        or pick(function(e) return carrier(e) and restPerfect(e.g) end, function() return 0 end, p.ind)
+    elseif p.c == 2 then
+      d = pick(function(e) return carrier(e) and restPerfect(e.g) end,
+        function(e) return 10 * copies(e.g, "species") end, p.ind)
+    elseif p.c == 3 then
+      d = pick(carrier, function(e) return -missing(e.g) end, p.ind)
+      if not d then
+        -- RESCUE: nothing carries X but X's pure drones
+        local pureX, nPure = {}, 0
+        for _, r in ipairs(recs) do
+          if r.role == "drone" and r.where ~= "apiary" and r.pure and r.species == X then
+            pureX[#pureX + 1] = r; nPure = nPure + (r.size or 1)
+          end
+        end
+        local anyCarrierP = false
+        for _, q in ipairs(P) do if q.c == 4 then anyCarrierP = true end end
+        if not anyCarrierP and nPure > rescueFloor then
+          local _, _, isBankX = speciesBankStack(ctx, recs, X)
+          table.sort(pureX, function(a, b) return (isBankX(a) and 1 or 0) < (isBankX(b) and 1 or 0) end)
+          add(pureX[1], true)
+          d = drones[#drones]
+          rescue = d and d.rescue
+        end
+      end
+    else
+      d = pick(starterDrone, good, p.ind) or pick(nearStarter, good, p.ind)
+    end
+    if d then
+      return { type = "imprint", princess = p.r, drone = d.r, score = 0,
+               kind = "traitmax breed (wiki " .. p.c .. ": " .. NAME[p.c] .. ", " .. X
+                 .. (rescue and ", RESCUE: pure " .. X .. " drone" or "") .. ")" }
+    end
+  end
+  return { type = "blocked", need = "traitmax " .. X .. " (wiki): no princess has a drone" }
+end
+
 function M._xTraitmaxJob(ctx, X, recs, traits, opts)
   local w = ctx.world
+  if w.config.traitmaxMethod == "wiki" and not opts then return M._wikiTraitmaxJob(ctx, X, recs, traits) end
   local TL = { "species" }
   for _, t in ipairs(traits) do TL[#TL + 1] = t end
   local function geno(r)

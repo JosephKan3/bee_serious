@@ -261,6 +261,7 @@ local function pickDrone(p, drones, s)
 end
 
 -- drone pool cap (the robot's chests): keep the most useful
+local lineLike
 local function keepScore(g, s)
   if g.rescue then return 1e9 end
   local ss, n = st(g), 0
@@ -269,7 +270,84 @@ local function keepScore(g, s)
     if s.rarePrune and v > 0 and CARRIERS[i] <= 8 then n = n + 10 * v else n = n + v end
   end
   if s.line then n = n + 0.01 * neutralHomo(g) end
+  if s.wiki then n = n + 20 * (ss[SPEC] > 0 and 1 or 0) + 0.01 * lineLike(g) end
   return n - 0.5 * fert1(g)
+end
+
+-- ------------------------------------------------------------ the GTNH wiki method
+-- (user, 2026-12-01: "Let's not re-invent the wheel"): a pure STARTER
+-- princess (every non-species target GG, no X) x the X-carrier drone missing
+-- the fewest stats (species is just another trait); a used princess that
+-- carries X x pure starter drones (repairs her, spreads X into her litter)
+-- until X is gone; a princess without X x starter drones (recycle) until she
+-- is a starter again; het x het once a princess is perfect but for species.
+local function missing(g) -- 10 per target with no good copy, 1 per single copy
+  local ss, n = st(g), 0
+  for i = 1, NT do n = n + (ss[i] == 0 and 10 or ss[i] == 1 and 1 or 0) end
+  return n
+end
+lineLike = function(g) -- alleles equal to the starter's (all genes)
+  local n = 0
+  for i = 1, NG do
+    if g.a[i] == T.LINE[i] then n = n + 1 end
+    if g.b[i] == T.LINE[i] then n = n + 1 end
+  end
+  return n
+end
+local function restPerfect(g) -- every target but species GG
+  local ss = st(g)
+  for i = 1, NT do if i ~= SPEC and ss[i] < 2 then return false end end
+  return true
+end
+local function takeBest(drones, ok, score)
+  local best, bs, bi
+  for idx, d in ipairs(drones) do
+    if ok(d) then
+      local sc = score(d) + idx * 1e-6 -- ties: the newest drone (the "latest offspring")
+      if not bs or sc > bs then best, bs, bi = d, sc, idx end
+    end
+  end
+  if bi then table.remove(drones, bi) end
+  return best
+end
+local function wikiPairs(princesses, drones, apiaries)
+  local function carrier(g) return st(g)[SPEC] > 0 end
+  local function noX(d) return st(d)[SPEC] == 0 end
+  local function toStarter(d) return lineLike(d) + 0.01 * (d.a[FERT] + d.b[FERT]) end
+  local function fewest(d) return -missing(d) + 0.01 * lineLike(d) end
+  local cls = {}
+  for _, p in ipairs(princesses) do
+    local c
+    if carrier(p) and restPerfect(p) then c = st(p)[SPEC] == 2 and 1 or 2 -- finish / het x het
+    elseif not carrier(p) and restPerfect(p) then c = 3                    -- starter
+    elseif carrier(p) then c = 4                                          -- carrier x starter drones
+    else c = 5 end                                                        -- recycle
+    p.wc = c + rnd() * 0.01
+  end
+  table.sort(princesses, function(x, y) return x.wc < y.wc end)
+  local pairs_, used = {}, {}
+  for _, p in ipairs(princesses) do
+    if #pairs_ >= apiaries then break end
+    local c, d = math.floor(p.wc), nil
+    if c == 1 then
+      d = takeBest(drones, function(x) return st(x)[SPEC] == 2 and restPerfect(x) end,
+        function(x) return neutralMatch(p, x) + 0.1 * neutralHomo(x) end)
+        or takeBest(drones, function(x) return carrier(x) and restPerfect(x) end,
+          function(x) return neutralMatch(p, x) end)
+        or takeBest(drones, carrier, fewest)
+    elseif c == 2 then
+      d = takeBest(drones, function(x) return carrier(x) and restPerfect(x) end,
+        function(x) return st(x)[SPEC] * 10 + neutralMatch(p, x) end)
+        or takeBest(drones, carrier, fewest)
+    elseif c == 3 then
+      d = takeBest(drones, carrier, fewest)
+    else
+      d = takeBest(drones, noX, toStarter)
+    end
+    if d then pairs_[#pairs_ + 1] = { p, d }; used[p] = true end
+  end
+  for i = #princesses, 1, -1 do if used[princesses[i]] then table.remove(princesses, i) end end
+  return pairs_
 end
 
 -- ------------------------------------------------------------ the run
@@ -308,6 +386,7 @@ local function run(scn, s, cap)
   lostAt = nil
   TARGET = scn.target
   local princesses, drones = scn.make()
+  for _ = 1, (s.starters or 0) do princesses[#princesses + 1] = bee(T.LINE) end
   local apiaries = s.apiaries or scn.apiaries or 2
   local mut = s.mut or 0
   local rounds, time, crosses = 0, 0, 0
@@ -325,7 +404,16 @@ local function run(scn, s, cap)
     for _, g in ipairs(princesses) do g.ps = P(g, s) + rnd() * 0.01 end
     table.sort(princesses, function(x, y) return x.ps > y.ps end)
     local longest, born = 0, {}
-    for k = 1, math.min(apiaries, #princesses) do
+    if s.wiki then
+      for _, pr in ipairs(wikiPairs(princesses, drones, apiaries)) do
+        local q, d = pr[1], pr[2]
+        crosses = crosses + 1
+        born[#born + 1] = child(q, d, mut)
+        for _ = 1, q.a[FERT] do drones[#drones + 1] = child(q, d, mut) end
+        if q.a[4] > longest then longest = q.a[4] end
+      end
+    end
+    for k = 1, s.wiki and 0 or math.min(apiaries, #princesses) do
       local q
       if s.keepOwn and own[k] then
         for i, g in ipairs(princesses) do if g == own[k] then q = table.remove(princesses, i); break end end
@@ -424,6 +512,7 @@ local DRONE = {
 }
 DRONE[#DRONE + 1] = { " +line+rescue", { line = true, rescue = true } }
 DRONE[#DRONE + 1] = { " +line+rescue+fertC", { line = true, rescue = true, fertCarrier = 10 } }
+add("wiki", { wiki = true })
 for _, dr in ipairs(DRONE) do
   for _, pk in ipairs(PICK) do
     local t = {}

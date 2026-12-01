@@ -88,3 +88,31 @@ apiaries=5 (Bobby's pen) and mut=0.02 (a Line x X mutation firing in 2% of offsp
   user/het +line+rescue        100.00%     15    21    27     330     30  
 
 ```
+
+## The GTNH wiki method (2026-12-01, strategy `wiki`)
+
+User: "Let's not re-invent the wheel" (the wiki's trait-transfer recipe). Modelled as
+princess classes, best first: finish (X GG + rest GG) > het x het > STARTER (no X, rest
+GG) x the X-carrier drone missing the fewest (no copy 10, one copy 1, newest on a tie) >
+X-carrier princess x a starter drone > recycle x a starter drone. `starters=N` adds N
+LINE princesses to the scenario (for BOTH strategies). 2000 trials, apiaries=5, seed 1:
+
+```
+scenario   starters  wiki: ok%  rounds p90 cross   user/het+line+rescue: ok% rounds p90 cross
+foreignX1     0        100.00     18   21   35        99.95   16   20   32
+foreignX1     4        100.00     11   13   53       100.00    8   11   40
+foreignX1     8        100.00     10   11   48       100.00    7    8   35
+spreadX0M     0         99.95     11   14   55        99.30   11   14   55
+spreadX0M     4        100.00     10   12   50       100.00    7    9   35
+spreadXR      4        100.00     11   14   55       100.00    8   11   40
+spreadXR      8        100.00     10   13   50       100.00    7    8   35
+rockyPR       0        100.00     11   14   55       100.00   11   14   55
+rockyPR       4        100.00     10   12   50       100.00    7    9   35
+rockyPR       8        100.00      9   11   45       100.00    6    7   30
+```
+
+The wiki method is as reliable (slightly more on spreadX0M with no starters) but ~3
+rounds slower once starter princesses exist: it always spends a starter on the
+fewest-missing carrier and repairs every used princess with starter drones, where the
+sim-tuned breed crosses the best carrier princess with the best carrier drone directly.
+In-game test: pen 5 (Timmy's stock, `traitmaxMethod = "wiki"`).
