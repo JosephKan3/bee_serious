@@ -970,7 +970,8 @@ config.pureDroneKeep, config.discardJunkDrones = nil, nil
 
 -- ...and BEFORE the giga bank too (2026-11-30, Bobby: 100 pure Common + 52
 -- Noble filled both chests with no perfect bee yet, cargo jammed, every
--- fetch failed). Keep = 2 x minD = 16 here; a rare good allele is kept.
+-- fetch failed). Keep = minD = 8 here (the default since 2026-11-30); a rare
+-- good allele is kept.
 resetPen()
 config.trashPos = TRASH
 config.discardJunkDrones = true
@@ -989,6 +990,46 @@ check("...a pure drone carrying a RARE good allele stays", chest[21] ~= nil)
 check("...species under the keep are untouched (Majestic 6, Cultivated 9)", chest[2] ~= nil and chest[4] ~= nil)
 check("...princesses stay", chest[1] ~= nil and chest[3] ~= nil and chest[6] ~= nil)
 config.discardJunkDrones = nil
+
+-- the default keep is the bank's own minD (2026-11-30, Timmy: under the old
+-- 2 x minD cap ~100 single pure drones filled the working chest and every
+-- spread fetch failed on cargo_full): 10 + 5 pure Common, minD 8 -> the 10
+-- stack covers the bank, the 5 goes (2 x minD = 16 would have kept both)
+resetPen()
+config.trashPos = TRASH
+config.discardJunkDrones = true
+chest[5] = nil
+chest[20] = bee("drone", "Common", "Common", 10, { 4, 40 }, { 4, 40 })
+chest[21] = bee("drone", "Common", "Common", 5, BAD, BAD)
+world, ctx = newRun()
+local dkm = world.purgeStorage(ctx)
+check("default pureDroneKeep = minD: drones past the bank's 8 are purged",
+  chest[20] ~= nil and chest[21] == nil, dkm)
+config.discardJunkDrones = nil
+
+-- SPREAD RESERVATION (2026-11-30, Timmy: all 5 apiaries picked Machinist s39
+-- and failed on it, with 6 other spendable princesses unused; 3 a round
+-- chose Forest): a princess a spread job picked this round is off the pool,
+-- loaded or not, and a target whose load failed is taken for the round
+do
+  local recs = {
+    { role = "princess", where = "storage", store = 1, slot = 39, species = "Machinist" },
+    { role = "princess", where = "storage", store = 1, slot = 2, species = "Machinist" },
+    { role = "drone", where = "storage", store = 1, slot = 39, species = "Forest" },
+  }
+  local c = { state = { princessTakenThisRound = { [RW._recKey(recs[1])] = true } } }
+  local left = RW._untaken(c, recs)
+  check("reservation: a princess picked this round is off the spread pool",
+    #left == 2 and left[1].slot == 2 and left[2].role == "drone")
+  c.state.princessTakenThisRound = nil
+  check("reservation: nothing reserved -> pool unchanged", #RW._untaken(c, recs) == 3)
+  check("reservation: an apiary's own princess has no key", RW._recKey({ where = "apiary", slot = 1 }) == nil)
+  local c2 = { state = { currentSite = { name = "site2" }, failedThisRound = { Forest = true },
+                         siteJobs = { site1 = { species = "Common" } } } }
+  local busy = RW._busyElsewhere(c2)
+  check("reservation: a target whose load failed this round is busy for the next apiary",
+    busy.Forest == true and busy.Common == true)
+end
 
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
 perfectPen()

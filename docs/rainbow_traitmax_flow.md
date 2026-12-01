@@ -278,7 +278,9 @@ flowchart TB
   %% 2026-11-30 SURPLUS PURE DRONES, BEFORE THE GIGA BANK TOO (Bobby: 100 pure
   %% Common + 52 Noble filled both chests with no perfect bee yet, 24 drones
   %% that don't stack jammed cargo, every fetch failed: a livelock). Each
-  %% species keeps its best config.pureDroneKeep pure drones (default 2 x minD,
+  %% species keeps its best config.pureDroneKeep pure drones (default minD --
+  %% 2 x minD until 2026-11-30, when Timmy's working chest filled with ~100
+  %% single pure drones under it and every spread fetch failed on cargo_full;
   %% never below minD, so the reserve is untouched; line > perfect > most good
   %% alleles > biggest stack); the rest are junk for discardSurplus / purge.
   %% Before the giga bank a pure drone carrying a RARE good allele is kept.
@@ -488,6 +490,16 @@ chart to avoid clutter — each becomes an ordered `if` chain, first match wins)
    another apiary holds (also for the BFS climb pick: the next frontier species
    instead); with every open target elsewhere it still visits to harvest, but q1 loads
    nothing (`ctx.state.spreadIdle`). PB idles while another apiary runs the line.
+   **Spread reservation (2026-11-30, user: "the spread fully uses parallelism across
+   all apiaries").** A spread load claims its target only once it LOADS, so a failed
+   load (fetch, cargo, swap) left the target open and its princess in place: on
+   Timmy all 5 apiaries picked the same Machinist princess (storage1 s39) and three
+   a round chose Forest, while 6 other spendable princesses sat unused. Now a
+   spread job's princess is reserved for the round as soon as it is picked
+   (`ctx.state.princessTakenThisRound`, filtered out of `_spreadJob` /
+   `combinePools`' records by `untaken`), and a target whose load failed joins
+   `ctx.state.failedThisRound`, which `_busyElsewhere` counts as taken. Each apiary
+   then works a different princess and target; both reset at each round start.
    **LOOKAHEAD (2026-11-30, user, Sherlock idling 3 of 5 apiaries with Marshy unbred:
    "if spare capacity, then breed up").** Before an S1 apiary idles (c4 found nothing,
    or c3 is blocked on the current target), `robot_world.lookaheadJob` tries the NEXT

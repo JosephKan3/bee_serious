@@ -728,8 +728,35 @@ function M._busyElsewhere(ctx)
   for key, j in pairs(ctx.state.siteJobs or {}) do
     if key ~= here and j.species then busy[j.species] = true end
   end
+  -- a target whose load failed this round (fetch / cargo / swap) is taken
+  -- for the rest of the round too: in-game (Timmy, rounds 53-62) three
+  -- apiaries a round chose Forest, each failing on the same fetch
+  for sp in pairs(ctx.state.failedThisRound or {}) do busy[sp] = true end
   return busy
 end
+
+-- SPREAD PRINCESS RESERVATION (2026-11-30, user: "the spread fully uses
+-- parallelism across all apiaries"): a princess a spread job picked this
+-- round is that job's, loaded or not. A loaded one leaves her slot; a failed
+-- load left her there, and every later apiary picked the same best princess
+-- (in-game all 5 chose Machinist s39 while 6 other spendable princesses
+-- sat unused). Keyed by where/store/slot for the round (run.lua clears it).
+local function recKey(r)
+  if not r or r.where == "apiary" or not r.slot then return nil end
+  return tostring(r.where) .. ":" .. tostring(r.store) .. ":" .. tostring(r.slot)
+end
+M._recKey = recKey
+
+local function untaken(ctx, recs)
+  local t = ctx.state.princessTakenThisRound
+  if not (t and next(t)) then return recs end
+  local out = {}
+  for _, r in ipairs(recs) do
+    if not (r.role == "princess" and t[recKey(r) or ""]) then out[#out + 1] = r end
+  end
+  return out
+end
+M._untaken = untaken
 
 local function claimSite(ctx, site, jobType, species)
   if not (site and species) then return end
@@ -1622,7 +1649,7 @@ end
 local function combinePools(ctx, target)
   local w = ctx.world
   local traits = pbTraits(ctx)
-  local recs = beeRecords(ctx, traits)
+  local recs = untaken(ctx, beeRecords(ctx, traits))
   local minP, minD, bankD = reserve(ctx)
   -- the perfect bank (line princess + bankD line drones) is reserve; every
   -- species' bank princess is never bred, only replaced by a pure
@@ -2137,7 +2164,7 @@ function M._spreadJob(ctx, X)
   local class, s = M._spreadStatus(ctx, X)
   local traits = pbTraits(ctx)
   if class == "build" or class == "upgrade" or class == "imprint" then
-    local recs = beeRecords(ctx, traits)
+    local recs = untaken(ctx, beeRecords(ctx, traits))
     -- the X TRAITMAX BREED: a fertility-1 X for every class, and EVERY X's
     -- imprint stage (user, 2026-11-30: implement the sim's winner --
     -- tools/traitmax_sim.lua models this combined breed, not the older
@@ -2152,7 +2179,7 @@ function M._spreadJob(ctx, X)
   -- (spare princess -> parent A -> A x B -> fix the X carriers)
   if class == "seed" and (ctx.state.bfsSpecies or {})[X] then class = "rebank" end
   if class ~= "build" and class ~= "upgrade" and class ~= "rebank" then return nil, class, s end
-  local recs = beeRecords(ctx, traits)
+  local recs = untaken(ctx, beeRecords(ctx, traits))
   local isPerfect = function(g) return w_isPerfect(ctx, traits, g) end
   local _, _, isLine = lineOf(ctx, recs, traits)
   local TX, keysX, isLineX = speciesLine(ctx, recs, traits, X)
@@ -2519,7 +2546,10 @@ local function triageInfo(ctx, traits, recs)
       return false
     end
   end
-  -- SURPLUS PURE DRONES (config.pureDroneKeep, default 2 x minD; false =
+  -- SURPLUS PURE DRONES (config.pureDroneKeep, default minD -- the bank's
+  -- own 16; was 2 x minD until 2026-11-30, when Timmy's working chest
+  -- filled with ~100 single unstackable pure drones under that cap and every
+  -- spread fetch failed on cargo_full for 10+ rounds; false =
   -- keep every pure drone): a species' bank is its line / perfect pure
   -- drones plus its best pureDroneKeep others; the rest aren't part of a
   -- bank (user: those are discarded). In-game 220 stacks of pure drones
@@ -2532,7 +2562,7 @@ local function triageInfo(ctx, traits, recs)
   -- allele is kept whatever the count (it is PB raw material).
   local pureJunk
   if w.config.pureDroneKeep ~= false then
-    local keepN = math.max(tonumber(w.config.pureDroneKeep) or (2 * minD), minD)
+    local keepN = math.max(tonumber(w.config.pureDroneKeep) or minD, minD)
     local by = {}
     for _, r in ipairs(recs) do
       if r.role == "drone" and r.pure then
@@ -2756,7 +2786,21 @@ function M.enqueueBreedingJob(ctx)
   if job.type == "blocked" then return "blocked:" .. tostring(job.need) end
   if job.type == "quality" or job.type == "imprint" then
     if not site then return "no_site" end
-    return enqueueQuality(ctx)
+    local k = recKey(job.princess)
+    if k then
+      ctx.state.princessTakenThisRound = ctx.state.princessTakenThisRound or {}
+      ctx.state.princessTakenThisRound[k] = true
+    end
+    local r = enqueueQuality(ctx)
+    if not tostring(r):match("^loaded") then
+      -- (a perfect-bee "quality" job's species is the line, not a target)
+      local sp = job.donor or (job.type == "imprint" and ctx.state.currentSpreadTarget) or nil
+      if sp then
+        ctx.state.failedThisRound = ctx.state.failedThisRound or {}
+        ctx.state.failedThisRound[sp] = true
+      end
+    end
+    return r
   end
   if not spec or not site then return "no_spec_or_site" end
   local waiting = conditionGate(ctx)

@@ -618,7 +618,7 @@ procedure".
     the pure drones cover every good allele, and (c) counts a species done
     only with a pure TRAITMAX princess. Supporting fixes: quality fetch
     offloads on a full cargo; surplus pure drones beyond the bank are
-    discarded once the giga bank exists (`pureDroneKeep`, default 2 x minD,
+    discarded once the giga bank exists (`pureDroneKeep`, default minD since 2026-11-30 -- was 2 x minD,
     perfect first, keyed by stack); a harvest makes room first; the S2 pool
     dedupes identical drones and the per-visit state is cleared after each
     descent (memory). Result: 7 species traitmax pure, 3 with a traitmax

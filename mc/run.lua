@@ -373,6 +373,7 @@ local function main()
     for round = 1, rounds do
       print(string.format("== round %d/%d", round, rounds))
       ctx.state.failedThisRound = nil
+      ctx.state.princessTakenThisRound = nil
       for _, site in ipairs(Nav.orderByProximity(config.sites)) do
         print(string.format("-- %s (%d,%d) mode=%s", tostring(site.name), site.x, site.z,
           tostring(site.mode)))
