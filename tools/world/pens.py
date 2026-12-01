@@ -28,7 +28,7 @@ PENS = {
     "pen2": {"robot": "bob", "chests": [(-225, 78, -21), (-225, 78, -22)]},
     "pen3": {"robot": "timmy", "chests": [(-225, 78, -31), (-225, 78, -32)]},
     "pen4": {"robot": "jimmy", "chests": [(-225, 78, -41), (-225, 78, -42)]},
-    "pen5": {"robot": "wiki", "chests": [(-225, 78, -51), (-225, 78, -52)]},
+    "pen5": {"robot": "lenny", "chests": [(-225, 78, -51), (-225, 78, -52)]},
 }
 
 # Bob(by) (pen 2): his hard drive's filesystem uuid (he started as a copy of Billy
@@ -68,12 +68,14 @@ MACHINES["sherlock"] = _home(SHERLOCK_UUID)
 JIMMY_UUID = "0f6ef6b0-ef67-4a50-beef-d75db60a2e49"
 MACHINES["jimmy"] = _home(JIMMY_UUID)
 
-# Wiki the Bee (2026-12-01, user: "implement the wiki method ... Take a clone of
-# Timmy's pen ... and start testing it out on that pen"): pen 5 = pen 3 cloned
+# Lenny the Bee (2026-12-01; drive first named "Wiki the Bee", user: "implement the wiki method ... Take a clone of
+# Timmy's pen ... and start testing it out on that pen"). The user placed a
+# "Billy the Bee" copy named Lenny on the charger; rehdd repointed it here. Pen 5 = pen 3 cloned
 # Z - 20 (penclone + chestcopy: Timmy's bees), OC cable at Y 75 under X -222
 # (zline -50..-40); drive = a copy of Timmy's with config.traitmaxMethod = "wiki"
 WIKI_UUID = "5ee1b0c5-0e05-4a50-beef-d75db60a2e55"
-MACHINES["wiki"] = _home(WIKI_UUID)
+MACHINES["lenny"] = _home(WIKI_UUID)
+MACHINES["wiki"] = MACHINES["lenny"]  # old alias
 
 
 def robot_home(pen_or_machine):
