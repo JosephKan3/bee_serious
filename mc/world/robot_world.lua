@@ -2211,7 +2211,15 @@ function M._wikiTraitmaxJob(ctx, X, recs, traits)
     else
       -- a starter drone = a giga LINE drone (recycling onto anything else
       -- never makes a line-genome starter)
-      d = pick(function(e) return starterDrone(e) and isLine ~= nil and isLine(e.r) end, good, p.ind)
+      -- the giga bank is its reserve: a line drone only beyond bankD of
+      -- them (in-game the perfect-drone count let Lenny's line go 64 -> 62)
+      local lineD = 0
+      for _, r in ipairs(recs) do
+        if r.role == "drone" and r.where ~= "apiary" and isLine and isLine(r) then lineD = lineD + (r.size or 1) end
+      end
+      if lineD > bankD then
+        d = pick(function(e) return starterDrone(e) and isLine ~= nil and isLine(e.r) end, good, p.ind)
+      end
       if not d and not lineGrow then
         -- LINE GROW (in-game, Lenny 2026-12-01: the line had exactly its 64
         -- reserve drones, none spendable): breed the line's bank princess
