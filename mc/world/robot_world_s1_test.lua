@@ -266,6 +266,57 @@ world.buildSchedulerState(ctx)
 check("claims: a species whose fetch failed this round is busy", ctx.state.s1.busy.Diligent == true)
 ctx.state.failedThisRound = nil
 
+-- ------------------------------------------------ lookahead (spare capacity)
+-- user, 2026-11-30 (Sherlock: 3 of 5 apiaries idle on a Forest x Meadows
+-- climb, Marshy unbred): "if spare capacity, then breed up" -- but the
+-- priority climb's species stay its own.
+if not CACHE then
+  store[13] = bee("Marshy", "Princess")
+  store[14] = bee("Marshy", "Drone", 2)
+  config._bankCensus = nil -- rescan the chest
+  local savedPlan, savedTarget = ctx.state.traitmaxPlan, ctx.state.currentClimbTarget
+  ctx.state.traitmaxPlan = nil
+  config.climbListData = { targets = { { species = "Derpious" } }, steps = {} } -- Marshy x Cultivated
+  ctx.state.siteJobs = { site1 = { type = "mutate", species = "Common" } }
+  ctx.state.currentSite = { name = "site2", x = 4, z = 1 }
+  ctx.state.currentClimbTarget = "Common"
+  world.buildSchedulerState(ctx)
+  local r = Engine.step(ctx, "c4")
+  local j = ctx.state.currentJob or {}
+  check("lookahead: an idle apiary grows the next tree's base (Marshy)",
+    j.type == "grow" and j.species == "Marshy" and j.lookahead == "Derpious",
+    tostring(r.status))
+  check("lookahead: c4 says so", tostring(r.status):find("LOOKAHEAD Derpious", 1, true) ~= nil, tostring(r.status))
+  check("lookahead: the fetch/load read the lookahead tree's plan",
+    ctx.state.s1 and ctx.state.s1.target == "Derpious", ctx.state.s1 and tostring(ctx.state.s1.target))
+  -- priority bees take priority: a species of the current target's tree is
+  -- never lookahead's, even with the apiary otherwise idle
+  ctx.state.currentClimbTarget = "Derpious"
+  ctx.state.siteJobs = { site1 = { type = "grow", species = "Marshy" } }
+  world.buildSchedulerState(ctx)
+  local job2 = world.lookaheadJob(ctx)
+  check("lookahead: never the current target's own tree", job2 == nil,
+    job2 and (tostring(job2.type) .. " " .. tostring(job2.species or job2.result)))
+  -- Marshy's bank full: the next Derpious job would spend the priority tree's
+  -- Forest x Meadows -> Common (or a Cultivated drone) -> lookahead stands down
+  ctx.state.currentClimbTarget = "Cultivated"
+  config.climbListData = { targets = { { species = "Derpious" } }, steps = {} }
+  ctx.state.siteJobs = { site1 = { type = "mutate", species = "Common" } }
+  store[14].size = 30
+  config._bankCensus = nil
+  world.buildSchedulerState(ctx)
+  local job3 = world.lookaheadJob(ctx)
+  check("lookahead: never spends a priority-tree parent", job3 == nil,
+    job3 and (tostring(job3.type) .. " " .. tostring(job3.princess or job3.species) .. "x" .. tostring(job3.drone)))
+  -- no list, no plan: nothing to look ahead to
+  config.climbListData = nil
+  ctx.state.currentClimbTarget = "Common"
+  world.buildSchedulerState(ctx)
+  check("lookahead: nothing listed -> no lookahead job", world.lookaheadJob(ctx) == nil)
+  ctx.state.traitmaxPlan, ctx.state.currentClimbTarget = savedPlan, savedTarget
+  ctx.state.siteJobs = nil
+end
+
 if CACHE then
   local st = RW._storage(ctx)
   check("cache mode: one full chest read at Scan, then only targeted reads",

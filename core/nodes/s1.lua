@@ -132,9 +132,28 @@ Registry.define({
   children = { { to = "spec", guard = G.always } },
 })
 
+-- LOOKAHEAD (user, 2026-11-30: "if spare capacity, then breed up"): an
+-- apiary with no job for the current climb target works on the NEXT targets'
+-- trees (robot_world.lookaheadJob: lowest priority, never a species of the
+-- current target's tree). nil = no lookahead job either (or no world hook).
+local function lookahead(ctx, reason)
+  if not ctx.world.lookaheadJob then return nil end
+  local job, X, why = ctx.world.lookaheadJob(ctx)
+  if not job then return nil end
+  ctx.state.currentJob = job
+  return string.format("job = %s (LOOKAHEAD %s, %s; spare capacity: %s)", job.type, tostring(X),
+    tostring(why), reason)
+end
+
 Registry.define({
   name = "cBlock",
-  run = function(ctx) ctx.state.currentJob = ctx.state.s1BaseJob; return "job = blocked: " .. ctx.state.s1BaseJob.need end,
+  run = function(ctx)
+    local need = ctx.state.s1BaseJob.need
+    local la = lookahead(ctx, "current target blocked on " .. tostring(need))
+    if la then return la end
+    ctx.state.currentJob = ctx.state.s1BaseJob
+    return "job = blocked: " .. need
+  end,
   children = { { to = "spec", guard = G.always } },
 })
 
@@ -177,6 +196,10 @@ Registry.define({
     -- s1_scheduler_core.isBusy): this apiary has no parallel use case
     local busy = {}
     for sp in pairs(ctx.state.s1.busy or {}) do busy[#busy + 1] = sp end
+    table.sort(busy)
+    local la = lookahead(ctx, #busy > 0 and ("taken this round: " .. table.concat(busy, ", "))
+      or "no actionable job for the current target")
+    if la then return la end
     if #busy > 0 then
       table.sort(busy)
       local need = "idle: no parallel job (taken this round: " .. table.concat(busy, ", ") .. ")"

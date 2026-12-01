@@ -204,10 +204,12 @@ flowchart TB
     c2 -->|yes| cDone["job = done"]
     c2 -->|no| c3{"base below princess reserve?"}
     c3 -->|"1: yes + carrier"| cConv["job = convert (V:base × pure drone → pure base princess)"]
-    c3 -->|"1: yes + no carrier"| cBlock["job = blocked (need pristine base)"]
+    c3 -->|"1: yes + no carrier"| cBlock["job = blocked (need pristine base)<br/>-- unless LOOKAHEAD has a job (cLook)"]
     c3 -->|"2: base drones < target"| cGrow["job = grow base (pure×pure → drone surplus)"]
     c3 -->|"3: no"| c4{"deepest step X = A♀ × B♂ (X not busy): which tier unmet?"}
-    c4 -->|"none open: every unmet species busy"| cIdle["job = blocked: idle, no parallel job (apiary stays empty)"]
+    c4 -->|"none open: every unmet species busy"| cLook{"LOOKAHEAD (spare capacity): next donor / climb-list target's tree<br/>(base grow, then deepest step) with NO species of the current target's tree?"}
+    cLook -->|"yes"| cLookJob["job = that job (lowest tier; at the foundation apiary it is<br/>tried after every targeted job, so a targeted foundation mutation wins the next load)"]
+    cLook -->|"no"| cIdle["job = blocked: idle, no parallel job (apiary stays empty)"]
     c4 -->|"1: princess<reserve"| bpj["buildPrincessJob(X,A,B)"]
     c4 -->|"2: drones<reserve+surplus"| bdj["buildDroneJob(X,A,B)<br/>last rung: free hybrid princess x X drone (seedCarrier)"]
     c4 -->|"3: princess<surplus owed (SECOND pass: only after every step's tiers 1-2 found no job)"| bpj
@@ -486,6 +488,18 @@ chart to avoid clutter — each becomes an ordered `if` chain, first match wins)
    another apiary holds (also for the BFS climb pick: the next frontier species
    instead); with every open target elsewhere it still visits to harvest, but q1 loads
    nothing (`ctx.state.spreadIdle`). PB idles while another apiary runs the line.
+   **LOOKAHEAD (2026-11-30, user, Sherlock idling 3 of 5 apiaries with Marshy unbred:
+   "if spare capacity, then breed up").** Before an S1 apiary idles (c4 found nothing,
+   or c3 is blocked on the current target), `robot_world.lookaheadJob` tries the NEXT
+   targets' trees -- the traitmax plan's other donors, then `config.climbListData`'s
+   targets, in order -- through the same `basePhaseJob` / `deepestUnmetStep`. It is
+   the lowest tier: the priority bees take priority, so any job naming a species of
+   the current target's tree (a step's parent or result; the claims too) is refused,
+   and a mutation whose special condition this apiary can't meet is skipped. At the
+   foundation apiary it runs after every targeted job there, so a targeted foundation
+   mutation wins the next load (a loaded lookahead queen is NOT evicted mid-life).
+   The job carries `lookahead = <target>` and c4 logs `LOOKAHEAD <target>`;
+   `ctx.state.s1` / `climbPlan` switch to that tree for the fetch and the load.
 
    *Earlier note (superseded):* **Parallelism punted.** Both `enqueueBreedingJob` nodes say "figure
    out parallelism later". Current reality is **serial, one pair at a time** per apiary

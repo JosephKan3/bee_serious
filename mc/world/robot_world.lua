@@ -769,6 +769,7 @@ function M.buildSchedulerState(ctx)
     tostring(target), #(state.steps or {}))
 end
 
+
 local function freeCargoSlot(ctx, exclude)
   local w = ctx.world
   for slot = 1, w.robotLib.inventorySize() do
@@ -941,6 +942,80 @@ local function conditionGate(ctx)
   return nil
 end
 M._conditionGate = conditionGate
+
+-- LOOKAHEAD (user, 2026-11-30, Sherlock idling 3 of 5 apiaries on a Forest x
+-- Meadows climb while Marshy sat unbred: "if spare capacity, then breed up").
+-- The LOWEST tier, tried only when this apiary has no job for the current
+-- climb target (c3 blocked / c4 found nothing): the next targets' trees --
+-- the traitmax plan's other donors, then config.climbListData's targets, in
+-- order -- each through the same base-phase / deepest-unmet-step scheduler.
+-- PRIORITY BEES TAKE PRIORITY: every species of the current target's tree
+-- (its bases, parents and results) is off limits on top of the apiary
+-- claims, so spare capacity never spends what the priority climb needs. At
+-- the foundation apiary a lookahead job is tried after every targeted job
+-- there (c4 runs it last), so a targeted foundation mutation always wins the
+-- next load; one whose special condition isn't met at THIS apiary is skipped.
+-- Swaps ctx.state.s1 / climbPlan to the lookahead tree (the fetch and the
+-- load read them). Returns job, target, why -- or nil.
+function M.lookaheadJob(ctx)
+  local w = ctx.world
+  local cur = ctx.state.s1
+  if not (cur and w.config.mutationGraph) then return nil end
+  local cen = ctx.state.census or refreshCensus(ctx)
+  local off = {}
+  for sp in pairs(cur.busy or {}) do off[sp] = true end
+  for _, st in ipairs(cur.steps or {}) do
+    for _, sp in ipairs({ st.princess, st.drone, st.result }) do off[sp] = true end
+  end
+  if cur.target then off[cur.target] = true end
+  local cands, seen = {}, {}
+  local plan = ctx.state.traitmaxPlan
+  for _, sp in ipairs(plan and plan.donors or {}) do cands[#cands + 1] = sp end
+  local list = w.config.climbListData
+  for _, t in ipairs(list and list.targets or {}) do cands[#cands + 1] = t.species end
+  for _, X in ipairs(cands) do
+    if X and not seen[X] and not off[X] then
+      seen[X] = true
+      -- up to ~30 plans per idle visit: yield between them (OC kills a
+      -- machine that runs too long without yielding)
+      if os.sleep then os.sleep(0) end
+      local ok, state, cplan = pcall(w.legacy.buildSchedulerState, w.config, ctx.state.currentSite,
+        cen.summary, cen.convertible, X, cen.convertibleDrones)
+      if ok and state and state.steps and not S1C.reachedTarget(state) then
+        state.busy = off
+        if M._fert1Map then
+          local ok2, f1 = pcall(M._fert1Map, ctx, state.steps)
+          state.fert1 = ok2 and f1 or nil
+        end
+        local job, why = S1C.basePhaseJob(state), "base"
+        if not job or job.type == "blocked" then
+          local u = S1C.deepestUnmetStep(state)
+          job = u and u.job
+          why = u and ("step " .. tostring(u.step.result) .. ", tier " .. tostring(u.tier)) or nil
+        end
+        local conds
+        if job and job.type == "mutate" then
+          for _, st in ipairs(cplan and cplan.steps or {}) do
+            if st.result == job.result then conds = st.conditions end
+          end
+        end
+        -- any species the job names (parents too: the scheduler only checks a
+        -- step's result against the claims) must be off the priority tree
+        local clash = false
+        for _, k in ipairs({ "species", "to", "result", "princess", "drone", "carrier" }) do
+          if type(job and job[k]) == "string" and off[job[k]] then clash = true end
+        end
+        if job and job.type ~= "blocked" and S1C.jobSpecies(job) and not clash
+          and not (conds and #conds > 0 and not specialGate(ctx, conds, job.result)) then
+          job.lookahead = X
+          ctx.state.s1, ctx.state.climbPlan = state, cplan
+          return job, X, why
+        end
+      end
+    end
+  end
+  return nil
+end
 
 -- fetchTrip: real storage trip for whichever parents aren't resident.
 function M.fetchJobParents(ctx)

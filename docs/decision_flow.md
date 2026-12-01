@@ -163,8 +163,13 @@ climb job raises until its offspring is harvested; every other apiary's schedule
 that species (`s1_scheduler_core.isBusy`, fed `state.busy` by
 `robot_world.buildSchedulerState` from `ctx.state.siteJobs`). One bank = one apiary,
 since a banked princess is only ever used for her own bank's `grow`; free princesses and
-drones are shared between trees. With nothing parallel left the apiary idles
-(`blocked: idle, no parallel job`). The spread (Sel2, incl. its BFS climb pick) and the
+drones are shared between trees. With nothing parallel left for the current target the
+apiary tries a **LOOKAHEAD** job (2026-11-30, user: "if spare capacity, then breed up";
+`robot_world.lookaheadJob`, from s1 `c4` / `cBlock`): the next donors' / climb-list
+targets' trees, lowest priority, never a species of the current target's tree, and at
+the foundation apiary only after every targeted job (a targeted foundation mutation
+wins the next load; a lookahead queen is not evicted). Only with no lookahead job
+either does it idle (`blocked: idle, no parallel job`). The spread (Sel2, incl. its BFS climb pick) and the
 perfect-bee loop claim the same way (`robot_world._busyElsewhere`); the perfect line
 counts as one tree (`"@perfect"`). A job whose parents can't be fetched marks its species taken for the rest of the
 round (`ctx.state.failedThisRound`), so the other apiaries don't retry the same fetch.
