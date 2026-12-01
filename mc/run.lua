@@ -172,9 +172,16 @@ local function main()
   local function anchorAtHome()
     if not Nav.gotoHome() then return false, "nav: could not get home" end
     if config.orientProbe == false then return true, "no probe (config.orientProbe = false)" end
-    local ok, why = require("mc.world.orient").faceHome(robotLib, component.geolyzer,
-      require("sides"), config.homeFacing or "west")
+    -- what Nav believes (its facing 1 = the home facing, clockwise) vs what
+    -- the probe finds: arriving home facing the last leg's way is normal,
+    -- a MISMATCH is real rotation drift (diagnostic for the drift bug)
+    local O = require("mc.world.orient")
+    local homeW = O.BY_NAME[config.homeFacing or "west"]
+    local believed = (homeW + (Nav.getFacing() - 1)) % 4
+    local ok, why, found = O.faceHome(robotLib, component.geolyzer, require("sides"), config.homeFacing or "west")
     if not ok then return false, why end
+    why = string.format("%s; nav believed %s -> %s", why, O.NAMES[believed],
+      found == believed and "MATCH" or "DRIFT (rotated " .. ((found - believed) % 4) * 90 .. " deg)")
     Nav.setHome(nil)
     return true, why
   end

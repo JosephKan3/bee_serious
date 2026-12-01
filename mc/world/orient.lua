@@ -107,7 +107,7 @@ function M.faceHome(robot, geo, sides, home)
   elseif d == 2 then robot.turnRight(); robot.turnRight()
   elseif d == 3 then robot.turnLeft() end
   return true, string.format("started facing %s, turned %d to face %s (%s)",
-    M.NAMES[start], d == 3 and -1 or d, M.NAMES[want], why)
+    M.NAMES[start], d == 3 and -1 or d, M.NAMES[want], why), start
 end
 
 return M
