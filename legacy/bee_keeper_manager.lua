@@ -2302,6 +2302,18 @@ function M.harvestSite(config, site, productSlots)
   -- bee stacks harvested this call and hand them to M.traceOnHarvest (set only
   -- by the trace runner); it's a no-op on a normal run.
   local birthStacks = M.traceOnHarvest and {} or nil
+  -- cargo reads memoised for this pass (2026-12-01 timing: findStackingSlot
+  -- re-read every working slot's full bee genome for EACH harvested stack);
+  -- only the slot a suck lands in changes, so only it is re-read
+  local cargoMemo = {}
+  local function cargoStack(slot)
+    local v = cargoMemo[slot]
+    if v == nil then
+      v = invCtrl().getStackInInternalSlot(slot) or false
+      cargoMemo[slot] = v
+    end
+    return v or nil
+  end
   for _, productSlot in ipairs(productSlots) do
     if not size or productSlot <= size then
       -- Peeking first isn't just diagnostic -- it avoids burning a
@@ -2314,7 +2326,7 @@ function M.harvestSite(config, site, productSlots)
         -- stack over always taking a fresh empty slot -- without this,
         -- identical harvested drones/combs spread across separate slots
         -- one at a time instead of stacking together.
-        local workingSlot = findStackingSlot(invCtrl().getStackInInternalSlot, config.workingSlots, peek)
+        local workingSlot = findStackingSlot(cargoStack, config.workingSlots, peek)
         if workingSlot then
           -- suckFromSlot lands in the CURRENTLY SELECTED slot, same as
           -- swapQueen/swapDrone/dropIntoSlot elsewhere in this file --
@@ -2329,6 +2341,7 @@ function M.harvestSite(config, site, productSlots)
           -- other transfer.
           agent().select(workingSlot)
           local moved = invCtrl().suckFromSlot(down, productSlot, peek.size)
+          cargoMemo[workingSlot] = nil
           if moved and moved > 0 then harvested = harvested + moved end
         end
       end

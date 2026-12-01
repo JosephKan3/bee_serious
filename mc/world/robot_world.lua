@@ -718,7 +718,22 @@ local function refreshCensus(ctx)
   elseif not config._bankCensus then
     L.scanStorageCensus(config)
   end
-  local cSum, cConv, cKeys, cConvD = L.cargoCensus(config)
+  -- CENSUS MEMO (2026-12-01 timing: ~1.5 s a call, 5-29 calls a round):
+  -- the cargo census only depends on the cargo contents, so it is rebuilt
+  -- only when a fresh read shows the cargo changed (slot-exact signature)
+  readCargo(ctx)
+  local parts = {}
+  for slot, sig in pairs(w._cargoSig or {}) do parts[#parts + 1] = slot .. "=" .. sig end
+  table.sort(parts)
+  local key = table.concat(parts, ";")
+  local memo = w._cargoCensusMemo
+  local cSum, cConv, cKeys, cConvD
+  if memo and memo.key == key then
+    cSum, cConv, cKeys, cConvD = memo[1], memo[2], memo[3], memo[4]
+  else
+    cSum, cConv, cKeys, cConvD = L.cargoCensus(config)
+    w._cargoCensusMemo = { key = key, cSum, cConv, cKeys, cConvD }
+  end
   local summary = L.mergeCensus(config._bankCensus, cSum)
   -- Queens of GROW jobs (pure x pure, one species) are in an apiary, not in
   -- storage/cargo, so the census can't see them. But a grow cross ALWAYS
@@ -3353,17 +3368,41 @@ function M.new(opts)
   -- one [timing] block per round (mc/world/timing.lua)
   local T
   if opts.config.timing then
-    T = require("mc.world.timing").new()
+    local Timing = require("mc.world.timing")
+    T = Timing.new()
     world.timing = T
     world.nav = T.wrapLib(world.nav, "nav")
-    world.ic = T.wrapLib(world.ic, "ic")
-    world.robotLib = T.wrapLib(world.robotLib, "robot")
-    world.beekeeper = T.wrapLib(world.beekeeper, "beekeeper")
     world.legacy = T.wrapLib(world.legacy, "legacy")
-    if os and os.sleep and not M._sleepTimed then
-      local sleep = os.sleep
-      M._sleepTimed = true
-      os.sleep = function(...) local t = world.timing; if t then return t.hw("os.sleep", sleep)(...) end return sleep(...) end
+    -- the component proxies themselves, IN PLACE: legacy code reaches them
+    -- through component.* directly, so per-method cost shows up everywhere
+    local okC, component = pcall(require, "component")
+    if okC and type(component) == "table" then
+      for _, name in ipairs({ "inventory_controller", "robot", "beekeeper", "geolyzer" }) do
+        local okP, p = pcall(function() return component[name] end)
+        if okP and type(p) == "table" then Timing.wrapProxy(p, "c." .. name) end
+      end
+    else
+      world.ic = T.wrapLib(world.ic, "ic")
+      world.robotLib = T.wrapLib(world.robotLib, "robot")
+      world.beekeeper = T.wrapLib(world.beekeeper, "beekeeper")
+    end
+    Timing.wrapSleep()
+    -- the heavy internal steps too (rebinding the locals: every closure
+    -- in this file reads them through the same upvalue)
+    readCargo = T.api("fn.readCargo", readCargo)
+    syncFromCache = T.api("fn.syncFromCache", syncFromCache)
+    offloadWithCache = T.api("fn.offloadWithCache", offloadWithCache)
+    refreshCensus = T.api("fn.refreshCensus", refreshCensus)
+    pbTraits = T.api("fn.pbTraits", pbTraits)
+    beeRecords = T.api("fn.beeRecords", beeRecords)
+    speciesLine = T.api("fn.speciesLine", speciesLine)
+    triageInfo = T.api("fn.triageInfo", triageInfo)
+    if PBC and not PBC._timed then
+      PBC._timed = true
+      for _, k in ipairs({ "bankPlan", "spreadClass", "droneTriage" }) do
+        local f, name = PBC[k], "pb_core." .. k
+        if f then PBC[k] = function(...) return Timing.timedCall(name, f, ...) end end
+      end
     end
   end
   for k, v in pairs(M) do

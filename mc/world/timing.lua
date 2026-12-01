@@ -23,8 +23,57 @@ local function clockFn()
   return os.clock
 end
 
+-- the live timer: wrappers that outlive one run (component proxies, os.sleep
+-- are shared by every program on the robot, and mc/run reloads this module
+-- each start) report to whichever timer is current. The state hangs off the
+-- os library table, which survives the module reload.
+local shared = rawget(os, "__beeTiming")
+if not shared then shared = {}; rawset(os, "__beeTiming", shared) end
+M.shared = shared
+
+-- a hardware call timed against the current timer (passthrough when none)
+local function timedCall(name, fn, ...)
+  local T = shared.current
+  if not T then return fn(...) end
+  local t0 = T.now()
+  T.hwDepth = T.hwDepth + 1
+  local r = table.pack(pcall(fn, ...))
+  T.hwDepth = T.hwDepth - 1
+  local dt = T.now() - t0
+  T.add("hw." .. name, dt)
+  if T.hwDepth == 0 then T.add("hw total", dt) end
+  if not r[1] then error(r[2], 0) end
+  return table.unpack(r, 2, r.n)
+end
+M.timedCall = timedCall
+
+-- wrap a component proxy's methods in place (OpenOS methods are callable
+-- tables, not functions); once per proxy, for the robot's whole uptime
+function M.wrapProxy(p, tag)
+  if rawget(p, "__timed") then return end
+  local names = {}
+  for k, v in pairs(p) do
+    local mt = type(v) == "table" and getmetatable(v)
+    if type(v) == "function" or (mt and mt.__call) then names[#names + 1] = k end
+  end
+  for _, k in ipairs(names) do
+    local v, name = p[k], tag .. "." .. tostring(k)
+    p[k] = function(...) return timedCall(name, v, ...) end
+  end
+  rawset(p, "__timed", true)
+end
+
+-- os.sleep, once per boot
+function M.wrapSleep()
+  if not os.sleep or shared.sleepWrapped then return end
+  local sleep = os.sleep
+  shared.sleepWrapped = true
+  os.sleep = function(...) return timedCall("os.sleep", sleep, ...) end
+end
+
 function M.new()
   local T = { now = clockFn(), acc = {}, depth = 0, hwDepth = 0 }
+  shared.current = T
   T.roundStart = T.now()
   local function add(key, dt)
     local a = T.acc[key]
@@ -52,17 +101,7 @@ function M.new()
   -- calls ic.* inside; those still show under their own name, but "hw total"
   -- counts the harvest once)
   function T.hw(name, fn)
-    return function(...)
-      local t0 = T.now()
-      T.hwDepth = T.hwDepth + 1
-      local r = table.pack(pcall(fn, ...))
-      T.hwDepth = T.hwDepth - 1
-      local dt = T.now() - t0
-      add("hw." .. name, dt)
-      if T.hwDepth == 0 then add("hw total", dt) end
-      if not r[1] then error(r[2], 0) end
-      return table.unpack(r, 2, r.n)
-    end
+    return function(...) return timedCall(name, fn, ...) end
   end
 
   -- a proxy whose functions are timed; non-function fields read through,
@@ -101,8 +140,8 @@ function M.new()
     local lines = {
       string.format("[timing] %s: %.0fs wall; world api %.0fs, hardware %.0fs (%.0f%%), lua/other %.0fs",
         label or "round", wall, apiT, hwT, wall > 0 and 100 * hwT / wall or 0, wall - hwT),
-      "[timing]   api: " .. top("api.", 10),
-      "[timing]   hw:  " .. top("hw.", 10, nil),
+      "[timing]   api: " .. top("api.", 18),
+      "[timing]   hw:  " .. top("hw.", 16, nil),
     }
     T.acc, T.roundStart = {}, T.now()
     return table.concat(lines, "\n")
