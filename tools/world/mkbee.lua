@@ -64,6 +64,31 @@ local TEMPLATES = {
     [10] = "forestry.flowersVanilla", [11] = "forestry.floweringSlowest", [12] = "forestry.territoryAverage",
     [13] = "forestry.effectNone",
   },
+  -- the Nether imports (Watson's Plains list: Sinister / Fiendish / Demonic,
+  -- bred by hand in the Nether). Forestry BeeBranchDefinition.INFERNAL:
+  -- default + temperature tolerance down 2, nocturnal, Nether flowers,
+  -- flowering average; per species (BeeDefinition) speed / lifespan / effect.
+  Sinister = {
+    [0] = "forestry.speciesSinister", [1] = "forestry.speedSlower", [2] = "forestry.lifespanNormal",
+    [3] = "forestry.fertilityNormal", [4] = "forestry.toleranceDown2", [5] = "forestry.boolTrue",
+    [7] = "forestry.toleranceNone", [8] = "forestry.boolFalse", [9] = "forestry.boolFalse",
+    [10] = "forestry.flowersNether", [11] = "forestry.floweringAverage", [12] = "forestry.territoryAverage",
+    [13] = "forestry.effectAggressive",
+  },
+  Fiendish = {
+    [0] = "forestry.speciesFiendish", [1] = "forestry.speedNormal", [2] = "forestry.lifespanLong",
+    [3] = "forestry.fertilityNormal", [4] = "forestry.toleranceDown2", [5] = "forestry.boolTrue",
+    [7] = "forestry.toleranceNone", [8] = "forestry.boolFalse", [9] = "forestry.boolFalse",
+    [10] = "forestry.flowersNether", [11] = "forestry.floweringAverage", [12] = "forestry.territoryAverage",
+    [13] = "forestry.effectAggressive",
+  },
+  Demonic = {
+    [0] = "forestry.speciesDemonic", [1] = "forestry.speedSlower", [2] = "forestry.lifespanLonger",
+    [3] = "forestry.fertilityNormal", [4] = "forestry.toleranceDown2", [5] = "forestry.boolTrue",
+    [7] = "forestry.toleranceNone", [8] = "forestry.boolFalse", [9] = "forestry.boolFalse",
+    [10] = "forestry.flowersNether", [11] = "forestry.floweringAverage", [12] = "forestry.territoryAverage",
+    [13] = "forestry.effectIgnition",
+  },
   Rocky = {
     [0] = "extrabees.species.rock", [1] = "forestry.speedSlowest", [2] = "forestry.lifespanShort",
     [3] = "forestry.fertilityLow", [4] = "forestry.toleranceBoth1", [5] = "forestry.boolTrue",
