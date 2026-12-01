@@ -3367,6 +3367,10 @@ function M.new(opts)
     foundation = opts.foundation,     -- Watson's dislocator (mc/run; see specialGate)
     backend = "mc",
   }
+  -- SLOT CACHE (config.slotCache, default on): the robot's own inventory
+  -- read once until something may have changed it (mc/world/slot_cache.lua)
+  local SlotCache = require("mc.world.slot_cache")
+  SlotCache.install(opts.config.slotCache ~= false)
   -- TIMING (config.timing): time every world step + the hardware under it,
   -- one [timing] block per round (mc/world/timing.lua)
   local T
@@ -3417,7 +3421,7 @@ function M.new(opts)
           -- the end of a round: print where its time went
           world[k] = function(...)
             local r = table.pack(f(...))
-            if T.depth == 0 then print(T.report("round")) end
+            if T.depth == 0 then print(T.report("round")); print("[timing]   " .. SlotCache.report()) end
             return table.unpack(r, 1, r.n)
           end
         else
