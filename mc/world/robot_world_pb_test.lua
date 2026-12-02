@@ -1511,6 +1511,19 @@ do
   hctx.state.honeyCount = 0
   pcall(RW.depositToStorage, hctx)
   check("honey deadlock: all analyzed -> straight to offload", table.concat(calls, ",") == "offload", table.concat(calls, ","))
+  -- a bee sitting in the honey slot is moved out before the refuel
+  calls = {}
+  local inv = { [1] = { name = "Forestry:beeDroneGE", label = "Diligent Drone", size = 1 }, [2] = { name = "x", size = 1 } }
+  hctx.world.config.honeySlot = 1
+  hctx.world.ic = { getStackInInternalSlot = function(s) return inv[s] end }
+  local sel = 1
+  hctx.world.robotLib = { inventorySize = function() return 4 end, select = function(s) sel = s end,
+    transferTo = function(to) inv[to] = inv[sel]; inv[sel] = nil; calls[#calls + 1] = "move" .. to; return true end }
+  hctx.state.cargo = { [2] = { individual = { isAnalyzed = false } } }
+  hctx.state.honeyCount = 0
+  pcall(RW.depositToStorage, hctx)
+  check("honey slot: a bee in it is moved out first, then refuel", calls[1] == "move3" and calls[2] == "refuel" and inv[1] == nil,
+    table.concat(calls, ","))
   RW.refuelFromHoneyBarrel, RW.analyzePending, RW.readCargo = oldR, oldA, oldRead
 end
 
