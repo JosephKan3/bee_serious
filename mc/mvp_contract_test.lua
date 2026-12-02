@@ -98,6 +98,33 @@ check("failing hook reported", #errs == 1 and errs[1]:find("envcheck.roundEnd"))
 errs = F.call(list, "roundEnd", {}, 8)
 check("failing hook switched off", #errs == 0 and calls[2] == "ui8")
 check("config can disable a feature", #F.load({ features = { envcheck = false } }, fakeReq) == 2)
+-- saves never leave a truncated file (Watson: out of memory inside
+-- serialize after io.open(path, "w") had emptied notices.dat)
+local truncIo = { open = function(path, mode)
+  if mode == "r" then return fakeIo.open(path, mode) end
+  files[path] = "" -- like a real "w" open
+  local buf = {}
+  return { write = function(_, s) buf[#buf + 1] = s end,
+    close = function() files[path] = table.concat(buf) end }
+end }
+files["/keep"] = 'local x = 1'
+local S = package.loaded["serialization"]
+local realSer = S.serialize
+S.serialize = function() error("not enough memory") end
+local tk = N.new(); N.add(tk, { key = "k", kind = "honey_low", text = "h" }, 1)
+local okSave, why = N.save(tk, "/keep", truncIo)
+S.serialize = realSer
+check("serialize failure: save reports it, no raise", okSave == nil and tostring(why):find("memory") ~= nil)
+check("serialize failure: file not truncated", files["/keep"] == 'local x = 1')
+files["/bad"] = "{{{ not lua"
+local tb = N.load("/bad", fakeIo)
+check("unreadable file loads as empty, marked", #tb.list == 0 and tb.unreadable)
+N.save(tb, "/bad", truncIo)
+check("unreadable + empty: save leaves the file alone", files["/bad"] == "{{{ not lua")
+files["/empty"] = ""
+check("empty file is a fresh table, not unreadable", not N.load("/empty", fakeIo).unreadable)
+check("cmds save never raises", (C.save({ "scan_input" }, "/q2", truncIo)) == true and files["/q2"] == "scan_input\n")
+
 local real = F.load({})
 check("real stubs load", #real == 3 and not real[1].broken and not real[2].broken and not real[3].broken)
 

@@ -91,20 +91,58 @@ end
 
 local function ser() return require("serialization") end
 
+-- Write `text` (already built) to path without ever leaving it truncated:
+-- Watson ran out of memory inside serialize() after io.open(path, "w") had
+-- emptied notices.dat (2026-12-01). The text is built BEFORE anything opens
+-- the file, and goes through path..".tmp" + rename when the filesystem
+-- library is there (OpenOS), so a failed write keeps the old file.
+-- Returns true, or nil + why (never raises).
+function M.writeAtomic(path, text, io_)
+  io_ = io_ or io
+  if type(text) ~= "string" then return nil, "nothing to write" end
+  local okFs, fs = pcall(require, "filesystem")
+  local useTmp = io_ == io and okFs and type(fs) == "table" and fs.rename
+  local target = useTmp and (path .. ".tmp") or path
+  local ok, why = pcall(function()
+    local f = assert(io_.open(target, "w"))
+    local okW, err = pcall(f.write, f, text)
+    f:close()
+    assert(okW, err)
+  end)
+  if not ok then
+    if useTmp then pcall(fs.remove, target) end
+    return nil, tostring(why)
+  end
+  if useTmp then
+    if fs.exists(path) then fs.remove(path) end
+    if not fs.rename(target, path) then return nil, "rename failed" end
+  end
+  return true
+end
+
+-- a file that exists but can't be read (out of memory, damaged) loads as an
+-- empty table marked `unreadable`, and save() then leaves the file alone, so
+-- one bad read never wipes the notices
 function M.load(path, io_)
   io_ = io_ or io
   local f = io_.open(path or M.FILE, "r")
   if not f then return M.new() end
-  local s = f:read("*a"); f:close()
+  local okR, s = pcall(f.read, f, "*a"); f:close()
+  if not okR then local t = M.new(); t.unreadable = true; return t end
+  if s == "" then return M.new() end
   local ok, t = pcall(ser().unserialize, s)
   if ok and type(t) == "table" and type(t.list) == "table" then return t end
-  return M.new()
+  local e = M.new(); e.unreadable = true
+  return e
 end
 
 function M.save(t, path, io_)
-  io_ = io_ or io
-  local f = assert(io_.open(path or M.FILE, "w"))
-  f:write(ser().serialize(t)); f:close()
+  if t.unreadable and #t.list == 0 then return nil, "not saved: the file couldn't be read" end
+  local u = t.unreadable; t.unreadable = nil
+  local ok, text = pcall(ser().serialize, t)
+  t.unreadable = u
+  if not ok then return nil, "serialize failed: " .. tostring(text) end
+  return M.writeAtomic(path or M.FILE, text, io_)
 end
 
 return M

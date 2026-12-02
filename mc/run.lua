@@ -340,7 +340,11 @@ local function main()
   local function runHook(hook, ...)
     fx.notices, fx.cmds = Notices.load(), Cmds.load()
     for _, err in ipairs(Features.call(features, hook, fx, ...)) do print("[features] " .. err) end
-    Notices.save(fx.notices); Cmds.save(fx.cmds)
+    -- never let a save (out of memory, full disk) kill the run
+    local okS1, r1, w1 = pcall(Notices.save, fx.notices)
+    local okS2, r2, w2 = pcall(Cmds.save, fx.cmds)
+    if not (okS1 and r1) then print("[features] notices not saved: " .. tostring(okS1 and w1 or r1)) end
+    if not (okS2 and r2) then print("[features] commands not saved: " .. tostring(okS2 and w2 or r2)) end
   end
   runHook("startup")
 

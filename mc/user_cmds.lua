@@ -61,9 +61,9 @@ function M.load(path, io_)
 end
 
 function M.save(q, path, io_)
-  io_ = io_ or io
-  local f = assert(io_.open(path or M.FILE, "w"))
-  f:write(M.format(q)); f:close()
+  local ok, text = pcall(M.format, q)
+  if not ok then return nil, tostring(text) end
+  return require("mc.notices").writeAtomic(path or M.FILE, text, io_)
 end
 
 return M

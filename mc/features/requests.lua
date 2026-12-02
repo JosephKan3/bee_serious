@@ -85,9 +85,9 @@ function M.load(io_)
 end
 
 function M.save(t, io_)
-  io_ = io_ or io
-  local f = assert(io_.open(M.FILE, "w"))
-  f:write(ser().serialize(t)); f:close()
+  local ok, text = pcall(ser().serialize, t)
+  if not ok then return nil, tostring(text) end
+  return require("mc.notices").writeAtomic(M.FILE, text, io_)
 end
 
 local function active(cfg) return cfg.menuPos and cfg.requestPos and cfg.outputPos end
