@@ -59,19 +59,42 @@ local function ask(lines)
   end
 end
 
+-- a new robot: scan the bee area first (mc/setup)
+if not fs.exists("/home/bee_keeper_sites.dat") then
+  term.clear()
+  print(whoami())
+  print(string.rep("-", 40))
+  print("First start: the robot needs to learn your bee area.")
+  print("Put it on its charger, then press Enter ([Q] quits).")
+  while true do
+    local _, _, ch, code = event.pull("key_down")
+    if code == 28 or ch == 13 then break end
+    if ch == string.byte("q") or ch == string.byte("Q") then return end
+  end
+  shell.execute("/home/mc/setup.lua")
+  if not fs.exists("/home/bee_keeper_sites.dat") then return end
+end
+
+-- a newer version on GitHub? (one line; never blocks the start)
+local okU, U = pcall(require, "mc.update")
+local updateLine = okU and type(U) == "table" and select(2, pcall(U.notice)) or nil
+if type(updateLine) ~= "string" then updateLine = nil end
+
 local clean = fs.exists(UI.CLEAN_FLAG)
 local afterRun = false
 while true do
   local why = afterRun and lastFailure()
-  if not clean and not ask({
+  local lines = {
       "The robot did not shut down cleanly last time",
       "(or this is its first start).",
       "",
       "1. Put the robot on its charger (any facing is fine).",
       "2. Press Enter. It checks the charger and its facing,",
       "   then starts breeding.",
-      why and "" or nil, why or nil,
-    }) then break end
+  }
+  if why then lines[#lines + 1] = ""; lines[#lines + 1] = why end
+  if updateLine then lines[#lines + 1] = ""; lines[#lines + 1] = updateLine end
+  if not clean and not ask(lines) then break end
   term.clear()
   local ok, why = shell.execute("/home/mc/run.lua", nil, "cycle", rounds)
   UI.cleanup()  -- a run that died before runEnd leaves its key listener

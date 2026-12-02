@@ -236,6 +236,11 @@ return {
   -- calls (flight, slot reads, harvests, sleeps) and pure-Lua time.
   timing = true,
 
+  -- DEBUG output on the robot's screen: true = every diagnostic line shows
+  -- (as before the MVP UI); false = only what the user needs. The full log
+  -- always goes to /home/mc_run.log.
+  debug = false,
+
   -- DISCARD drones that aren't part of a bank (into the trash at trashPos):
   --   discardJunkDrones   true = trash them from cargo each round and purge
   --                       up to purgeStacksPerRound stacks from the chests
