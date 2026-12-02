@@ -18,7 +18,7 @@
 > robot without re-deriving control flow from ~3k lines of Lua, and it's the
 > reference we check pathing/breeding complaints against.
 >
-> Last verified against code: **v0.7.5** (2026-07-28).
+> Last verified against code: **v0.7.5** (2026-07-28); mc/ envcheck (unbreedable mutations, `envBlocked` claims, load guard + stuck queens) 2026-12-01.
 
 ---
 
@@ -180,6 +180,9 @@ counts as one tree (`"@perfect"`). A job whose parents can't be fetched marks it
 round (`ctx.state.failedThisRound`), so the other apiaries don't retry the same fetch. The spread does the same
 (2026-11-30): a failed spread load marks its target, and a spread job's princess is reserved for the round as
 soon as it is picked (`ctx.state.princessTakenThisRound`), so parallel apiaries take different princesses.
+Species this pen **can't breed at all** (`ctx.state.envBlocked`, set by `mc/features/envcheck.lua`; see
+"Unbreedable mutations" below) count as taken by every apiary for good, so no apiary retries them and the
+lookahead moves on to the next tree.
 
 **Free hybrid princesses seed drone carriers:** when a species X needs pure drones and
 has carrier drones (W:X) but no carrier princess, and its parent has no surplus pure
@@ -293,7 +296,62 @@ dedicated **bank chest**, the reserve is separated *physically*, not just by cou
 
 Before a mutation step whose recipe needs a foundation block / biome / climate /
 time the robot can't provide, it **beeps and waits** for the user to set it up, then
-proceeds (`gateSpecialConditions`).
+proceeds (`gateSpecialConditions`). The mc/ backend never waits: it defers the step
+unless the user accepted the condition (`mc/accept`) or, at the foundation apiary,
+the dislocator array has the block (`robot_world.specialGate`).
+
+### Unbreedable mutations → output chest (mc/ backend MVP, 2026-12-01)
+
+`mc/features/envcheck.lua` (logic: `envcheck_core.lua`), once at startup and at every
+round end (feature hook `roundEnd`, after the bank sync):
+
+```mermaid
+flowchart TD
+  W[wanted: climb list steps + parents + targets + imports,<br/>traitmax donors, every species in the census] --> R{any recipe of X<br/>feasible here?}
+  R -- "yes, or X is a leaf (hive bee),<br/>or pure P+D in the pen and X can work here" --> OK[breed as usual]
+  R -- no --> B[X BLOCKED: pick the recipe with fewest blocked parents,<br/>most parents in stock, best chance]
+  B --> P[blocked parent? analyse it too: order lists parents first<br/>Sinister -> Fiendish -> Demonic]
+  B --> E[ctx.state.envBlocked: every apiary treats X as taken]
+  B --> N[notice mutation_manual: why, where to breed it, the pair]
+  B --> D{surplus parent above the reserve,<br/>not a bank slot, not blocked,<br/>not delivered before?}
+  D -- yes --> O{output chest has room?}
+  O -- yes --> OUT[1 princess + up to 4 drones into the output chest]
+  O -- no --> F[notice output_full; bees stay in storage]
+  D -- no --> WAIT[notice says the robot delivers once it has a spare one]
+```
+
+A recipe is **feasible** when every special condition is met here (pen climate, biome
+tags, a foundation block the dislocator array has, an accepted GT machine; moon / day /
+"better success" text counts as met; the Nether / End, other dimensions and calendar
+windows never are), its princess parent can **work** in the pen's climate, and the result
+can work here (species climate from `bee_species.dat`, widened by the template's
+tolerance). On Martin's Plains pen: Sinister, Fiendish, Demonic (Nether; Hellish/Arid),
+Clay (Damp), Tin and Salt (Clay princess), Lapis (Demonic princess). A species stops being
+blocked when it becomes growable here, and its notice is removed. `config.envcheck.allow`
+overrides. User command `scan_input`: princesses and drones in the input chest are taken,
+analysed, stored in the working chests (the bank sync moves pure ones into the bank) and
+summarised in an `input_scanned` notice; queens and other items stay.
+
+**Load guard** (user, 2026-12-01: Martin had put a Sinister queen in an apiary instead of
+telling the user). A princess goes into an apiary only if her species can **work** in the
+pen's climate (`envcheck_core.refuseLoad`, asked by `robot_world` right before the drone
+goes in, on both load paths: climb jobs and quality / spread jobs). A refused load returns
+`env_refused:<species>` and the species is taken for the rest of the round. A queen already
+in an apiary that can't work here (the first round end looks at every apiary's queen slot)
+gets a `mutation_manual` notice `queen:<site>` telling the user to take her out by hand
+(the robot can't take queens out); later rounds look only at those apiaries and clear the
+notice once she is gone. On Martin, before the guard, Sinister, Fiendish, Demonic and two
+Marshy queens held all 5 apiaries and made nothing.
+
+```mermaid
+flowchart LR
+  L[load a princess of species S] --> G{S can work in the pen's climate,<br/>or S is on config.envcheck.allow?}
+  G -- yes --> IN[drone in, then the princess]
+  G -- no --> X[env_refused:S, S taken this round]
+  Q[round end: queen slot of each apiary] --> QW{queen can work here?}
+  QW -- no --> QN[notice queen:site: take her out by hand]
+  QW -- "yes / gone" --> QC[clear queen:site]
+```
 
 ---
 

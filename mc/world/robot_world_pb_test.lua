@@ -1191,6 +1191,18 @@ do
   local busy = RW._busyElsewhere(c2)
   check("reservation: a target whose load failed this round is busy for the next apiary",
     busy.Forest == true and busy.Common == true)
+  c2.state.envBlocked = { Sinister = true } -- mc/features/envcheck: can't be bred in this pen
+  check("envcheck: a species this pen can't breed is busy for every apiary", RW._busyElsewhere(c2).Sinister == true)
+  -- LOAD GUARD: a princess that can't work in this pen never goes in
+  local cargo = { [3] = { label = "Sinister Princess", size = 1 }, [4] = { label = "Forest Princess", size = 1 } }
+  local c3 = { state = {}, world = { ic = { getStackInInternalSlot = function(s) return cargo[s] end },
+    envRefuse = function(sp) return sp == "Sinister" and "can't work in this pen's climate (needs Hellish/Arid)" or nil end } }
+  local r = RW._envRefused(c3, 3)
+  check("envcheck guard: Sinister princess load refused", tostring(r):match("^env_refused:Sinister") ~= nil, tostring(r))
+  check("envcheck guard: refused species busy for the round", c3.state.failedThisRound and c3.state.failedThisRound.Sinister == true)
+  check("envcheck guard: Forest princess loads", RW._envRefused(c3, 4) == nil)
+  c3.world.envRefuse = nil
+  check("envcheck guard: off without envcheck", RW._envRefused(c3, 3) == nil)
 end
 
 -- a queened perfect princess still counts for T11 (it runs before the harvest)
