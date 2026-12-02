@@ -387,9 +387,10 @@ local function onKey(ch)
   else
     local C = require("mc.user_cmds")
     -- push into the live table too: a hook running right now saves it
-    if C.push(f.cmds, a.cmd) then C.save(f.cmds) end
+    local new = C.push(f.cmds, a.cmd)
+    if new then C.save(f.cmds) end
     if a.cmd == "shutdown" then S.stopping = true end
-    f.out.say("queued: %s", M.CMD_TEXT[a.cmd] or a.cmd)
+    if new then f.out.say("queued: %s", M.CMD_TEXT[a.cmd] or a.cmd) end
   end
   M.redraw(f)
 end

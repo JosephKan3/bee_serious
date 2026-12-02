@@ -231,6 +231,9 @@ listeners.key_down(nil, nil, string.byte("s"))
 check("key S queued scan_input", f.cmds[1] == "scan_input" and files[C.FILE] == "scan_input\n")
 listeners.key_down(nil, nil, string.byte("q"))
 check("key Q queued shutdown", f.cmds[2] == "shutdown")
+local nSaid = #said
+listeners.key_down(nil, nil, string.byte("q"))
+check("key Q again: no duplicate, no repeat message", #f.cmds == 2 and #said == nSaid)
 check("say line went to the log area", table.concat(w.grid, "\n"):find("queued: shut down"))
 
 -- round end: the user flipped the lever off -> notices acked; shutdown taken
