@@ -564,6 +564,50 @@ function M.depositToStorage(ctx)
   bump(ctx, "depositToStorage")
   local w = ctx.world
   if w.config.trashCombs then print("[combs] " .. M.trashCombs(ctx, true)) end
+  -- FULL-CARGO HONEY DEADLOCK (in-game 2026-12-01, Fister + Sherlock: cargo
+  -- 31-32/32 of unanalyzed bees, honey 0, "analyzed 0 of 28" every visit):
+  -- a full cargo routes ex -> ins, so newb (analyze) and its honey refuel
+  -- never ran, and unanalyzed bees can't be offloaded. Refuel and analyze
+  -- here first, then offload.
+  local pending = 0
+  for _, s in pairs(ctx.state.cargo or {}) do
+    if s.individual and not s.individual.isAnalyzed then pending = pending + 1 end
+  end
+  if pending > 0 then
+    -- a BEE IN THE HONEY SLOT (in-game Fister: slot 1 held a Diligent once
+    -- the honey ran out) makes restockHoney refuse for good: move it out to
+    -- a free cargo slot, or with a full cargo into a working store
+    local hs = w.config.honeySlot
+    local hst = hs and w.ic.getStackInInternalSlot(hs)
+    if hst and not isHoney(hst) then
+      local free
+      for slot = 1, w.robotLib.inventorySize() do
+        if slot ~= hs and w.ic.getStackInInternalSlot(slot) == nil then free = slot; break end
+      end
+      w.robotLib.select(hs)
+      local moved
+      if free then
+        moved = w.robotLib.transferTo(free)
+      else
+        local st0 = storage(ctx)
+        if st0 then
+          local order = {}
+          for i = 1, #st0.stores do if not (st0.isBank and st0.isBank(i)) then order[#order + 1] = i end end
+          moved = (st0:deposit(hs, #order > 0 and order or nil) or 0) > 0
+          syncFromCache(ctx, st0)
+        end
+      end
+      w.robotLib.select(1)
+      readCargo(ctx)
+      print(string.format("[honey] %s in the honey slot: %s", tostring(hst.label or hst.name),
+        moved and (free and ("moved to cargo slot " .. free) or "stored") or "could not move it"))
+    end
+    if (ctx.state.honeyCount or 0) <= 0 then print("[honey] " .. M.refuelFromHoneyBarrel(ctx)) end
+    if (ctx.state.honeyCount or 0) > 0 then
+      local an = M.analyzePending(ctx)
+      if an then print("[analyze] " .. an) end
+    end
+  end
   -- legacy keeps a resident working set and only offloads surplus (bank
   -- reserve first) -- the real cargo-pressure valve
   local st = storage(ctx)

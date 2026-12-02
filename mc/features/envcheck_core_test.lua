@@ -372,6 +372,20 @@ check("output_full raised when the pair doesn't fit", full)
 W.chests["6,6"].slots[1] = bee("Sinister", "princess", 1)
 W.chests["6,6"].slots[2] = bee("Sinister", "drone", 5)
 W.chests["6,6"].slots[3] = { name = "Forestry:beeQueenGE", label = "Forest Queen", size = 1 }
+-- path blocked (a player in the flight layer): the scan stays queued
+do
+  local realGoto = W.nav.gotoXZ
+  W.nav.gotoXZ = function(x, z)
+    if x == f.config.inputPos.x and z == f.config.inputPos.z then return false, "impossible move" end
+    return realGoto(x, z)
+  end
+  require("mc.user_cmds").push(f.cmds, "scan_input")
+  E.scanInput(f)
+  W.nav.gotoXZ = realGoto
+  check("blocked input chest: scan_input kept queued", #f.cmds == 1 and f.cmds[1] == "scan_input")
+  check("blocked input chest: bees left in place", W.chests["6,6"].slots[1] ~= nil)
+  for i = #f.cmds, 1, -1 do f.cmds[i] = nil end
+end
 require("mc.user_cmds").push(f.cmds, "scan_input")
 require("mc.user_cmds").push(f.cmds, "shutdown")
 E.roundEnd(f, 5)

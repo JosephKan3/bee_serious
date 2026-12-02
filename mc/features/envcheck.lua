@@ -339,7 +339,14 @@ function M.scanInput(f)
     return "no input chest"
   end
   local w, down = f.world, f.sides.down
-  if not f.nav.gotoXZ(inp.x, inp.z) then return "nav: input chest unreachable" end
+  local okNav, why = f.nav.gotoXZ(inp.x, inp.z)
+  if not okNav then
+    -- something in the way (a player standing in the flight layer, say):
+    -- keep the scan queued for next round instead of dropping it silently
+    require("mc.user_cmds").push(f.cmds, "scan_input")
+    f.out.say("[envcheck] input chest unreachable (%s): scan kept for next round", tostring(why))
+    return "nav: input chest unreachable"
+  end
   local size = w.ic.getInventorySize(down) or 0
   local found, left, taken = {}, {}, {}
   for s = 1, size do
