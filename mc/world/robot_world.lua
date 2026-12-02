@@ -564,6 +564,22 @@ function M.depositToStorage(ctx)
   bump(ctx, "depositToStorage")
   local w = ctx.world
   if w.config.trashCombs then print("[combs] " .. M.trashCombs(ctx, true)) end
+  -- FULL-CARGO HONEY DEADLOCK (in-game 2026-12-01, Fister + Sherlock: cargo
+  -- 31-32/32 of unanalyzed bees, honey 0, "analyzed 0 of 28" every visit):
+  -- a full cargo routes ex -> ins, so newb (analyze) and its honey refuel
+  -- never ran, and unanalyzed bees can't be offloaded. Refuel and analyze
+  -- here first, then offload.
+  local pending = 0
+  for _, s in pairs(ctx.state.cargo or {}) do
+    if s.individual and not s.individual.isAnalyzed then pending = pending + 1 end
+  end
+  if pending > 0 then
+    if (ctx.state.honeyCount or 0) <= 0 then print("[honey] " .. M.refuelFromHoneyBarrel(ctx)) end
+    if (ctx.state.honeyCount or 0) > 0 then
+      local an = M.analyzePending(ctx)
+      if an then print("[analyze] " .. an) end
+    end
+  end
   -- legacy keeps a resident working set and only offloads surplus (bank
   -- reserve first) -- the real cargo-pressure valve
   local st = storage(ctx)

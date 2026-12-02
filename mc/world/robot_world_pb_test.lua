@@ -1489,5 +1489,30 @@ do
     tctx.state.storage ~= nil or tctx.state.cargo ~= nil)
 end
 
+-- FULL-CARGO HONEY DEADLOCK: depositToStorage refuels + analyzes unanalyzed cargo first
+do
+  local calls = {}
+  local hctx = { state = { honeyCount = 0, cargo = {
+      [2] = { individual = { isAnalyzed = false } }, [3] = { individual = { isAnalyzed = true } } } },
+    world = { config = {}, stats = { slotQueries = 0 },
+      legacy = { offloadSurplus = function() calls[#calls + 1] = "offload"; return 0 end } } }
+  local oldR, oldA, oldRead = RW.refuelFromHoneyBarrel, RW.analyzePending, RW.readCargo
+  RW.refuelFromHoneyBarrel = function(c) calls[#calls + 1] = "refuel"; c.state.honeyCount = 64; return "honey_restocked:64" end
+  RW.analyzePending = function() calls[#calls + 1] = "analyze"; return "analyzed 1 of 1" end
+  local ok = pcall(RW.depositToStorage, hctx)
+  check("honey deadlock: refuel, analyze, then offload", table.concat(calls, ",") == "refuel,analyze,offload",
+    table.concat(calls, ",") .. " ok=" .. tostring(ok))
+  calls = {}
+  hctx.state.honeyCount = 10
+  pcall(RW.depositToStorage, hctx)
+  check("honey deadlock: honey on hand -> no refuel trip", table.concat(calls, ",") == "analyze,offload", table.concat(calls, ","))
+  calls = {}
+  hctx.state.cargo = { [3] = { individual = { isAnalyzed = true } } }
+  hctx.state.honeyCount = 0
+  pcall(RW.depositToStorage, hctx)
+  check("honey deadlock: all analyzed -> straight to offload", table.concat(calls, ",") == "offload", table.concat(calls, ","))
+  RW.refuelFromHoneyBarrel, RW.analyzePending, RW.readCargo = oldR, oldA, oldRead
+end
+
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))
 os.exit(failures == 0 and 0 or 1)
