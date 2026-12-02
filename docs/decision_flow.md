@@ -18,7 +18,7 @@
 > robot without re-deriving control flow from ~3k lines of Lua, and it's the
 > reference we check pathing/breeding complaints against.
 >
-> Last verified against code: **v0.7.5** (2026-07-28); mc/ envcheck (unbreedable mutations, `envBlocked` claims) 2026-12-01.
+> Last verified against code: **v0.7.5** (2026-07-28); mc/ envcheck (unbreedable mutations, `envBlocked` claims, load guard + stuck queens) 2026-12-01.
 
 ---
 
@@ -303,6 +303,27 @@ blocked when it becomes growable here, and its notice is removed. `config.envche
 overrides. User command `scan_input`: princesses and drones in the input chest are taken,
 analysed, stored in the working chests (the bank sync moves pure ones into the bank) and
 summarised in an `input_scanned` notice; queens and other items stay.
+
+**Load guard** (user, 2026-12-01: Martin had put a Sinister queen in an apiary instead of
+telling the user). A princess goes into an apiary only if her species can **work** in the
+pen's climate (`envcheck_core.refuseLoad`, asked by `robot_world` right before the drone
+goes in, on both load paths: climb jobs and quality / spread jobs). A refused load returns
+`env_refused:<species>` and the species is taken for the rest of the round. A queen already
+in an apiary that can't work here (the first round end looks at every apiary's queen slot)
+gets a `mutation_manual` notice `queen:<site>` telling the user to take her out by hand
+(the robot can't take queens out); later rounds look only at those apiaries and clear the
+notice once she is gone. On Martin, before the guard, Sinister, Fiendish, Demonic and two
+Marshy queens held all 5 apiaries and made nothing.
+
+```mermaid
+flowchart LR
+  L[load a princess of species S] --> G{S can work in the pen's climate,<br/>or S is on config.envcheck.allow?}
+  G -- yes --> IN[drone in, then the princess]
+  G -- no --> X[env_refused:S, S taken this round]
+  Q[round end: queen slot of each apiary] --> QW{queen can work here?}
+  QW -- no --> QN[notice queen:site: take her out by hand]
+  QW -- "yes / gone" --> QC[clear queen:site]
+```
 
 ---
 

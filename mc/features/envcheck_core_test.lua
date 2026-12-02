@@ -384,6 +384,40 @@ local inStore = 0
 for _, st in pairs(W.chests["1,1"].slots) do if st.sp == "Sinister" then inStore = inStore + st.size end end
 check("scanned bees went into storage", inStore == 6, tostring(inStore))
 check("queen left in the input chest", W.chests["6,6"].slots[3] ~= nil)
+
+-- LOAD GUARD: the refuser robot_world asks before every princess load
+local refuse = f.world.envRefuse
+check("startup set the load guard", type(refuse) == "function")
+check("guard: Sinister princess refused (Hellish/Arid)", refuse and tostring(refuse("Sinister")):find("Hellish/Arid", 1, true) ~= nil,
+  refuse and tostring(refuse("Sinister")))
+check("guard: Marshy princess refused (Damp)", refuse and refuse("Marshy") ~= nil)
+check("guard: Forest / Cultivated princesses load", refuse and refuse("Forest") == nil and refuse("Cultivated") == nil)
+f.config.envcheck.allow = { "Marshy" }
+check("guard: allow list overrides", E.refuser(f)("Marshy") == nil)
+f.config.envcheck.allow = nil
+check("beeOf parses labels", (C.beeOf({ label = "Sinister Queen" })) == "Sinister"
+  and select(2, C.beeOf({ label = "Forest Princess" })) == "princess" and C.beeOf({ label = "Dirt" }) == nil)
+
+-- queens already in apiaries: first round sweeps every apiary
+f.config.sites = { { name = "site1", x = 8, z = 8 }, { name = "site2", x = 9, z = 9 } }
+W.chests["8,8"] = { size = 12, slots = { { name = "Forestry:beeQueenGE", label = "Sinister Queen", size = 1 } } }
+W.chests["9,9"] = { size = 12, slots = { { name = "Forestry:beeQueenGE", label = "Forest Queen", size = 1 } } }
+f.envQueensSwept = nil
+E.roundEnd(f, 6)
+local q1, q2
+for _, n in ipairs(f.notices.list) do
+  if n.key == "queen:site1" then q1 = n elseif n.key == "queen:site2" then q2 = n end
+end
+check("stuck Sinister queen gets a notice", q1 ~= nil and q1.todo:find("Take the Sinister queen out", 1, true) ~= nil,
+  q1 and q1.text)
+check("a Forest queen (works here) gets none", q2 == nil)
+check("the stuck queen is left in place", W.chests["8,8"].slots[1] ~= nil)
+-- the user took her out: the notice clears on the next round
+W.chests["8,8"].slots[1] = nil
+E.roundEnd(f, 7)
+q1 = nil
+for _, n in ipairs(f.notices.list) do if n.key == "queen:site1" then q1 = n end end
+check("stuck-queen notice clears once she is gone", q1 == nil)
 io = realIo
 
 print(failures == 0 and "ALL PASS" or (failures .. " FAILURE(S)"))

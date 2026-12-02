@@ -393,4 +393,42 @@ function M.inputSummary(found, left)
   return text
 end
 
+--[[ LOAD GUARD (user, 2026-12-01: "Martin put a Sinister queen into the
+  apiary instead of instructing the user"). A princess of a species that
+  can't WORK in this pen's climate never goes into an apiary: the queen
+  would sit there for good, making nothing and holding the apiary (Martin:
+  Sinister, Fiendish, Demonic and two Marshy queens, 5 of 5 apiaries).
+  allow = { [sp] = true } overrides (config.envcheck.allow).
+  -> nil (fine) | "can't work in this pen's climate (needs Hellish/Arid)"
+--]]
+function M.refuseLoad(sp, pen, data, allow)
+  if not sp or (allow and allow[sp]) then return nil end
+  local ok, need = M.works(sp, pen, data)
+  if ok then return nil end
+  return "can't work in this pen's climate (needs " .. need .. ")"
+end
+
+-- species of a bee stack from its label ("Sinister Queen" -> "Sinister", role)
+function M.beeOf(stack)
+  local label = stack and tostring(stack.label or "") or ""
+  for _, role in ipairs({ "Queen", "Princess", "Drone" }) do
+    local sp = label:match("^(.-) " .. role .. "$")
+    if sp and sp ~= "" then return sp, role:lower() end
+  end
+  return nil
+end
+
+-- the notice for a queen already in an apiary that can't work here
+-- (loaded before the guard, or put in by hand); where = "at -160 78 2"
+function M.stuckQueenNotice(siteName, where, sp, why)
+  return {
+    key = "queen:" .. tostring(siteName), kind = "mutation_manual", reopen = true,
+    text = string.format("Apiary %s%s holds %s queen that %s: she makes nothing and blocks the apiary",
+      tostring(siteName), where and (" (" .. where .. ")") or "", an(sp), why),
+    todo = string.format("Take the %s queen out of apiary %s by hand (the robot can't take queens out). "
+      .. "Breed %s where its climate is met, or put it on the allow list if it does work here.",
+      sp, tostring(siteName), sp),
+  }
+end
+
 return M

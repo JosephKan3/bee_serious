@@ -873,6 +873,24 @@ local function untaken(ctx, recs)
 end
 M._untaken = untaken
 
+-- LOAD GUARD (mc/features/envcheck sets w.envRefuse): never put a princess
+-- of a species that can't work in this pen's climate into an apiary. Her
+-- queen would sit there for good (in-game, Martin: Sinister, Fiendish,
+-- Demonic and two Marshy queens held all 5 apiaries, making nothing).
+-- Asked BEFORE the drone goes in. -> nil | "env_refused:<sp> (<why>)"
+local function envRefused(ctx, slot)
+  local w = ctx.world
+  if not (w.envRefuse and slot) then return nil end
+  local st = w.ic.getStackInInternalSlot(slot)
+  local sp = st and tostring(st.label or ""):match("^(.-) Princess$")
+  local why = sp and w.envRefuse(sp)
+  if not why then return nil end
+  ctx.state.failedThisRound = ctx.state.failedThisRound or {}
+  ctx.state.failedThisRound[sp] = true
+  return "env_refused:" .. sp .. " (" .. tostring(why) .. ")"
+end
+M._envRefused = envRefused
+
 local function claimSite(ctx, site, jobType, species)
   if not (site and species) then return end
   ctx.state.siteJobs = ctx.state.siteJobs or {}
@@ -1730,6 +1748,8 @@ local function enqueueQuality(ctx)
     dSlot, why = intoCargo(ctx, job.drone, true)
   end
   if not dSlot then readCargo(ctx); return "quality_fetch_drone_failed:" .. tostring(why) end
+  local refused = envRefused(ctx, pSlot)
+  if refused then readCargo(ctx); return refused end
   local fwait = ensureFoundation(ctx, site, job.princess.species, job.drone.species, ctx.state.currentSpreadTarget)
   if fwait then readCargo(ctx); return fwait end
   if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
@@ -3320,6 +3340,8 @@ function M.enqueueBreedingJob(ctx)
     end
   end
   if not pe or not de then return "job_parents_missing_in_cargo" end
+  local refused = envRefused(ctx, pe.slot)
+  if refused then return refused end
   if job.type == "mutate" then
     local conds
     for _, st in ipairs(ctx.state.climbPlan and ctx.state.climbPlan.steps or {}) do

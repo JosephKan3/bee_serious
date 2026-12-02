@@ -28,6 +28,13 @@
     block = { "Common" },             -- always block these (a mutation that fails here)
     drones = 4,                       -- drones per delivered pair
   }
+  3. LOAD GUARD: a princess of a species that can't work in this pen's
+     climate never goes into an apiary (f.world.envRefuse, asked by
+     mc/world/robot_world right before a load). A queen already sitting in an
+     apiary that can't work here gets a notice telling the user to take her
+     out (the robot can't take queens out); it clears once she is gone.
+     In-game (Martin, before the guard): Sinister, Fiendish, Demonic and two
+     Marshy queens held all 5 apiaries, making nothing.
   State: /home/envcheck.dat = { delivered = { [species] = { princess = true, drone = n } } }
 --]]
 local C = require("mc.features.envcheck_core")
@@ -388,7 +395,55 @@ end
 -- hooks
 -- ------------------------------------------------------------------------
 
+-- ------------------------------------------------------------------------
+-- load guard + queens that can't work here
+-- ------------------------------------------------------------------------
+
+local function allowSet(f)
+  local allow = {}
+  for _, sp in ipairs((f.config.envcheck or {}).allow or {}) do allow[sp] = true end
+  return allow
+end
+
+-- fn(sp) -> nil | why: robot_world asks it before every princess goes into an
+-- apiary (envcheck_core.refuseLoad)
+function M.refuser(f, io_)
+  local pen, allow = M.pen(f, io_), allowSet(f)
+  local data = { climate = function(sp) return loadClimate(io_)[sp] end, tol = tolFn(f.config) }
+  return function(sp) return C.refuseLoad(sp, pen, data, allow) end
+end
+
+-- look at every apiary's queen slot (all of them the first time, then only
+-- the ones with a stuck queen, to clear the notice once the user took her out)
+function M.checkQueens(f, all)
+  local N = require("mc.notices")
+  local now = os.time and os.time() or 0
+  local refuse = f.world.envRefuse or M.refuser(f)
+  local stuck = 0
+  for _, site in ipairs(f.config.sites or {}) do
+    local name = site.name or (site.x .. ":" .. site.z)
+    local key = "queen:" .. name
+    local had = false
+    for _, n in ipairs(f.notices.list) do if n.key == key then had = true end end
+    if (all or had) and f.nav.gotoXZ(site.x, site.z) then
+      local sp, role = C.beeOf(f.world.ic.getStackInSlot(f.sides.down, 1))
+      local why = role == "queen" and refuse(sp)
+      if why then
+        stuck = stuck + 1
+        if N.add(f.notices, C.stuckQueenNotice(name, nil, sp, why), now) then
+          f.out.say("[envcheck] apiary %s: %s queen %s (notice raised)", name, sp, why)
+        end
+      elseif had then
+        N.remove(f.notices, key)
+        f.out.say("[envcheck] apiary %s: stuck queen gone", name)
+      end
+    end
+  end
+  return stuck
+end
+
 function M.startup(f)
+  f.world.envRefuse = M.refuser(f)
   -- no census yet (the storage scan comes after): block on the environment
   -- alone, so round 1 doesn't send apiaries after what can't be bred
   M.check(f, nil)
@@ -399,6 +454,8 @@ function M.roundEnd(f, round)
   for _, c in ipairs(cmds) do
     if c == "scan_input" then M.scanInput(f) end
   end
+  M.checkQueens(f, not f.envQueensSwept) -- f is per run (a module flag would outlive it)
+  f.envQueensSwept = true
   local RW = require("mc.world.robot_world")
   local cen = RW.refreshCensus(f.ctx)
   local res = M.check(f, cen)
