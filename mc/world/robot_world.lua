@@ -829,6 +829,15 @@ function M._siteKey(site)
   return site.name or (site.x .. ":" .. site.z)
 end
 
+-- the current apiary's load guard (queen / pair already loaded), or nil when
+-- it can take a load. Read from above the apiary (core/nodes/req.lua).
+function M.apiaryBusy(ctx)
+  local w, site = ctx.world, ctx.state.currentSite
+  if not site then return "no_site" end
+  if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
+  return w.legacy.apiaryLoadGuard(w.sides.down, site)
+end
+
 -- APIARY CLAIMS (user, 2026-11-30): the species (or "@perfect", the
 -- perfect-bee line) every OTHER apiary's loaded job is raising. Parallel
 -- apiaries only for a parallel use case: another bank, a separate tree.

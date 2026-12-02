@@ -201,7 +201,9 @@ Every engine descent now starts at **`Req`** (`core/nodes/req.lua`), which runs 
 
 ```mermaid
 flowchart TD
-    Req{"pending request this apiary may take?<br/>(req_core.pick)"} -->|yes| VisitR["visitApiary()"] --> rGrow["job = grow X,<br/>traitmax princess x traitmax drone"]
+    Req{"pending request this apiary may take?<br/>(req_core.pick)"} -->|yes| VisitR["visitApiary()"] --> Busy{"queen / pair loaded?<br/>(apiaryBusy)"}
+    Busy -->|yes| BusyR["request waits for a free apiary"]
+    Busy -->|no| rGrow["job = grow X,<br/>traitmax princess x traitmax drone"]
     rGrow --> rFetch["fetchJobParents()"] --> EnqR["enqueueBreedingJob()"]
     Req -->|no| Mode
 ```
@@ -209,6 +211,7 @@ flowchart TD
 **Inputs and claims**
 - `ctx.state.requestGrow` lists the species whose orders are still short. `mc/features/requests.lua` sets it at each round end.
 - The **foundation (special mutation) apiary never takes a request**. User rule: mutations come first there, and every other apiary puts requests first.
+- A busy apiary (queen or pair loaded) takes no request: its parents aren't fetched, and the order waits for a free apiary.
 - One apiary works per species, using the same claims as above (`_busyElsewhere`). Different species run in parallel.
 
 **The grow itself**

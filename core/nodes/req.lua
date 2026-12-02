@@ -44,7 +44,23 @@ Registry.define({
     local steps = Visit.runToRest(ctx, "ex")
     return string.format("visitApiary complete (%d internal step(s))", steps)
   end,
-  children = { { to = "rGrow", guard = G.always } },
+  -- a queen / committed pair here: nothing to load, so don't fetch parents
+  -- for it (in-game Fister fetched Blue P+16D for a breeding apiary). The
+  -- request waits for a free apiary; this one's descent ends.
+  children = {
+    { to = "BusyR", guard = function(ctx)
+      local w = ctx.world
+      ctx.state.requestBusy = w.apiaryBusy and w.apiaryBusy(ctx) or nil
+      return ctx.state.requestBusy ~= nil
+    end },
+    { to = "rGrow", guard = function(ctx) return ctx.state.requestBusy == nil end },
+  },
+})
+
+Registry.define({
+  name = "BusyR",
+  run = function(ctx) return "request waits: " .. tostring(ctx.state.requestBusy) end,
+  children = {},
 })
 
 Registry.define({
