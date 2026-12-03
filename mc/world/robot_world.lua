@@ -1030,6 +1030,7 @@ end
 -- at every pure alveary, refused at each, and the bank fill never ran)
 local function entryStack(ctx, e)
   if not e then return nil end
+  if e.stack then return e.stack end
   local st
   if e.pos == "cargo" or e.pos == nil then
     st = ctx.world.ic.getStackInInternalSlot(e.slot)
@@ -2984,7 +2985,7 @@ function M._spreadJob(ctx, X)
   local class, s = M._spreadStatus(ctx, X)
   local traits = pbTraits(ctx)
   if class == "build" or class == "upgrade" or class == "imprint" then
-    local recs = untaken(ctx, beeRecords(ctx, traits))
+    local recs = untaken(ctx, usableList(ctx, beeRecords(ctx, traits)))
     -- the X TRAITMAX BREED: a fertility-1 X for every class, and EVERY X's
     -- imprint stage (user, 2026-11-30: implement the sim's winner --
     -- tools/traitmax_sim.lua models this combined breed, not the older
@@ -2999,7 +3000,7 @@ function M._spreadJob(ctx, X)
   -- (spare princess -> parent A -> A x B -> fix the X carriers)
   if class == "seed" and (ctx.state.bfsSpecies or {})[X] then class = "rebank" end
   if class ~= "build" and class ~= "upgrade" and class ~= "rebank" then return nil, class, s end
-  local recs = untaken(ctx, beeRecords(ctx, traits))
+  local recs = untaken(ctx, usableList(ctx, beeRecords(ctx, traits)))
   local isPerfect = function(g) return w_isPerfect(ctx, traits, g) end
   local _, _, isLine = lineOf(ctx, recs, traits)
   local TX, keysX, isLineX = speciesLine(ctx, recs, traits, X)

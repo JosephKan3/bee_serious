@@ -188,7 +188,7 @@ local nav = {
 
 -- perfectBankDrones = 8 keeps the older scenarios' small stacks meaningful;
 -- the user's real policy (64, the default) has its own checks at the end
-local config = { honeySlot = 1, genebank = { minPrincesses = 1, minDrones = 8, perfectBankDrones = 8 },
+local config = { honeySlot = 1, stage = "full", genebank = { minPrincesses = 1, minDrones = 8, perfectBankDrones = 8 },
                  workingSlots = {}, sites = { SITE } }
 for s = 1, 16 do config.workingSlots[#config.workingSlots + 1] = s end
 
@@ -1149,6 +1149,29 @@ chest[20].size = 9
 world, ctx = newRun()
 check("one-stack bank: an identical stack of 9 (>= minD 8) is a full pure bank",
   world._spreadStatus(ctx, "Common") ~= "build")
+
+-- A spread job must select only princesses this alveary can breed.
+resetPen()
+for slot in pairs(chest) do chest[slot] = nil end
+chest[7] = bee("princess", "Rocky", "Rocky", 1, BAD, BAD)
+chest[8] = bee("princess", "Forest", "Forest", 1, BAD, BAD)
+chest[9] = bee("drone", "Forest", "Forest", 2, BAD, BAD)
+world, ctx = newRun()
+world.envRefuse = function(sp) return sp == "Rocky" and "needs Normal/Normal" or nil end
+local oldSpreadStatus, oldTraitmaxJob = RW._spreadStatus, RW._xTraitmaxJob
+local spreadRecords
+RW._spreadStatus = function() return "imprint", {} end
+RW._xTraitmaxJob = function(_, _, recs) spreadRecords = recs; return { type = "blocked" } end
+local spreadOk, spreadErr = pcall(RW._spreadJob, ctx, "Forest")
+RW._spreadStatus, RW._xTraitmaxJob = oldSpreadStatus, oldTraitmaxJob
+local sawRocky, sawForest, sawDrone = false, false, false
+for _, r in ipairs(spreadRecords or {}) do
+  if r.role == "princess" and r.species == "Rocky" then sawRocky = true end
+  if r.role == "princess" and r.species == "Forest" then sawForest = true end
+  if r.role == "drone" and r.species == "Forest" then sawDrone = true end
+end
+check("spread filters climate-incompatible princesses but keeps compatible parents",
+  spreadOk and not sawRocky and sawForest and sawDrone, tostring(spreadErr))
 
 -- KEEP-ASIDE (user: "we still would need to keep aside important alleles
 -- like shortest lifespan"): past the keep, the best carrier of a good allele
