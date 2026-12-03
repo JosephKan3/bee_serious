@@ -99,6 +99,7 @@ end
 local LOST = false
 
 local function main()
+  local Stage = require("mc.stage")
   local writeBankReport -- set in cycle mode (bank_report.txt)
   local mode = args[1] or "probe"
   local rounds = tonumber(args[2] or "") or 1
@@ -285,7 +286,6 @@ local function main()
     end
     -- Stage 1 is the apiary-only Imperial climb; Stage 2 alveary sites default
     -- to the full climb/spread policy unless the user explicitly overrides it.
-    local Stage = require("mc.stage")
     print(Stage.apply(config, stage2 ~= nil))
     local t, terr = L.loadTemplates(config)
     print("templates: " .. (t and "loaded" or ("MISSING " .. tostring(terr))))
