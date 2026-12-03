@@ -108,6 +108,33 @@ function M.canSupplyDrone(state, sp)
   return M.droneSurplus(state, sp) or M.hasCarrierDrone(state, sp)
 end
 
+-- FOUNDATION FIRST (user 2026-12-02: "the current bees used as the
+-- foundation [need] a reliable bank, otherwise it has no foundation to
+-- climb from"): a mutation only runs once BOTH parent species hold their
+-- bank, >= minPrincesses pure princesses and >= minDrones pure drones (1/16).
+-- Until then the parents' own bank jobs (base phase grow / convert, the
+-- step tiers) and the spare-capacity bank fill run instead. A fertility-1
+-- parent (state.fert1, e.g. Rocky) can't grow its drones by grows, so one
+-- pure drone is its bank here.
+function M.foundationBanked(state, sp)
+  local h = M.bankOf(state.banks or {}, sp)
+  local minP, minD = state.minPrincesses or 1, state.minDrones or 8
+  if (state.fert1 or {})[sp] then minD = 1 end
+  return h.purePrincesses >= minP and h.pureDrones >= minD
+end
+
+-- A x B -> X, spending a PURE parent only when that species has a surplus
+-- (user 2026-12-02, Kenny: "Why wasn't wintry banked first?"). canSupply*
+-- also says yes for a CARRIER; the parent spec then looked for the pure key
+-- first, so the White mutation loaded Wintry's ONLY pure princess (still in
+-- cargo, not yet in the bank chest) while a Wintry carrier sat unused, and
+-- the Wintry bank was gone. carrierOnly = the reserve is never spent.
+function M.mutateJob(state, A, B, X)
+  return { type = "mutate", princess = A, drone = B, result = X,
+           princessCarrierOnly = not M.princessSurplus(state, A) or nil,
+           droneCarrierOnly = not M.droneSurplus(state, B) or nil }
+end
+
 -- c2's predicate: target already has a pure princess.
 function M.reachedTarget(state)
   return M.bankOf(state.banks or {}, state.target).purePrincesses >= 1
@@ -160,13 +187,20 @@ function M.buildPrincessJob(state, X, A, B)
   end
   if h.purePrincesses < 1 and haveV and haveW then return { type = "fix", species = X } end
   if haveW and not haveV and M.princessSurplus(state, A) then
-    return { type = "seedPrincess", species = X, princess = A }
+    -- a PURE X drone (surplus) makes every daughter carry X; with X's drones
+    -- exactly at reserve, grow X first (see replenishJob, Molly's White)
+    if not M.droneSurplus(state, X) and h.purePrincesses >= 1 and h.pureDrones >= 1
+        and not (state.fert1 or {})[X] then
+      return { type = "grow", species = X, seedDrone = true }
+    end
+    return { type = "seedPrincess", species = X, princess = A, pureDrone = M.droneSurplus(state, X) or nil }
   end
   if haveV and not haveW and M.droneSurplus(state, B) then
     return { type = "seedDrone", species = X, drone = B }
   end
-  if not haveV and not haveW and M.canSupplyPrincess(state, A) and M.canSupplyDrone(state, B) then
-    return { type = "mutate", princess = A, drone = B, result = X }
+  if not haveV and not haveW and M.canSupplyPrincess(state, A) and M.canSupplyDrone(state, B)
+      and M.foundationBanked(state, A) and M.foundationBanked(state, B) then
+    return M.mutateJob(state, A, B, X)
   end
   -- (no free-hybrid rung here: a princess need is replenishJob rung 3's,
   -- which serves the species with NO princess first)
@@ -212,8 +246,9 @@ function M.buildDroneJob(state, X, A, B)
   if haveW and not haveV and M.princessSurplus(state, A) then
     return { type = "seedPrincess", species = X, princess = A }
   end
-  if not haveV and not haveW and M.canSupplyPrincess(state, A) and M.canSupplyDrone(state, B) then
-    return { type = "mutate", princess = A, drone = B, result = X }
+  if not haveV and not haveW and M.canSupplyPrincess(state, A) and M.canSupplyDrone(state, B)
+      and M.foundationBanked(state, A) and M.foundationBanked(state, B) then
+    return M.mutateJob(state, A, B, X)
   end
   if haveW and not haveV then return carrierSeedJob(state, X) end
   return nil
@@ -305,6 +340,16 @@ function M.replenishJob(state)
       -- carries b (a hybrid W:b drone passes b only half the time)
       if b ~= donor and not M.isBusy(state, b) and not M.princessSurplus(state, b) and not M.hasCarrierPrincess(state, b)
           and (M.droneSurplus(state, b) or M.hasCarrierDrone(state, b)) then
+        -- GROW THE SURPLUS DRONE FIRST (2026-12-02, Molly: 5 rounds of
+        -- Meadows x a White/Meadows carrier drone gave 4 plain Meadows
+        -- princesses; White sat at exactly 16 pure drones, all reserve):
+        -- b's own pure princess x a pure b drone returns her plus pure
+        -- drones, and the next seed then takes a PURE drone (always carries b)
+        local hb = M.bankOf(state.banks or {}, b)
+        if not M.droneSurplus(state, b) and hb.purePrincesses >= 1 and hb.pureDrones >= 1
+            and not (state.fert1 or {})[b] then
+          return { type = "grow", species = b, seedDrone = true }
+        end
         return { type = "seedPrincess", species = b, princess = donor, pureDrone = M.droneSurplus(state, b) }
       end
     end

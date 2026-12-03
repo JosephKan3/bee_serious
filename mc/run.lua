@@ -104,6 +104,16 @@ local function main()
   local rounds = tonumber(args[2] or "") or 1
   print(string.format("===== mc/run %s %s started %s =====", mode,
     mode == "cycle" and rounds or "", tostring(os.time())))
+  -- MEMORY (user 2026-12-02, allowBytecode=true): our modules keep only
+  -- their stripped copy (no line numbers / local names, ~28% less code
+  -- memory). Before any require; nothing changes where bytecode is refused
+  do
+    local okS, SL = pcall(require, "mc.stripload")
+    if okS then
+      local on, why = SL.install()
+      print("[mem] stripped modules: " .. (on and "on" or "off") .. " (" .. tostring(why) .. ")")
+    end
+  end
   local component = require("component")
   local serialization = require("serialization")
   local robotLib = require("robot")
@@ -125,6 +135,16 @@ local function main()
   end
   local RobotWorld = require("mc.world.robot_world")
 
+  -- STAGE 2 (an alveary pen, mc/setup2's sites file): an obstacle-aware Nav
+  -- that reaches each alveary from its side (mc/stage2/runtime)
+  -- OpenOS keeps package.loaded between programs (agentd): a re-deployed
+  -- stage 2 module must load fresh (the nav instance with it)
+  for k in pairs(package.loaded) do
+    if k:match("^mc%.stage2%.") then package.loaded[k] = nil end
+  end
+  local Stage2 = require("mc.stage2.runtime")
+  local stage2 = Stage2.peek()
+  if stage2 then Stage2.installNav(stage2) end
   local L = require("bee_keeper_manager")
   local Nav = require("bee_keeper_nav")
   local config = require("bee_keeper_manager_config")
@@ -135,7 +155,15 @@ local function main()
     "no bee_keeper_sites.dat -- run the legacy setup scan once first")
   local saved = serialization.unserialize(f:read("*a"))
   f:close()
-  config.sites = L.loadSites(saved.sites, config.siteOverrides)
+  config.sites = L.loadSites(stage2 and Stage2.sites(saved) or saved.sites, config.siteOverrides)
+  if stage2 then
+    print(Stage2.configure(saved, config))
+    -- the slot cache must wrap the REAL proxies before the remap captures
+    -- their methods (else the remapped sucks/drops bypass its invalidation)
+    require("mc.world.slot_cache").install(config.slotCache ~= false)
+    -- the breeding code reaches housings "below"; at an alveary that is ahead
+    require("mc.stage2.side_remap").install(component, robotLib, Nav)
+  end
   config.storagePositions = config.storagePositions or saved.storagePositions
   config.bankStoragePositions = config.bankStoragePositions or saved.bankStoragePositions
   -- config.bankStore = N: the Nth saved storage chest is the BANK CHEST
@@ -255,6 +283,9 @@ local function main()
       print("climb list: " .. (okL and (config.climbList .. " (" .. #list.steps .. " steps, "
         .. #list.targets .. " targets)") or ("MISSING " .. tostring(list))))
     end
+    -- the breeding stage (mc/stage.lua): stage 1 cuts the climb list down to
+    -- the stage targets' trees (Imperial) and turns the dislocator off
+    print(require("mc.stage").apply(config))
     local t, terr = L.loadTemplates(config)
     print("templates: " .. (t and "loaded" or ("MISSING " .. tostring(terr))))
     -- traitmax settings (config.traitmax): GT speed templates, the speed
@@ -295,7 +326,9 @@ local function main()
   -- only at the apiary on the dislocator's cell, with the block swapped in
   -- right before the load.
   local foundation
-  if mode == "cycle" and require("filesystem").exists("/home/foundation/dislocate_config.lua")
+  -- STAGE 1 (mc/stage.lua) never uses it: foundation mutations are past it
+  if mode == "cycle" and require("mc.stage").useFoundation(config)
+      and require("filesystem").exists("/home/foundation/dislocate_config.lua")
       and component.isAvailable("geolyzer") then
     local D = require("foundation.dislocator")
     local dcfg = D.config()
@@ -311,6 +344,24 @@ local function main()
     }
     print(string.format("foundation: dislocator %s, apiary site (%d,%d), now %s", table.concat(dcfg.dislocator, " "),
       foundation.site.x, foundation.site.z, tostring(D.current() or "unknown")))
+  end
+  -- an ALVEARY pen (stage 2 sites file): every specialty alveary with a
+  -- dislocator rig is a foundation site (mc/stage2/foundation2; user
+  -- 2026-12-02 "Is transvector dislocation working?" -> "build it")
+  if mode == "cycle" and not foundation and stage2 and component.isAvailable("geolyzer") then
+    local F2 = require("mc.stage2.foundation2")
+    local f2 = F2.new(saved, { nav = Nav, robot = robotLib, geo = component.geolyzer,
+      sides = require("sides"), ic = component.inventory_controller })
+    local ids = {}
+    for id in pairs(f2.rigs) do ids[#ids + 1] = id end
+    table.sort(ids)
+    if #ids > 0 then
+      foundation = f2.forWorld()
+      local st = f2.load()
+      local parts = {}
+      for _, id in ipairs(ids) do parts[#parts + 1] = "alv" .. id .. "=" .. tostring(st.under[id] or "filler") end
+      print("foundation: alveary dislocator rigs " .. table.concat(parts, ", "))
+    end
   end
 
   local world = RobotWorld.new({
@@ -374,25 +425,97 @@ local function main()
                         "donorsBanked", "pb", "pbGrowSpecies", "pbPrincess", "pbBlocked", "s1",
                         "currentSpreadTarget", "combinePool", "combinePoolFull", "combineOpts",
                         "workingTrait", "workingIndex", "combineStage", "imprintPrincess",
-                        "imprintDrone", "imprintSeedX", "spreadIdle" }
+                        "imprintDrone", "imprintSeedX", "spreadIdle", "fetchRefusal" }
     local function clearSiteState()
       for _, k in ipairs(SITE_KEYS) do ctx.state[k] = nil end
+    end
+    -- TIME WASTERS (user 2026-12-02, Kenny: "visiting a bunch of alvearies it
+    -- knows has nothing, and lingering at them doing nothing"):
+    --  * a housing whose queen is working: harvest, then on to the next one
+    --    (no census / climb plan / parent fetch for a load that can't happen)
+    --  * a housing left EMPTY last time, with nothing changed since (same
+    --    cargo contents = same bees anywhere: storage only changes through
+    --    the cargo), is not even flown to; every IDLE_RECHECK rounds anyway
+    local IDLE_RECHECK = config.idleRecheckRounds or 10
+    ctx.state.idleSites = ctx.state.idleSites or {}
+    local curRound = 0
+    local function siteKey(site) return site.name or (site.x .. ":" .. site.z) end
+    local function stamp()
+      RobotWorld.readCargo(ctx) -- slot cache: free unless something moved
+      return ctx.state.cargoGen or 0
     end
     local function descend(site)
       ctx.state.currentSite = site
       clearSiteState()
+      local key = siteKey(site)
+      local idle = ctx.state.idleSites[key]
+      if idle and idle.gen == stamp() and curRound - idle.round < IDLE_RECHECK then
+        print(string.format("[skip] %s: empty, nothing changed since round %d", key, idle.round))
+        return
+      end
+      ctx.state.idleSites[key] = nil
+      ctx.state.loadedHere = nil
       local an = world.analyzePending(ctx)
       if an then print("[analyze] " .. an) end
-      local n, name = 0, "Req"
-      while name and n < 40 do
-        local r = Engine.step(ctx, name)
-        n = n + 1
-        -- Enq1 is the act of this descent (load, or an honest refusal);
-        -- Chk1/Bank only matter once a donor is banked, which T7 already
-        -- accounts for on the next round
-        if r.node == "Enq1" or r.node == "Enq2" or r.node == "Enq3" or r.node == "EnqR" or r.node == "Cross2" then break end
-        name = r.next
+      -- NO EXPECTED OUTPUT, NO FLIGHT (user 2026-12-02: "shouldn't visit
+      -- unless there is an expected output"): a housing found empty with
+      -- nothing loaded since has nothing to harvest. Plan for it from here;
+      -- only an actual load flies there (enqueue navigates itself).
+      local known = RobotWorld.knownEmpty(ctx, site)
+      if known then
+        print(string.format("[visit] %s: empty since round %s, not flown to", key, tostring(known.round)))
+        ctx.state.visitedSite = key
+      else
+        -- visit first (harvest + analyze), then look at the queen slot
+        ctx.state.visitedSite = nil
+        Visit.runToRest(ctx, "ex")
+        ctx.state.visitedSite = key
+        -- the queen slot as seen on this visit (envcheck's stuck-queen check
+        -- reads it at the round end instead of flying round every housing)
+        ctx.state.seenQueen = ctx.state.seenQueen or {}
+        do
+          local okQ, q = pcall(world.ic.getStackInSlot, world.sides.down, 1)
+          -- her tolerance alleles too: the stuck-queen check judges a hybrid
+          -- by her own genes (Kenny 2026-12-02: a Normal-only hybrid queen in
+          -- the Warm/Damp alveary passed on her species template)
+          if okQ then
+            local a = q and type(q.individual) == "table" and q.individual.active
+            ctx.state.seenQueen[key] = q and { label = q.label, individual = type(a) == "table" and {
+              isAnalyzed = q.individual.isAnalyzed,
+              active = { temperatureTolerance = a.temperatureTolerance, humidityTolerance = a.humidityTolerance } }
+              or nil } or false
+          end
+        end
+        local busy = world.apiaryBusy and world.apiaryBusy(ctx)
+        if busy then
+          print("[visit] " .. tostring(busy))
+          ctx.state.visitedSite = nil
+          return
+        end
       end
+      -- a job whose princess this housing's climate refuses (known before
+      -- any trip) puts its step off here for the round: plan again, so the
+      -- next step / lookahead / bank stack gets the housing instead of idling
+      local replans = 0
+      repeat
+        ctx.state.replanHere = nil
+        local n, name = 0, "Req"
+        while name and n < 40 do
+          local r = Engine.step(ctx, name)
+          n = n + 1
+          -- Enq1 is the act of this descent (load, or an honest refusal);
+          -- Chk1/Bank only matter once a donor is banked, which T7 already
+          -- accounts for on the next round
+          if r.node == "Enq1" or r.node == "Enq2" or r.node == "Enq3" or r.node == "EnqR" or r.node == "Cross2" then break end
+          name = r.next
+        end
+        local again = ctx.state.replanHere and replans < 12
+        if again then
+          replans = replans + 1
+          print(string.format("[replan] %s: %s, planning again", key, tostring(ctx.state.fetchRefusal or "climate")))
+          clearSiteState()
+        end
+      until not again
       -- [s1-diag]: when the scheduler concedes, dump exactly what it saw
       -- (plan steps + P/D/V/W per species in them), like legacy's sched-diag
       local job, s1 = ctx.state.currentJob, ctx.state.s1
@@ -413,6 +536,14 @@ local function main()
         print(string.format("[s1-diag] %s target=%s steps={%s} census: %s pendingGrow={%s}",
           tostring(site.name), tostring(s1.target), table.concat(steps, ", "),
           table.concat(parts, " "), table.concat(pend, ",")))
+      end
+      ctx.state.visitedSite = nil
+      -- nothing went in (no claim = no load this descent): remember it idle
+      -- until the cargo changes, and EMPTY (no flight) until a load. No
+      -- apiaryBusy here: it flew back from storage just to look.
+      if ctx.state.loadedHere ~= key and not (ctx.state.siteJobs and ctx.state.siteJobs[key]) then
+        ctx.state.idleSites[key] = { gen = stamp(), round = curRound }
+        RobotWorld.markEmpty(ctx, site, curRound)
       end
       -- free the per-visit state now (the S2 pool alone is ~190 genome
       -- tables; kept alive until the next visit it ran the round-end purge
@@ -449,8 +580,10 @@ local function main()
     end
     for round = 1, rounds do
       Out.say("== round %d/%d", round, rounds)
+      curRound = round
       ctx.state.failedThisRound = nil
       ctx.state.princessTakenThisRound = nil
+      ctx.state.siteSkip = nil
       for _, site in ipairs(Nav.orderByProximity(config.sites)) do
         print(string.format("-- %s (%d,%d) mode=%s", tostring(site.name), site.x, site.z,
           tostring(site.mode)))
@@ -572,6 +705,8 @@ if not ok then
     end
   end
 end
+-- stage 2's down->front wrappers are globals: never leave them installed
+pcall(function() require("mc.stage2.side_remap").restore(require("component"), require("robot")) end)
 if logFile then logFile:close() end
 -- OC globals outlive the program: give the shell its own print back
 _G.print = realPrint

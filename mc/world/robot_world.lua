@@ -36,6 +36,7 @@
 local M = {}
 local SC = require("mc.world.storage_cache")
 local PBC = require("core.nodes.pb_core")
+local Stage = require("mc.stage")
 -- every mc/run start: drop any os.sleep wrapper an older build left behind
 -- (it pinned a whole previous run in memory; see timing.resetSleep)
 pcall(function() require("mc.world.timing").resetSleep() end)
@@ -84,6 +85,16 @@ local function isHoney(stack)
   local n = (stack.name or ""):lower()
   return n:find("honey") ~= nil
 end
+-- honey the robot can feed itself with (drops, honeydew), never a comb:
+-- harvested honey is HELD, not ejected (user 2026-12-02, Molly)
+local function isHoneyFood(stack)
+  if not stack then return false end
+  local s = ((stack.name or "") .. " " .. (stack.label or "")):lower()
+  if s:find("comb", 1, true) then return false end
+  return s:find("honeydew", 1, true) ~= nil or s:find("honeydrop", 1, true) ~= nil
+    or s:find("honey drop", 1, true) ~= nil
+end
+M._isHoneyFood = isHoneyFood
 
 -- Re-reads the robot's whole inventory, one inventory_controller call per
 -- slot (no batch read exists on this hardware). Mirrors the shape the
@@ -352,7 +363,7 @@ M._harvestFully = harvestFully
 function M.visitAllApiaries(ctx)
   bump(ctx, "visitAllApiaries")
   local w = ctx.world
-  local total = 0
+  local total, empty = 0, 0
   ctx.state.apiaries = ctx.state.apiaries or {}
   for _, site in ipairs(w.config.sites) do
     local n = harvestFully(w, site)
@@ -362,9 +373,16 @@ function M.visitAllApiaries(ctx)
     if n > 0 and ctx.state.pendingPerfectQueens then ctx.state.pendingPerfectQueens[key] = nil end
     if n > 0 and ctx.state.siteJobs then ctx.state.siteJobs[key] = nil end
     ctx.state.apiaries[site.name or (site.x .. ":" .. site.z)] = { harvested = n }
+    -- the robot is above it now: no queen and no pair loaded = no output
+    -- expected, so round 1 doesn't fly straight back to it
+    local okG, guard = pcall(w.legacy.apiaryLoadGuard, w.sides.down, site)
+    if okG and guard == nil and not (ctx.state.siteJobs and ctx.state.siteJobs[key]) then
+      M.markEmpty(ctx, site, 0)
+      empty = empty + 1
+    end
   end
   readCargo(ctx)
-  return "apiaries_visited:" .. #w.config.sites .. "_harvested:" .. total
+  return "apiaries_visited:" .. #w.config.sites .. "_harvested:" .. total .. "_empty:" .. empty
 end
 
 function M.getNavPosition(ctx)
@@ -468,8 +486,18 @@ local function isBeeStack(stack)
   return n:find("drone", 1, true) or n:find("princess", 1, true) or n:find("queen", 1, true)
     or n:find("larva", 1, true)
 end
+-- tools the robot keeps in cargo: never products (user 2026-12-02: a
+-- transvector binder put into Kenny / Molly for the alveary dislocators)
+local KEEP = { "[Bb]inder", "[Tt]ransvector" }
+local function isKeptTool(stack)
+  local s = tostring(stack.name or "") .. "|" .. tostring(stack.label or "")
+  for _, pat in ipairs(KEEP) do if s:find(pat) then return true end end
+  return false
+end
+M._isKeptTool = isKeptTool
 local function isProduct(stack)
-  return stack ~= nil and stack.name ~= nil and not isBeeStack(stack)
+  return stack ~= nil and stack.name ~= nil and not isBeeStack(stack) and not isKeptTool(stack)
+    and not isHoneyFood(stack)
 end
 M._isProduct = isProduct
 
@@ -494,10 +522,10 @@ end
 M._productPositions = productPositions
 
 -- drop the cargo slots into the product dump(s); returns what is left over
-local function toProducts(ctx, slots)
+local function toProducts(ctx, slots, positions)
   local w = ctx.world
   local left, moved = slots, 0
-  for _, pos in ipairs(productPositions(w) or {}) do
+  for _, pos in ipairs(positions or productPositions(w) or {}) do
     if #left == 0 then break end
     if not w.nav.gotoXZ(pos.x, pos.z) then
       print(string.format("[products] nav failed to the product dump at %d,%d", pos.x, pos.z))
@@ -534,11 +562,12 @@ function M.trashCombs(ctx, force)
   local w = ctx.world
   if not w.config.trashCombs then return "products: kept (config.trashCombs off)" end
   readCargo(ctx)
+  local honeyNote = M.keepHoney(ctx, force)
   local slots = {}
   for slot, st in pairs(ctx.state.cargo or {}) do
     if slot ~= w.config.honeySlot and isProduct(st) then slots[#slots + 1] = slot end
   end
-  if #slots == 0 then return "products: none" end
+  if #slots == 0 then return "products: none" .. honeyNote end
   -- BATCHED (2026-12-01 timing: a ~6 s trip every round for 1-2 items): the
   -- end-of-round call waits for config.productEjectStacks product stacks,
   -- unless cargo is short of room; under cargo pressure it always goes
@@ -559,6 +588,48 @@ function M.trashCombs(ctx, force)
   return msg .. string.format("; trashed %d stack(s), %d item(s)", stacks, items)
 end
 M._toTrash = toTrash
+
+-- Harvested honey drops / honeydew: top up the honey slot, and the rest goes
+-- into the honey chest (config.honeyStoragePos) once cargo needs the room or
+-- on a forced (end-of-round) eject. Never into products or the trash.
+function M.keepHoney(ctx, force)
+  local w = ctx.world
+  local hs = w.config.honeySlot
+  local slots = {}
+  for slot, st in pairs(ctx.state.cargo or {}) do
+    if slot ~= hs and isHoneyFood(st) then slots[#slots + 1] = slot end
+  end
+  if #slots == 0 then return "" end
+  table.sort(slots)
+  local topped = 0
+  if hs then
+    for _, slot in ipairs(slots) do
+      local before = w.ic.getStackInInternalSlot(slot)
+      w.robotLib.select(slot)
+      w.robotLib.transferTo(hs)
+      local after = w.ic.getStackInInternalSlot(slot)
+      topped = topped + ((before and before.size) or 0) - ((after and after.size) or 0)
+    end
+    w.robotLib.select(1)
+    readCargo(ctx)
+  end
+  local rest = {}
+  for slot, st in pairs(ctx.state.cargo or {}) do
+    if slot ~= hs and isHoneyFood(st) then rest[#rest + 1] = slot end
+  end
+  local stored = 0
+  local used = 0
+  for _ in pairs(ctx.state.cargo or {}) do used = used + 1 end
+  local free = (ctx.state.cargoSize or 0) - used
+  if #rest > 0 and w.config.honeyStoragePos and (force or free < 4) then
+    table.sort(rest)
+    local _, moved = toProducts(ctx, rest, { w.config.honeyStoragePos })
+    stored = moved
+    readCargo(ctx)
+  end
+  if topped == 0 and stored == 0 then return "" end
+  return string.format("; honey kept: %d into the honey slot, %d into the honey chest", topped, stored)
+end
 
 function M.depositToStorage(ctx)
   bump(ctx, "depositToStorage")
@@ -878,8 +949,42 @@ end
 function M.apiaryBusy(ctx)
   local w, site = ctx.world, ctx.state.currentSite
   if not site then return "no_site" end
+  if M.knownEmpty(ctx, site) then return nil end -- nothing loaded since: no flight
   if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
   return w.legacy.apiaryLoadGuard(w.sides.down, site)
+end
+
+-- PARALLEL BANK GROWS (user 2026-12-02, Molly's fresh start: "I want to see
+-- the well-structured banking (1/16)"): a species another housing is GROWING
+-- stays open here while its bank is still short of genebank.minDrones and a
+-- spare pure princess + a pure drone are free (the census counts a growing
+-- queen as a pending princess, so free = census - housings growing it).
+-- Every other claim (mutations, converts, the climb's steps) stays one
+-- housing per species. Each grow spends only its own princess (she returns).
+function M._growingCount(ctx, sp)
+  local n = 0
+  for _, g in pairs(ctx.state.pendingGrowQueens or {}) do if g == sp then n = n + 1 end end
+  return n
+end
+-- drones the bank will hold once the running grows come back
+-- (genebank.growYield per grow, default 2: a fertility-2 queen nets 1-2)
+function M._projectedDrones(ctx, sp, rec)
+  local gb = (ctx.world and ctx.world.config.genebank) or {}
+  return (rec and rec.pureDrones or 0) + M._growingCount(ctx, sp) * (gb.growYield or 2)
+end
+
+function M._parallelGrowOK(ctx, j)
+  if not (j and (j.type == "grow" or j.type == "bankStack") and j.species) then return false end
+  local cen = ctx.state.census
+  local rec = cen and cen.summary and cen.summary[j.species]
+  if not rec then return false end
+  local minD = ((ctx.world and ctx.world.config.genebank) or {}).minDrones or 8
+  if (rec.pureDrones or 0) < 1 then return false end
+  local growing = M._growingCount(ctx, j.species)
+  -- the grows already running count toward the bank: never more housings
+  -- than the reserve still needs (Molly overbuilt Forest to 32 of 16)
+  if M._projectedDrones(ctx, j.species, rec) >= minD then return false end
+  return (rec.purePrincesses or 0) - growing >= 1
 end
 
 -- APIARY CLAIMS (user, 2026-11-30): the species (or "@perfect", the
@@ -889,7 +994,7 @@ function M._busyElsewhere(ctx)
   local here = M._siteKey(ctx.state.currentSite)
   local busy = {}
   for key, j in pairs(ctx.state.siteJobs or {}) do
-    if key ~= here and j.species then busy[j.species] = true end
+    if key ~= here and j.species and not M._parallelGrowOK(ctx, j) then busy[j.species] = true end
   end
   -- a target whose load failed this round (fetch / cargo / swap) is taken
   -- for the rest of the round too: in-game (Timmy, rounds 53-62) three
@@ -900,7 +1005,72 @@ function M._busyElsewhere(ctx)
   -- by hand from the pair in the output chest (in-game, Martin's apiaries
   -- retried "grow Sinister" every round with no princess to grow from)
   for sp in pairs(ctx.state.envBlocked or {}) do busy[sp] = true end
+  -- an alveary pen: species this housing's climate refused (envRefused)
+  for sp in pairs((ctx.state.siteRefused or {})[here or ""] or {}) do busy[sp] = true end
+  -- steps whose job needed a princess this housing's climate refuses, this
+  -- round (fetchJobParents: refused BEFORE any trip; mc/run re-plans).
+  -- Judged by the job's PRINCESS, not the result species (user 2026-12-02,
+  -- Molly idle 10+ rounds, all 9 alvearies empty: "mutate White" needs a
+  -- Wintry princess, refused at the 5 pure ones, and White was ruled out
+  -- at the cold one because WHITE can't live there -- but the queen is the
+  -- Wintry princess, so the cold alveary is where that mutation works)
+  for sp in pairs((ctx.state.siteSkip or {})[here or ""] or {}) do busy[sp] = true end
   return busy
+end
+
+-- the species a princess key names ("P:Forest" -> Forest), nil for carriers
+local function princessSpecies(spec)
+  return spec and spec.pSpecies or (spec and tostring(spec.pKey or ""):match("^P:(.+)$"))
+end
+
+-- the ACTIVE species of the princess a census index entry points at (her
+-- label "X Princess"): a carrier key ("V:Cultivated") can point at a Frigid
+-- princess carrying Cultivated, and SHE is what the housing's climate judges
+-- (Kenny, 2026-12-02: "fix Cultivated" picked a Frigid/Cultivated princess
+-- at every pure alveary, refused at each, and the bank fill never ran)
+local function entryStack(ctx, e)
+  if not e then return nil end
+  local st
+  if e.pos == "cargo" or e.pos == nil then
+    st = ctx.world.ic.getStackInInternalSlot(e.slot)
+  else
+    local s = storage(ctx)
+    local store = s and s.stores[e.pos]
+    st = store and store.slots[e.slot] or nil
+  end
+  return st
+end
+
+local function entrySpecies(ctx, e)
+  local st = entryStack(ctx, e)
+  return st and tostring(st.label or ""):match("^(.-) Princess$") or nil
+end
+
+-- may this entry's princess work in the current housing's climate?
+local function climateOk(ctx, e)
+  local w, site = ctx.world, ctx.state.currentSite
+  if not (w.envRefuse and site) then return true end
+  local st = entryStack(ctx, e)
+  local sp = st and tostring(st.label or ""):match("^(.-) Princess$")
+  if not sp then return true end
+  -- her own genome's tolerance, not just her species' template
+  return w.envRefuse(sp, site, st) == nil
+end
+M._climateOk = climateOk
+
+local function usableList(ctx, list)
+  local out = {}
+  for _, e in ipairs(list or {}) do if climateOk(ctx, e) then out[#out + 1] = e end end
+  return out
+end
+
+-- a princess for this key the current housing can take, in cargo or storage
+function M._princessUsable(ctx, cen, key)
+  if not key then return false end
+  for _, idx in ipairs({ cen.cargoKeys or {}, cen.storageKeys or {} }) do
+    for _, e in ipairs(idx[key] or {}) do if climateOk(ctx, e) then return true end end
+  end
+  return false
 end
 
 -- SPREAD PRINCESS RESERVATION (2026-11-30, user: "the spread fully uses
@@ -936,18 +1106,78 @@ local function envRefused(ctx, slot)
   if not (w.envRefuse and slot) then return nil end
   local st = w.ic.getStackInInternalSlot(slot)
   local sp = st and tostring(st.label or ""):match("^(.-) Princess$")
-  local why = sp and w.envRefuse(sp)
+  local site = ctx.state.currentSite
+  local why, siteOnly = nil, false
+  if sp then why, siteOnly = w.envRefuse(sp, site, st) end
   if not why then return nil end
-  ctx.state.failedThisRound = ctx.state.failedThisRound or {}
-  ctx.state.failedThisRound[sp] = true
+  if siteOnly and site then
+    -- an alveary pen: only THIS housing's climate is wrong for her; it skips
+    -- the species for the run, the others still breed it (stage 2)
+    local k = M._siteKey(site)
+    ctx.state.siteRefused = ctx.state.siteRefused or {}
+    ctx.state.siteRefused[k] = ctx.state.siteRefused[k] or {}
+    ctx.state.siteRefused[k][sp] = true
+  else
+    ctx.state.failedThisRound = ctx.state.failedThisRound or {}
+    ctx.state.failedThisRound[sp] = true
+  end
   return "env_refused:" .. sp .. " (" .. tostring(why) .. ")"
 end
 M._envRefused = envRefused
 
+-- EXPECTED OUTPUT (user 2026-12-02: "cache which alvearies have content in
+-- them and shouldn't visit unless there is an expected output"): a housing
+-- left with nothing loaded is EMPTY until the robot itself loads it. Kept
+-- for the run only: a restart visits every housing once (bees added by
+-- hand need a restart, as before).
+function M.markEmpty(ctx, site, round)
+  ctx.state.emptySites = ctx.state.emptySites or {}
+  ctx.state.emptySites[M._siteKey(site)] = { round = round }
+end
+
+-- the empty record, or nil when this housing may hold output (unknown,
+-- loaded, or claimed by a job whose offspring is still due)
+function M.knownEmpty(ctx, site)
+  local key = M._siteKey(site)
+  local e = key and ctx.state.emptySites and ctx.state.emptySites[key]
+  if not e then return nil end
+  if ctx.state.siteJobs and ctx.state.siteJobs[key] then return nil end
+  return e
+end
+
 local function claimSite(ctx, site, jobType, species)
-  if not (site and species) then return end
+  if not site then return end
+  -- something went in: output is expected here again
+  if ctx.state.emptySites then ctx.state.emptySites[M._siteKey(site)] = nil end
+  ctx.state.loadedHere = M._siteKey(site)
+  if not species then return end
   ctx.state.siteJobs = ctx.state.siteJobs or {}
   ctx.state.siteJobs[M._siteKey(site)] = { type = jobType, species = species }
+end
+M._claimSite = claimSite
+
+-- CARRIERS THIS HOUSING TAKES (Kenny stall, 2026-12-02): a carrier
+-- princess (V:X) is judged by her OWN active species, so Frigid/Forest
+-- counts as a Forest carrier but only works in a cold housing. The
+-- scheduler counted her at every pure alveary: "mutate Blue (p=V:Forest)"
+-- / "convert Forest", the fetch refused her (climateOk), every round, and
+-- nothing loaded. The scheduler now sees only the carriers it can load
+-- here: the same climate check the fetch and the load use.
+function M._convertibleHere(ctx, cen)
+  local w, site = ctx.world, ctx.state.currentSite
+  local conv = cen.convertible or {}
+  if not (w.envRefuse and site) then return conv end
+  local out = {}
+  for sp, n in pairs(conv) do
+    local key, usable = "V:" .. sp, 0
+    for _, idx in ipairs({ cen.cargoKeys or {}, cen.storageKeys or {} }) do
+      for _, e in ipairs(idx[key] or {}) do
+        if climateOk(ctx, e) then usable = usable + (e.size or 1) end
+      end
+    end
+    if usable > 0 then out[sp] = math.min(n, usable) end
+  end
+  return out
 end
 
 -- c0: legacy M.buildSchedulerState -> ctx.state.s1 (identical shape to what
@@ -959,7 +1189,7 @@ function M.buildSchedulerState(ctx)
   if not w.config.mutationGraph then return "no_mutation_graph" end
   local cen = refreshCensus(ctx)
   local state, plan = w.legacy.buildSchedulerState(w.config, ctx.state.currentSite,
-    cen.summary, cen.convertible, target, cen.convertibleDrones)
+    cen.summary, M._convertibleHere(ctx, cen), target, cen.convertibleDrones)
   ctx.state.s1 = state
   ctx.state.climbPlan = plan
   -- APIARY CLAIMS: species another apiary's loaded climb job is raising.
@@ -1004,17 +1234,20 @@ end
 -- allowBank: true = any bank slot (grow); "one" = ONE bee from a bank
 -- slot (a species' SURPLUS pure drone that the bank-chest sync stacked in
 -- with its reserve: the stack stays put, the bank keeps its 16)
-local function pullParent(ctx, keys, wholeStack, allowBank)
+local function pullParent(ctx, keys, wholeStack, allowBank, okFn)
   local w = ctx.world
   local cen = ctx.state.census
+  okFn = okFn or function() return true end
   for _, key in ipairs(keys) do
-    if firstEntry(cen.cargoKeys, key) then return "resident:" .. key end
+    for _, e in ipairs(cen.cargoKeys[key] or {}) do
+      if okFn(ctx, e) then return "resident:" .. key end
+    end
   end
   local st = storage(ctx)
   if st then
     for _, key in ipairs(keys) do
       for _, e in ipairs(cen.storageKeys[key] or {}) do
-        if allowBank or not e.bank then
+        if (allowBank or not e.bank) and okFn(ctx, e) then
           local free = freeCargoSlot(ctx)
           if not free then return nil, "cargo_full" end
           local one = (not wholeStack) or (e.bank and allowBank == "one")
@@ -1076,6 +1309,8 @@ M._climbStep = climbStep
 
 local function isFoundationSite(ctx, site)
   local fd = ctx.world.foundation
+  -- an alveary pen has a rig per specialty alveary (mc/stage2/foundation2)
+  if fd and fd.isSite then return site ~= nil and fd.isSite(site) end
   return fd ~= nil and site ~= nil and site.x == fd.site.x and site.z == fd.site.z
 end
 
@@ -1127,7 +1362,7 @@ M._foundationFor = foundationFor
 local function ensureFoundation(ctx, site, P, D, X, conds)
   local key = foundationFor(ctx, site, P, D, X, conds)
   if not key then return nil end
-  local ok, why = ctx.world.foundation.ensure(key)
+  local ok, why = ctx.world.foundation.ensure(key, site)
   print(string.format("[foundation] %s for %s x %s -> %s: %s", key, tostring(P), tostring(D), tostring(X),
     tostring(why)))
   if not ok then return "foundation_swap_failed:" .. tostring(why) end
@@ -1175,12 +1410,17 @@ function M.lookaheadJob(ctx)
   local cur = ctx.state.s1
   if not (cur and w.config.mutationGraph) then return nil end
   local cen = ctx.state.census or refreshCensus(ctx)
-  local off = {}
+  -- off: what no lookahead job may RAISE (claims + the priority tree);
+  -- tree: what it may not even USE as a parent (the priority climb's own
+  -- bees). A species another housing is growing is still a fine parent:
+  -- the job spends only bank surplus (user 2026-12-02, Molly: Forest and
+  -- Meadows were banked, but their grow queens blocked Common for good)
+  local off, tree = {}, {}
   for sp in pairs(cur.busy or {}) do off[sp] = true end
   for _, st in ipairs(cur.steps or {}) do
-    for _, sp in ipairs({ st.princess, st.drone, st.result }) do off[sp] = true end
+    for _, sp in ipairs({ st.princess, st.drone, st.result }) do off[sp] = true; tree[sp] = true end
   end
-  if cur.target then off[cur.target] = true end
+  if cur.target then off[cur.target] = true; tree[cur.target] = true end
   local cands, seen = {}, {}
   local plan = ctx.state.traitmaxPlan
   for _, sp in ipairs(plan and plan.donors or {}) do cands[#cands + 1] = sp end
@@ -1215,16 +1455,113 @@ function M.lookaheadJob(ctx)
         -- any species the job names (parents too: the scheduler only checks a
         -- step's result against the claims) must be off the priority tree
         local clash = false
-        for _, k in ipairs({ "species", "to", "result", "princess", "drone", "carrier" }) do
+        for _, k in ipairs({ "species", "to", "result" }) do
           if type(job and job[k]) == "string" and off[job[k]] then clash = true end
         end
-        if job and job.type ~= "blocked" and S1C.jobSpecies(job) and not clash
+        for _, k in ipairs({ "princess", "drone", "carrier" }) do
+          if type(job and job[k]) == "string" and tree[job[k]] then clash = true end
+        end
+        -- a princess for it that THIS housing's climate takes must exist
+        -- (else the load is refused here and the bank fill never runs)
+        local pOk = true
+        if job and job.type ~= "blocked" then
+          local okS, spec = pcall(function() return require("core.nodes.s1_parent_spec").jobParentSpec(job) end)
+          if okS and spec and spec.pKey and M._princessUsable then
+            pOk = M._princessUsable(ctx, cen, spec.pKey) or M._princessUsable(ctx, cen, spec.pAltKey)
+          end
+        end
+        if job and job.type ~= "blocked" and S1C.jobSpecies(job) and not clash and pOk
           and not (conds and #conds > 0 and not specialGate(ctx, conds, job.result)) then
           job.lookahead = X
           ctx.state.s1, ctx.state.climbPlan = state, cplan
           return job, X, why
         end
       end
+    end
+  end
+  local j, X, why = M._bankFillJob(ctx, off, cen)
+  if j then return j, X, why end
+  return M._bankStackJob(ctx, cur.busy or {}, cen)
+end
+
+-- BANK STACK (user 2026-12-02, Molly: "why isn't molly working on banking
+-- Cultivated in parallel?"): the pure bank is ONE identical stack of
+-- genebank.minDrones (the bank report's "pure bank"). Cultivated had 2 pure
+-- princesses and 17 pure drones, each a different genome: the climb and the
+-- bank fill counted 17 >= 16 and called it banked, the report said
+-- "building", and the spread's bank cross (the only thing that builds the
+-- stack) waits for the climb to finish, so 5-6 alvearies sat idle. Here an
+-- idle housing runs that bank cross (PBC.spreadClass "build": a free pure
+-- princess x the pure drone closest to the bank genome) for any species,
+-- the climb tree's included, while a pure princess beyond the reserve is
+-- free (the reserve one stays for the climb). Never a species claimed
+-- elsewhere / refused here (busy), a fertility-1 one, or one whose princess
+-- this housing's climate refuses. Smallest bank stack first.
+function M._bankStackJob(ctx, busy, cen)
+  local w, site = ctx.world, ctx.state.currentSite
+  local gb = w.config.genebank or {}
+  local minP = gb.minPrincesses or 1
+  if not (M._pbTraits and #M._pbTraits(ctx) > 0) then return nil end
+  local cands = {}
+  for sp, s in pairs((cen and cen.summary) or {}) do
+    local free = (s.purePrincesses or 0) - M._growingCount(ctx, sp)
+    if not busy[sp] and free - minP >= 1 and (s.pureDrones or 0) >= 1 then
+      cands[#cands + 1] = sp
+    end
+  end
+  table.sort(cands)
+  local best, bestD, bestWhy
+  for _, sp in ipairs(cands) do
+    if os.sleep then os.sleep(0) end
+    local ok, job, class, st = pcall(M._spreadJob, ctx, sp)
+    if ok and class == "build" and job and job.type == "imprint" and job.princess and job.drone then
+      local pSp = job.princess.species
+      local refused = w.envRefuse and site and pSp and w.envRefuse(pSp, site)
+      local d = st and (st.bankD or st.pureD) or 0
+      if not refused and (not best or d < bestD) then
+        job.donor, job.bankStack, job.kind = sp, true, "bank stack"
+        best, bestD = job, d
+        bestWhy = string.format("bank stack: %s has %d of %d identical drones (%d pure)", sp, d,
+          gb.minDrones or 8, st and st.pureD or 0)
+      end
+    end
+  end
+  if best then return best, best.donor, bestWhy end
+  return nil
+end
+
+-- BANK FILL (user 2026-12-02, Kenny: "why ... not even breeding Meadows in
+-- parallel?"): the last spare-capacity tier. The Cultivated climb used
+-- Forest + Wintry, so Meadows (1P/4D) and Rocky had no job in any tree while
+-- six alvearies stood empty. Here an idle housing grows a species we hold
+-- pure (>= 1 princess, >= 1 drone) whose drones are still short of the bank
+-- reserve (genebank.minDrones, the 1/16 rule): fewest drones first. Never a
+-- species another housing is raising, one of the current climb's tree, one
+-- this housing's climate refuses (all in `off`), or a fertility-1 species
+-- (a grow gives back only the one drone it spent).
+function M._bankFillJob(ctx, off, cen)
+  local gb = ctx.world.config.genebank or {}
+  local minD = gb.minDrones or 8
+  local cands = {}
+  for sp, s in pairs((cen and cen.summary) or {}) do
+    local d = s.pureDrones or 0
+    if not off[sp] and (s.purePrincesses or 0) >= 1 and d >= 1 and M._projectedDrones(ctx, sp, s) < minD then
+      cands[#cands + 1] = { sp = sp, d = d }
+    end
+  end
+  if #cands == 0 then return nil end
+  table.sort(cands, function(a, b) if a.d ~= b.d then return a.d < b.d end return a.sp < b.sp end)
+  local recs
+  for _, c in ipairs(cands) do
+    local f1 = false
+    local ok, v = pcall(function()
+      recs = recs or M._beeRecords(ctx, M._pbTraits(ctx))
+      return M._fert1Species(ctx, recs, c.sp)
+    end)
+    f1 = ok and v and true or false
+    if not f1 then
+      return { type = "grow", species = c.sp, bankFill = true }, c.sp,
+        string.format("bank fill: %s has %d of %d drones", c.sp, c.d, minD)
     end
   end
   return nil
@@ -1239,13 +1576,45 @@ function M.fetchJobParents(ctx)
   -- don't move bees for a step that can't run (legacy gates before fetching)
   local waiting = conditionGate(ctx)
   if waiting then ctx.state.parentsReady = false; return waiting end
+  -- the load guard's climate question, asked BEFORE the storage trip: a
+  -- princess this housing refuses is never fetched for it
+  local pSp = princessSpecies(spec)
+  local w0, site0 = ctx.world, ctx.state.currentSite
+  if pSp and w0.envRefuse and site0 then
+    local why, siteOnly = w0.envRefuse(pSp, site0)
+    if why then
+      if siteOnly then
+        local k = M._siteKey(site0)
+        ctx.state.siteRefused = ctx.state.siteRefused or {}
+        ctx.state.siteRefused[k] = ctx.state.siteRefused[k] or {}
+        ctx.state.siteRefused[k][pSp] = true
+      else
+        ctx.state.failedThisRound = ctx.state.failedThisRound or {}
+        ctx.state.failedThisRound[pSp] = true
+      end
+      ctx.state.parentsReady = false
+      -- this step is off for this housing this round: plan the next one
+      local jsp = S1C.jobSpecies(job)
+      if jsp then
+        local k = M._siteKey(site0)
+        ctx.state.siteSkip = ctx.state.siteSkip or {}
+        ctx.state.siteSkip[k] = ctx.state.siteSkip[k] or {}
+        ctx.state.siteSkip[k][jsp] = true
+        ctx.state.replanHere = true
+      end
+      ctx.state.fetchRefusal = "env_refused_before_fetch:" .. pSp .. " (" .. tostring(why) .. ")"
+      return ctx.state.fetchRefusal
+    end
+  end
   refreshCensus(ctx)
   local isGrow = job and (job.type == "grow")
   local pKeys = { spec.pKey }
   if spec.pAltKey then pKeys[2] = spec.pAltKey end
   local dKeys = { spec.dKey }
   if spec.dAltKey then dKeys[2] = spec.dAltKey end
-  local pr, pWhy = pullParent(ctx, pKeys, false, isGrow)
+  -- the princess must be one this housing's climate takes (a carrier key
+  -- can name a princess of another species)
+  local pr, pWhy = pullParent(ctx, pKeys, false, isGrow, climateOk)
   refreshCensus(ctx)
   -- a pure X drone above X's reserve may come out of the bank chest, one
   -- bee (the bank sync stacks surplus in with the reserve; in-game Bobby
@@ -1287,6 +1656,7 @@ local function pbTraits(ctx)
   local plan = ctx.state.traitmaxPlan
   return PBC.coverableTraits(w.traitCfg.activeTraits(), plan and plan.uncoverable)
 end
+M._pbTraits = function(ctx) return pbTraits(ctx) end
 
 -- every chromosome as plain comparable values (for the one-genome LINE)
 local function lineKeys(w)
@@ -1332,9 +1702,11 @@ local function beeRecords(ctx, traitList)
       local bee = stack and classify(stack)
       if not bee then w._derived[stack] = false; return end
       local ind = w.legacy.readIndividual(stack)
+      -- interned (shared read-only, storage_cache.intern): a genotype is
+      -- good/bad per trait, so most bees' tables are identical
       d = { bee = bee, tkey = tkey,
-            genotype = w.traitCfg.normalizeGenotype(traitList, ind.active, ind.inactive, nil),
-            gene = geneOf(w, ind) }
+            genotype = SC.intern(w.traitCfg.normalizeGenotype(traitList, ind.active, ind.inactive, nil)),
+            gene = SC.intern(geneOf(w, ind)) }
       w._derived[stack] = d
     end
     if not d then return end
@@ -1618,12 +1990,20 @@ function M.selectQualityPrincess(ctx)
   local pb = ctx.state.pb or {}
   ctx.state.pbPrincess, ctx.state.pbBlocked = nil, nil
   if not site then return "no_site" end
-  if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
-  local down = w.sides.down
-  local guard = w.legacy.apiaryLoadGuard(down, site)
-  if guard then ctx.state.pbBlocked = guard; return "apiary busy: " .. tostring(guard) end
   local purity = function(g) return w.legacy.purityOf(pb.traits, g) end
-  local ind = w.legacy.readSideSlot(down, 1)
+  -- a housing known EMPTY (nothing loaded since it was found empty) has no
+  -- queen and no princess of its own: plan from here, no flight. Before,
+  -- every traitmax descent flew to every housing just to read its empty
+  -- princess slot (Molly 2026-12-02: "visiting every alveary even though
+  -- there's nothing in them"); the load (enqueueQuality) flies there itself.
+  local ind
+  if not M.knownEmpty(ctx, site) then
+    if not w.nav.gotoXZ(site.x, site.z) then return "nav_failed_to_apiary" end
+    local down = w.sides.down
+    local guard = w.legacy.apiaryLoadGuard(down, site)
+    if guard then ctx.state.pbBlocked = guard; return "apiary busy: " .. tostring(guard) end
+    ind = w.legacy.readSideSlot(down, 1)
+  end
   if ind then
     local g = w.traitCfg.normalizeGenotype(pb.traits, ind.active, ind.inactive, nil)
     ctx.state.pbPrincess = { role = "princess", where = "apiary", genotype = g, size = 1, ind = ind }
@@ -1837,7 +2217,8 @@ local function enqueueQuality(ctx)
   end
   -- APIARY CLAIMS: a spread job claims its species, a perfect-bee job the
   -- perfect line ("@perfect"), until this apiary's offspring is harvested
-  claimSite(ctx, site, job.type, job.donor or (job.type == "imprint" and ctx.state.currentSpreadTarget) or "@perfect")
+  claimSite(ctx, site, job.bankStack and "bankStack" or job.type,
+    job.donor or (job.type == "imprint" and ctx.state.currentSpreadTarget) or "@perfect")
   local traits = pbTraits(ctx)
   local T, keys = nil, nil
   if w.breeding and #traits > 0 then T, keys = lineOf(ctx, beeRecords(ctx, traits), traits) end
@@ -1998,14 +2379,32 @@ function M.getAllReachableSpecies(ctx)
       if (rec.purePrincesses or 0) >= 1 then set[sp] = true; n = n + 1 end
     end
   end
+  -- STAGE 1 (mc/stage.lua, user 2026-12-02): only the stage targets
+  -- (Imperial) get the traitmax spread; the other banked species stay pure
+  -- banks. An unbanked target is climbed by Sel2's BFS climb (the climb list
+  -- is cut down to its tree).
+  local stageNote = ""
+  if Stage.isStageOne(ctx.world.config) then
+    local kept, dropped = {}, 0
+    for sp in pairs(set) do
+      if Stage.isTarget(ctx.world.config, sp) then kept[sp] = true else dropped = dropped + 1 end
+    end
+    set, n = kept, 0
+    for _ in pairs(kept) do n = n + 1 end
+    local bs = {}
+    for sp in pairs(ctx.state.bfsSpecies or {}) do if kept[sp] then bs[sp] = true end end
+    ctx.state.bfsSpecies = bs
+    stageNote = string.format(" [stage 1: %s only, %d other banked species not spread]",
+      table.concat(Stage.settings(ctx.world.config).targets, ","), dropped)
+  end
   table.sort(skipped)
   table.sort(gone)
   ctx.state.reachable = set
   local nb = 0
   for _ in pairs(ctx.state.bfsSpecies or {}) do nb = nb + 1 end
-  return string.format("spread targets: %d species (%d by the BFS climb)%s%s", n, nb,
+  return string.format("spread targets: %d species (%d by the BFS climb)%s%s%s", n, nb,
     #skipped > 0 and (" (no recipe, no drone: " .. table.concat(skipped, ",") .. ")") or "",
-    #gone > 0 and (" (NO bees left of: " .. table.concat(gone, ",") .. ")") or "")
+    #gone > 0 and (" (NO bees left of: " .. table.concat(gone, ",") .. ")") or "", stageNote)
 end
 
 -- Sel2 (user bank policy, 2026-11-29): every spread target gets a class
@@ -2187,7 +2586,9 @@ function M._spreadStatus(ctx, X)
   end
   local all = true
   for _, t in ipairs(traits) do if not covered[t] then all = false end end
-  return PBC.spreadClass(s, minP, minD, all), s
+  -- STAGE 1 (mc/stage.lua): a stage target (Imperial) is done at its gigamax
+  -- bank (4P / 64D of its one traitmax line), not at 1/16
+  return PBC.spreadClass(s, minP, minD, all, Stage.bankGoal(ctx.world.config, X)), s
 end
 
 -- the mutation recipe to breed X again: A (princess, allele1) x B (drone).
@@ -3342,12 +3743,19 @@ function M.enqueueBreedingJob(ctx)
     return r
   end
   if not spec or not site then return "no_spec_or_site" end
+  -- refused before the fetch (climate): nothing to load here
+  if ctx.state.fetchRefusal then
+    local r = ctx.state.fetchRefusal
+    ctx.state.fetchRefusal = nil
+    return r
+  end
   local waiting = conditionGate(ctx)
   if waiting then return waiting end
   local cen = refreshCensus(ctx)
   local pKeyUsed, dKeyUsed = spec.pKey, spec.dKey
-  local pe = firstEntry(cen.cargoKeys, spec.pKey)
-  if not pe and spec.pAltKey then pe = firstEntry(cen.cargoKeys, spec.pAltKey); pKeyUsed = spec.pAltKey end
+  -- only princesses this housing's climate takes
+  local pe = usableList(ctx, cen.cargoKeys[spec.pKey])[1]
+  if not pe and spec.pAltKey then pe = usableList(ctx, cen.cargoKeys[spec.pAltKey])[1]; pKeyUsed = spec.pAltKey end
   local de = firstEntry(cen.cargoKeys, spec.dKey)
   if not de and spec.dAltKey then de = firstEntry(cen.cargoKeys, spec.dAltKey); dKeyUsed = spec.dAltKey end
   -- GROW pairing (user, 11-29): a pure princess may take a pure or a pure
@@ -3363,7 +3771,7 @@ function M.enqueueBreedingJob(ctx)
         local r = e and bySlot[e.slot]
         return r ~= nil and w_isPerfect(ctx, traits, r.genotype)
       end
-      local plist, dlist = cen.cargoKeys[pKeyUsed] or {}, cen.cargoKeys[dKeyUsed] or {}
+      local plist, dlist = usableList(ctx, cen.cargoKeys[pKeyUsed]), cen.cargoKeys[dKeyUsed] or {}
       -- a DONOR's grow pairs parents homozygous good on what it donates
       -- first (GG x GG only breeds GG: the donated allele can't drift out)
       local dt = M.donorTraits(ctx, job.species, traits)
@@ -3401,6 +3809,23 @@ function M.enqueueBreedingJob(ctx)
       end
       pe, de = bp or pe, bd or de
     end
+  end
+  -- the princess is in cargo but this housing's climate refuses her (the
+  -- resident-cargo path skips fetchJobParents' pre-check; Molly 2026-12-02:
+  -- "seedPrincess White" with a Wintry princess at the 5 pure alvearies,
+  -- job_parents_missing_in_cargo for 10 rounds, nothing loaded): the step is
+  -- off here this round, plan again
+  if not pe and ((cen.cargoKeys[spec.pKey] and #cen.cargoKeys[spec.pKey] > 0)
+      or (spec.pAltKey and cen.cargoKeys[spec.pAltKey] and #cen.cargoKeys[spec.pAltKey] > 0)) then
+    local jsp = S1C.jobSpecies(job)
+    if jsp then
+      local k = M._siteKey(site)
+      ctx.state.siteSkip = ctx.state.siteSkip or {}
+      ctx.state.siteSkip[k] = ctx.state.siteSkip[k] or {}
+      ctx.state.siteSkip[k][jsp] = true
+      ctx.state.replanHere = true
+    end
+    return "env_refused_resident:" .. tostring(spec.pKey)
   end
   if not pe or not de then return "job_parents_missing_in_cargo" end
   local refused = envRefused(ctx, pe.slot)

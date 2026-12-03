@@ -5,7 +5,8 @@
     config.traitmax = {
       prioritizeProduction = true,      -- make production SPEED a traitmax target
       speedTier = "fastest",            -- "fastest" (>= 1.7) or "blinding" (>= 2.0)
-      speedDonor = "Machinist",         -- preferred speed donor; nil = planner's pick
+      speedDonor = "Light Blue",        -- preferred speed donor; nil = planner's pick
+                                        -- (Machinist until 2026-12-02: needs a running GT machine)
     }
 
   - GregTech bees are missing from the source-parsed bee_templates.dat;
@@ -23,7 +24,7 @@
 
 local M = {}
 
-M.DEFAULTS = { prioritizeProduction = true, speedTier = "fastest", speedDonor = "Machinist" }
+M.DEFAULTS = { prioritizeProduction = true, speedTier = "fastest", speedDonor = "Light Blue" }
 M.TIER = { fastest = 1.7, blinding = 2.0 }
 
 local function canon(s) return (tostring(s):upper():gsub("[^A-Z0-9]", "")) end
@@ -48,6 +49,14 @@ function M.apply(config, traitCfg, gtTemplates)
       if config.templates[k] == nil then config.templates[k] = v; merged = merged + 1 end
     end
   end
+  -- Gendustry colour bees (mc/templates_gendustry.lua): Light Blue, the
+  -- default speed donor since 2026-12-02, is one of them
+  local okG, gdTemplates = pcall(require, "mc.templates_gendustry")
+  if okG and type(gdTemplates) == "table" and config.templates then
+    for k, v in pairs(gdTemplates) do
+      if config.templates[k] == nil then config.templates[k] = v; merged = merged + 1 end
+    end
+  end
   if not s.prioritizeProduction then
     traitCfg.targets.speed = { kind = "any" }
     return string.format("traitmax: production speed NOT a target (prioritizeProduction=false); %d GT templates", merged)
@@ -65,7 +74,7 @@ function M.apply(config, traitCfg, gtTemplates)
     end
     donorNote = found and s.speedDonor or (s.speedDonor .. " (NOT FOUND in templates: speed uncoverable)")
   end
-  return string.format("traitmax: production speed >= %.1f (%s), speed donor: %s; %d GT templates merged",
+  return string.format("traitmax: production speed >= %.1f (%s), speed donor: %s; %d GT/Gendustry templates merged",
     target, s.speedTier, donorNote, merged)
 end
 

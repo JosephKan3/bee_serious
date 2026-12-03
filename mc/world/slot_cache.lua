@@ -116,9 +116,24 @@ shared.call = function(ctype, method, orig, ...)
 end
 
 -- wrap every method of one proxy, once per boot (keyed by proxy address)
+-- an alveary pen's side remap (mc/stage2/side_remap) puts a thin table in
+-- front of the proxy (own fields = only the remapped methods, the rest via
+-- __index). Wrapping THAT left getStackInInternalSlot uncached (Kenny,
+-- 2026-12-02: "slot cache: 0 hits, 0 misses", 120 s a round of cargo reads):
+-- always wrap the real proxy underneath.
+local function realProxy(p)
+  local mt = getmetatable(p)
+  if rawget(p, "address") == nil and mt and type(mt.__index) == "table" then return mt.__index end
+  return p
+end
+M._realProxy = realProxy
+
+local FLAG = "__beeSlotCached"
 local function wrapProxy(p, ctype)
-  local key = tostring(p.address or p)
-  if shared.wrapped[key] then return false end
+  p = realProxy(p)
+  -- flag on the proxy itself (once per boot: proxies outlive mc/run); the
+  -- old address key also matched the remap wrapper and so blocked the real one
+  if rawget(p, FLAG) then return false end
   local names = {}
   for k, v in pairs(p) do
     local mt = type(v) == "table" and getmetatable(v)
@@ -128,7 +143,7 @@ local function wrapProxy(p, ctype)
     local orig, method = p[k], k
     p[k] = function(...) return shared.call(ctype, method, orig, ...) end
   end
-  shared.wrapped[key] = true
+  rawset(p, FLAG, true)
   return true
 end
 M._wrapProxy = wrapProxy

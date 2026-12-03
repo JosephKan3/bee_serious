@@ -73,6 +73,45 @@ function M.signature(stack)
     traitsKey(ind.inactive) }, "|")
 end
 
+-- MEMORY (2026-12-02, Kenny + Molly "not enough memory" at ~115 bee stacks,
+-- ~5 KiB each, the 2 MB running out as the bank grew): every cached stack
+-- kept the Forestry driver's whole individual -- 6 nested tables, ~60 fields
+-- -- most of them identical across bees (a species table, a pure bee's
+-- active == inactive chromosome). INTERN: identical read-only tables are
+-- shared (weak pool, so unused ones still go). SLIM: individual fields
+-- nothing reads are dropped. Nothing writes into these tables.
+local pool = setmetatable({}, { __mode = "v" })
+local function deepKey(v)
+  local tv = type(v)
+  if tv ~= "table" then return tv:sub(1, 1) .. tostring(v) end
+  local keys = {}
+  for k in pairs(v) do keys[#keys + 1] = k end
+  table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+  local parts = {}
+  for i, k in ipairs(keys) do parts[i] = tostring(k) .. "=" .. deepKey(v[k]) end
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+function M.intern(t)
+  if type(t) ~= "table" then return t end
+  local out = {}
+  for k, v in pairs(t) do out[k] = type(v) == "table" and M.intern(v) or v end
+  local key = deepKey(out)
+  local hit = pool[key]
+  if hit then return hit end
+  pool[key] = out
+  return out
+end
+local DROP = { ident = true, generation = true, health = true, maxHealth = true, isAlive = true,
+  canSpawn = true, hasEffect = true, isSecret = true }
+function M.slimIndividual(ind)
+  if type(ind) ~= "table" then return ind end
+  local out = {}
+  for k, v in pairs(ind) do
+    if not DROP[k] then out[k] = (k == "active" or k == "inactive") and M.intern(v) or v end
+  end
+  return out
+end
+
 function M.new(opts)
   assert(opts and opts.stores and opts.io and opts.classify, "storage_cache.new: stores, io, classify")
   local self = setmetatable({
@@ -96,6 +135,7 @@ function M:_read(slot)
   -- shallow copy: never alias a table the inventory API might mutate
   local c = {}
   for k, v in pairs(st) do c[k] = v end
+  if c.individual then c.individual = M.slimIndividual(c.individual) end
   return c
 end
 

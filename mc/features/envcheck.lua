@@ -118,6 +118,8 @@ function M.pen(f, io_)
     if b.label then found[b.label] = true end
   end
   return { temp = ec.temp or "Normal", hum = ec.hum or "Normal", biomes = biomes,
+    -- an alveary pen (stage 2): one climate per kind of alveary in it
+    climates = ec.climates,
     foundations = found, gtMachine = acc.gt_machine and true or false }
 end
 
@@ -417,7 +419,32 @@ end
 function M.refuser(f, io_)
   local pen, allow = M.pen(f, io_), allowSet(f)
   local data = { climate = function(sp) return loadClimate(io_)[sp] end, tol = tolFn(f.config) }
-  return function(sp) return C.refuseLoad(sp, pen, data, allow) end
+  -- site (optional): an alveary pen gives every housing its own climate
+  -- (config.siteClimates[site.name] = { temp, hum }). A refusal there that
+  -- another housing would take is LOCAL (2nd result true): only this housing
+  -- passes on that species, the rest of the pen still breeds it
+  local siteClimates = f.config.siteClimates
+  -- stack (optional): the bee itself; her analyzed genome's active
+  -- tolerance alleles decide instead of her species' template (a hybrid can
+  -- carry a narrower tolerance than her active species' template gives)
+  return function(sp, site, stack)
+    local own = stack and C.ownTolerance(stack)
+    local d = data
+    if own then d = { climate = data.climate, tol = function() return own end } end
+    local cl = site and siteClimates and siteClimates[site.name or ""]
+    if cl and sp and not allow[sp] then
+      local here = { temp = cl[1], hum = cl[2], biomes = pen.biomes }
+      local ok, need = C.works(sp, here, d)
+      if not ok then
+        local why = C.refuseLoad(sp, pen, d, allow)
+        if why then return why, false end
+        return "can't work in this alveary's climate " .. cl[1] .. "/" .. cl[2] .. " (needs " .. need
+          .. (own and (", tolerance " .. own[1] .. "/" .. own[2]) or "") .. ")", true
+      end
+      return nil
+    end
+    return C.refuseLoad(sp, pen, d, allow)
+  end
 end
 
 -- look at every apiary's queen slot (all of them the first time, then only
@@ -432,9 +459,21 @@ function M.checkQueens(f, all)
     local key = "queen:" .. name
     local had = false
     for _, n in ipairs(f.notices.list) do if n.key == key then had = true end end
-    if (all or had) and f.nav.gotoXZ(site.x, site.z) then
-      local sp, role = C.beeOf(f.world.ic.getStackInSlot(f.sides.down, 1))
-      local why = role == "queen" and refuse(sp)
+    -- mc/run records each housing's queen slot as it visits (ctx.state.
+    -- seenQueen): judge from that, no extra flight. Before, round 1 ended with
+    -- a tour of every housing that read the queen slot and harvested nothing
+    -- (Kenny 2026-12-02: a finished alveary visited, left full, emptied a
+    -- round later). Without the record (tests, older callers): fly and look.
+    local seen = f.ctx and f.ctx.state and f.ctx.state.seenQueen
+    local look
+    if seen then
+      if seen[name] ~= nil then look = seen[name] or false end
+    elseif (all or had) and f.nav.gotoXZ(site.x, site.z) then
+      look = f.world.ic.getStackInSlot(f.sides.down, 1) or false
+    end
+    if look ~= nil then
+      local sp, role = C.beeOf(look or nil)
+      local why = role == "queen" and refuse(sp, site, look or nil)
       if why then
         stuck = stuck + 1
         if N.add(f.notices, C.stuckQueenNotice(name, nil, sp, why), now) then

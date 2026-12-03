@@ -25,12 +25,22 @@ local M = {}
 -- or nil for an unknown job type (done/blocked have no parents to fetch).
 function M.jobParentSpec(job)
   if job.type == "mutate" then
-    return {
+    local spec = {
       pKey = "P:" .. job.princess, pSpecies = job.princess, pVessel = false,
       pAllowCarrier = true, pAltKey = "V:" .. job.princess,
       dKey = "D:" .. job.drone, dSpecies = job.drone,
       dAllowCarrier = true, dAltKey = "W:" .. job.drone,
     }
+    -- no surplus pure parent of that species: the carrier ONLY (the pure one
+    -- is the bank's reserve, s1_scheduler_core.mutateJob)
+    if job.princessCarrierOnly then
+      spec.pKey, spec.pAltKey, spec.pSpecies, spec.pAllele, spec.pVessel =
+        "V:" .. job.princess, nil, nil, job.princess, true
+    end
+    if job.droneCarrierOnly then
+      spec.dKey, spec.dAltKey, spec.dVessel = "W:" .. job.drone, nil, true
+    end
+    return spec
   elseif job.type == "grow" then
     return {
       pKey = "P:" .. job.species, pSpecies = job.species, pVessel = false,

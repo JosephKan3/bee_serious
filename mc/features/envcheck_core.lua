@@ -54,7 +54,26 @@ local MONTHS = { "January", "February", "March", "April", "May", "June", "July",
   -> ok, problem   (problem = { kind, text, where } when not ok)
     kind: "biome" | "dimension" | "date" | "foundation" | "climate" | "setup"
 --]]
+-- a pen is one climate (temp, hum) or, an alveary pen (stage 2), several:
+-- pen.climates = { { temp, hum }, ... }; a climate condition is met when ANY
+-- of them meets it (the recipe is then bred in that housing)
+local function climates(pen)
+  if pen.climates and #pen.climates > 0 then return pen.climates end
+  return { { pen.temp or "Normal", pen.hum or "Normal" } }
+end
+M.climates = climates
+
 function M.condition(c, pen)
+  if pen.climates and #pen.climates > 0 and not pen._one then
+    local first, problem = nil, nil
+    for _, cl in ipairs(pen.climates) do
+      local one = setmetatable({ temp = cl[1], hum = cl[2], climates = false, _one = true }, { __index = pen })
+      local ok, pr = M.condition(c, one)
+      if ok then return true end
+      first = first or false; problem = problem or pr
+    end
+    return false, problem
+  end
   c = tostring(c)
   local biomes = pen.biomes or {}
   local label = c:match("^Requires (.+) as a foundation%.?$")
@@ -143,9 +162,12 @@ function M.works(sp, pen, data)
   local tol = (data.tol and data.tol(sp)) or {}
   local lo, hi = widen(c[1], M.TEMPS, tol[1])
   local hlo, hhi = widen(c[2], M.HUMS, tol[2])
-  local ti = indexOf(M.TEMPS, pen.temp or "Normal")
-  local hi_ = indexOf(M.HUMS, pen.hum or "Normal")
-  return (ti >= lo and ti <= hi and hi_ >= hlo and hi_ <= hhi), c[1] .. "/" .. c[2]
+  for _, cl in ipairs(climates(pen)) do
+    local ti = indexOf(M.TEMPS, cl[1] or "Normal") or 3
+    local hi_ = indexOf(M.HUMS, cl[2] or "Normal") or 2
+    if ti >= lo and ti <= hi and hi_ >= hlo and hi_ <= hhi then return true, c[1] .. "/" .. c[2] end
+  end
+  return false, c[1] .. "/" .. c[2]
 end
 
 -- everything that stops recipe r (for result X) here; {} = feasible
@@ -406,6 +428,25 @@ function M.refuseLoad(sp, pen, data, allow)
   local ok, need = M.works(sp, pen, data)
   if ok then return nil end
   return "can't work in this pen's climate (needs " .. need .. ")"
+end
+
+-- the tolerance alleles a bee ACTUALLY works with (her analyzed genome's
+-- active temperature/humidity tolerance, as "both1"/"none"), nil when the
+-- stack isn't analyzed. Molly 2026-12-02: a Rocky/Forest princess went into
+-- the Warm/Damp alveary because Rocky's TEMPLATE tolerates +-1; her active
+-- tolerance allele was Forest's NONE, so the queen wanted exactly Normal
+-- and sat there for good.
+function M.ownTolerance(stack)
+  local ind = type(stack) == "table" and stack.individual
+  local a = type(ind) == "table" and ind.active
+  if type(a) ~= "table" or ind.isAnalyzed == false then return nil end
+  local function norm(v)
+    if v == nil then return nil end
+    return (tostring(v):gsub("_", "")):lower()
+  end
+  local t, h = norm(a.temperatureTolerance), norm(a.humidityTolerance)
+  if t == nil and h == nil then return nil end
+  return { t or "none", h or "none" }
 end
 
 -- species of a bee stack from its label ("Sinister Queen" -> "Sinister", role)

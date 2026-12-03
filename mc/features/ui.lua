@@ -540,6 +540,17 @@ local function honeyCheck(f, round)
   S.honeyCheckedRound = round
   local chest, why = countChestHoney(f)
   if not chest then f.out.dbg("[honey] %s", why); return end
+  -- TOP UP while here (user 2026-12-02, Molly: "why isn't it just taking
+  -- out honey? why is it still 11?"): the cycle only restocked an EMPTY
+  -- honey slot, so cargo sat at 11 < 32 and this check flew here every 3
+  -- rounds just to count a chest of 64. Fill the slot from it now.
+  local w = f.world
+  if chest > 0 and w and w.refuelFromHoneyBarrel then
+    local okR, r = pcall(w.refuelFromHoneyBarrel, f.ctx)
+    local now = (f.ctx and f.ctx.state and f.ctx.state.honeyCount) or cargo
+    f.out.dbg("[honey] topped up: %s", okR and tostring(r) or ("failed: " .. tostring(r)))
+    if okR and now > cargo then chest, cargo = math.max(0, chest - (now - cargo)), now end
+  end
   f.out.dbg("[honey] cargo %d + chest %d (low below %d)", cargo, chest, lowAt)
   local N = require("mc.notices")
   if M.honeyVerdict(cargo, chest, lowAt) == "low" then

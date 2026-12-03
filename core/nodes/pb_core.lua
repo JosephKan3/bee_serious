@@ -383,9 +383,13 @@ end
 --            one surplus drone for the imprint to spend)
 --   imprint  full pure bank + surplus, an allele missing: bring it in from
 --            other species
-function M.spreadClass(s, minP, minD, covered)
+-- goal (optional, mc/stage.lua: a STAGE TARGET's gigamax bank, e.g. Imperial
+-- 4P/64D): X is done only at goal.P line princesses + goal.D line drones; below
+-- that a finished 1/16 traitmax bank keeps UPGRADING (line x line crosses)
+function M.spreadClass(s, minP, minD, covered, goal)
   minP, minD = minP or 1, minD or 16
-  if (s.lineP or s.perfP) >= minP and (s.lineD or s.perfD) >= minD then return "done" end
+  local gP, gD = (goal and goal.P) or minP, (goal and goal.D) or minD
+  if (s.lineP or s.perfP) >= gP and (s.lineD or s.perfD) >= gD then return "done" end
   if s.pureP < minP then return "seed" end
   if s.freeP < 1 then return "wait" end
   if s.pureD < 1 then return "rebank" end

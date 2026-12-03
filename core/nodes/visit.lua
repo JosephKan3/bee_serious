@@ -49,6 +49,14 @@ local M = {}
 -- taken. Shared by Visit1 (core/nodes/s1.lua) and Visit2 (core/nodes/s2.lua)
 -- so the loop body exists exactly once, not duplicated per caller.
 function M.runToRest(ctx, startName)
+  -- mc/run already visited this housing at the start of its descent (to see
+  -- whether a queen is working there before planning anything): no second
+  -- harvest + cargo read for the same stop
+  local site = ctx.state.currentSite
+  if site and ctx.state.visitedSite ~= nil
+      and ctx.state.visitedSite == (site.name or (tostring(site.x) .. ":" .. tostring(site.z))) then
+    return 0
+  end
   local steps = 0
   local name = startName
   while name do
