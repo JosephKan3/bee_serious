@@ -285,7 +285,8 @@ local function main()
     end
     -- Stage 1 is the apiary-only Imperial climb; Stage 2 alveary sites default
     -- to the full climb/spread policy unless the user explicitly overrides it.
-    print(require("mc.stage").apply(config, stage2 ~= nil))
+    local Stage = require("mc.stage")
+    print(Stage.apply(config, stage2 ~= nil))
     local t, terr = L.loadTemplates(config)
     print("templates: " .. (t and "loaded" or ("MISSING " .. tostring(terr))))
     -- traitmax settings (config.traitmax): GT speed templates, the speed
@@ -321,13 +322,32 @@ local function main()
     end
   end
 
-  -- Watson's transvector dislocator (foundation/dislocator.lua): present when
-  -- /home/foundation/dislocate_config.lua is. Foundation mutations then run
-  -- only at the apiary on the dislocator's cell, with the block swapped in
-  -- right before the load.
   local foundation
-  -- STAGE 1 (mc/stage.lua) never uses it: foundation mutations are past it
-  if mode == "cycle" and require("mc.stage").useFoundation(config)
+  -- Stage 2 has alveary-specific rigs; a legacy dislocator config may exist
+  -- too, but its single apiary coordinate cannot match alveary sites.
+  if mode == "cycle" and stage2 and Stage.useFoundation(config) then
+    if component.isAvailable("geolyzer") then
+      local F2 = require("mc.stage2.foundation2")
+      local f2 = F2.new(saved, { nav = Nav, robot = robotLib, geo = component.geolyzer,
+        sides = require("sides"), ic = component.inventory_controller })
+      local ids = {}
+      for id in pairs(f2.rigs) do ids[#ids + 1] = id end
+      table.sort(ids)
+      if #ids > 0 then
+        foundation = f2.forWorld()
+        local st = f2.load()
+        local parts = {}
+        for _, id in ipairs(ids) do parts[#parts + 1] = "alv" .. id .. "=" .. tostring(st.under[id] or "filler") end
+        print("foundation: alveary dislocator rigs " .. table.concat(parts, ", "))
+      else
+        print("foundation: no complete Stage 2 alveary dislocator rigs found")
+      end
+    else
+      print("foundation: Stage 2 alveary rigs unavailable (no geolyzer)")
+    end
+  end
+  -- Legacy dislocator positions apply only to apiary sites, never Stage 2.
+  if mode == "cycle" and not stage2 and Stage.useFoundation(config)
       and require("filesystem").exists("/home/foundation/dislocate_config.lua")
       and component.isAvailable("geolyzer") then
     local D = require("foundation.dislocator")
@@ -345,25 +365,6 @@ local function main()
     print(string.format("foundation: dislocator %s, apiary site (%d,%d), now %s", table.concat(dcfg.dislocator, " "),
       foundation.site.x, foundation.site.z, tostring(D.current() or "unknown")))
   end
-  -- an ALVEARY pen (stage 2 sites file): every specialty alveary with a
-  -- dislocator rig is a foundation site (mc/stage2/foundation2; user
-  -- 2026-12-02 "Is transvector dislocation working?" -> "build it")
-  if mode == "cycle" and not foundation and stage2 and component.isAvailable("geolyzer") then
-    local F2 = require("mc.stage2.foundation2")
-    local f2 = F2.new(saved, { nav = Nav, robot = robotLib, geo = component.geolyzer,
-      sides = require("sides"), ic = component.inventory_controller })
-    local ids = {}
-    for id in pairs(f2.rigs) do ids[#ids + 1] = id end
-    table.sort(ids)
-    if #ids > 0 then
-      foundation = f2.forWorld()
-      local st = f2.load()
-      local parts = {}
-      for _, id in ipairs(ids) do parts[#parts + 1] = "alv" .. id .. "=" .. tostring(st.under[id] or "filler") end
-      print("foundation: alveary dislocator rigs " .. table.concat(parts, ", "))
-    end
-  end
-
   local world = RobotWorld.new({
     foundation = foundation,
     legacy = L, nav = Nav, config = config,
