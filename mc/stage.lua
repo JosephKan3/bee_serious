@@ -1,7 +1,7 @@
 --[[
   mc/stage.lua -- which breeding STAGE the pen runs (user, 2026-12-02).
 
-    config.stage = 1        (default) STAGE 1, the apiaries: reach alvearies.
+    config.stage = 1        (default for apiary-only runs) STAGE 1: reach alvearies.
                             Climb -> traitmax -> gigamax -> spread onto the
                             stage targets only (default Imperial), until each
                             has a GIGAMAX bank: stagePrincesses (4) line
@@ -9,9 +9,12 @@
                             identical traitmax genome. Nothing else is spread
                             or climbed, and the transvector dislocator is
                             never used (foundation mutations are out).
-    config.stage = "full"   the old behaviour: the whole climb list, every
-                            species spread to its 1/16 traitmax bank, the
-                            dislocator. Kept, but not actively supported.
+    config.stage = 2        (default for a Stage 2 alveary sites file) use the
+                            full climb list and spread every reachable species
+                            to its 1/16 traitmax bank; alveary foundation rigs
+                            remain available.
+    config.stage = "full"   legacy alias for the full climb/spread behaviour.
+                            Prefer stage 2 for alveary runs.
 
     config.stageTargets     = { "Imperial" }
     config.stagePrincesses  = 4
@@ -90,10 +93,15 @@ end
 
 -- startup: in stage 1, cut config.climbListData down to the targets' trees.
 -- Returns a line for the log.
-function M.apply(config)
+function M.apply(config, alvearyMode)
+  config = config or {}
+  if config.stage == nil and alvearyMode then config.stage = 2 end
   local s = M.settings(config)
+  if s.stage == 2 then
+    return "stage 2 (alvearies): full climb list, every reachable species to its 1/16 traitmax bank"
+  end
   if s.stage ~= 1 then
-    return "stage: " .. tostring(s.stage) .. " (full climb list, dislocator allowed; not actively supported)"
+    return "stage: " .. tostring(s.stage) .. " (legacy full climb/spread behavior)"
   end
   local before = config.climbListData and #(config.climbListData.steps or {}) or 0
   if config.climbListData then config.climbListData = M.filterClimbList(config.climbListData, s.targets) end

@@ -283,9 +283,9 @@ local function main()
       print("climb list: " .. (okL and (config.climbList .. " (" .. #list.steps .. " steps, "
         .. #list.targets .. " targets)") or ("MISSING " .. tostring(list))))
     end
-    -- the breeding stage (mc/stage.lua): stage 1 cuts the climb list down to
-    -- the stage targets' trees (Imperial) and turns the dislocator off
-    print(require("mc.stage").apply(config))
+    -- Stage 1 is the apiary-only Imperial climb; Stage 2 alveary sites default
+    -- to the full climb/spread policy unless the user explicitly overrides it.
+    print(require("mc.stage").apply(config, stage2 ~= nil))
     local t, terr = L.loadTemplates(config)
     print("templates: " .. (t and "loaded" or ("MISSING " .. tostring(terr))))
     -- traitmax settings (config.traitmax): GT speed templates, the speed
