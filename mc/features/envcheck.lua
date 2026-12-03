@@ -182,13 +182,16 @@ function M.check(f, cen, io_)
   for k in pairs(old) do if not new[k] then changed = true end end
   f.ctx.state.envBlocked = new
   if changed then
-    f.out.say("[envcheck] can't breed here (skipped, see notices): %s",
-      #res.order > 0 and table.concat(res.order, " -> ") or "none")
+    if #res.order == 0 then
+      f.out.say("[envcheck] no blocked mutations")
+    else
+      f.out.say("[envcheck] %d blocked mutation(s); details:", #res.order)
+    end
     for _, X in ipairs(res.order) do
       local info = res.blocked[X]
-      local detail = C.reportText(info.problems)
-      f.out.dbg("[envcheck] %s: %s x %s%s", X, info.recipe.princess, info.recipe.drone,
-        detail ~= "" and ("; " .. detail) or "")
+      local detail = C.blockedMutationText(X, info)
+      f.out.say("[envcheck] blocked mutation: %s", detail)
+      f.out.dbg("[envcheck] blocked mutation: %s", detail)
     end
   end
   return res

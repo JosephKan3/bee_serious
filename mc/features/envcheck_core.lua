@@ -18,9 +18,9 @@
       here, and the pen can't just grow it (pure princess + pure drone that
       can work here). Leaves (hive species) are never blocked: they aren't
       mutations.
-    - CHAINS: a blocked species' best recipe may need a parent that is itself
-      blocked (Fiendish needs Sinister). That parent is analysed too, and the
-      order lists parents first, as deep as it goes.
+    - BLOCKED MUTATIONS: each blocked result is reported with its selected
+      princess x drone recipe and the reasons that recipe cannot run here.
+      A blocked parent is analysed separately and reported before its child.
 --]]
 local M = {}
 
@@ -321,6 +321,19 @@ local function reasonText(probs)
   local parts = {}
   for _, p in ipairs(probs) do parts[#parts + 1] = p.text end
   return table.concat(parts, "; ")
+end
+
+function M.blockedMutationText(X, info)
+  local r = info.recipe
+  local reasons = {}
+  local reason = reasonText(info.problems)
+  if reason ~= "" then reasons[#reasons + 1] = reason end
+  for _, parent in ipairs(info.parentsBlocked or {}) do
+    reasons[#reasons + 1] = "parent " .. parent .. " is also blocked (see its mutation line)"
+  end
+  if #reasons == 0 then reasons[1] = "no feasible recipe in this pen" end
+  return string.format("%s princess x %s drone -> %s: %s",
+    r.princess, r.drone, X, table.concat(reasons, "; "))
 end
 
 --[[ the notice for blocked species X.

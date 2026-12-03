@@ -97,6 +97,11 @@ check("Salt report shows both its blocked Clay parent and its own climate",
   stage2Salt.blocked.Salt ~= nil
     and C.reportText(stage2Salt.blocked.Salt.problems)
       == "where it is Normal/Damp; result must be kept where it is Warm/Arid")
+local saltMutationText = C.blockedMutationText("Salt", stage2Salt.blocked.Salt)
+check("Salt diagnostic names the blocked mutation and its climate reasons",
+  saltMutationText:find("Clay princess x Aluminium drone -> Salt", 1, true) ~= nil
+    and saltMutationText:find("Normal/Damp", 1, true) ~= nil
+    and saltMutationText:find("Warm/Arid", 1, true) ~= nil, saltMutationText)
 local wanted = {}
 do
   local seen = {}
@@ -162,6 +167,8 @@ do
   check("notice: delivered pair is in the output chest", n.todo:find("Cultivated princess in the output chest", 1, true) ~= nil, n.todo)
   n = C.notice("Fiendish", b.Fiendish, res.neededBy, nil, false)
   check("notice: blocked parent -> breed it first", n.todo:find("breed Sinister first", 1, true) ~= nil, n.todo)
+  check("blocked mutation identifies blocked parent",
+    C.blockedMutationText("Fiendish", b.Fiendish):find("parent Sinister is also blocked", 1, true) ~= nil)
   n = C.notice("Clay", b.Clay, res.neededBy, nil, true)
   check("Clay notice says Damp", n.todo:find("Damp", 1, true) ~= nil and n.text:find("Damp", 1, true) ~= nil, n.text)
   check("no output chest: says set one up", n.todo:find("setup role 'o'", 1, true) ~= nil, n.todo)
@@ -343,6 +350,13 @@ local f = {
 E.startup(f)
 check("startup: Sinister blocked for the scheduler", ctx.state.envBlocked and ctx.state.envBlocked.Sinister)
 check("startup: Cultivated not blocked", not ctx.state.envBlocked.Cultivated)
+local startupOutput = table.concat(said, "\n")
+check("startup reports blocked mutation and reason instead of a chain",
+  startupOutput:find("[envcheck] blocked mutation:", 1, true) ~= nil
+    and startupOutput:find("Sinister", 1, true) ~= nil
+    and startupOutput:find("needs the Nether", 1, true) ~= nil
+    and startupOutput:find("can't breed here (skipped, see notices)", 1, true) == nil,
+  startupOutput)
 
 -- the pen: Cultivated 2P (1 surplus) + Modest drones 20 (4 surplus) in the working store
 local sinR = nil
