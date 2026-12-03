@@ -5,6 +5,8 @@ shipping. Each section says what we know and what still needs checking in-game.
 
 ## TODO: foundation blocks that aren't full blocks
 
+TODO: Extract the test world Kenny pen block mapping into layers for users to easily see each layer
+
 Some foundation blocks are not full, free-standing blocks. They have to be attached to a
 neighbouring block, and they **break when the transvector dislocator teleports them** unless the
 setup is built for it. Users need to be warned about this before they build the foundation array.
@@ -13,12 +15,12 @@ setup is built for it. Users need to be warned about this before they build the 
 Order and Entropy are damage values 0-5, Mixed is 6. In the Plains target set they are the
 foundations for:
 
-| Cluster | Mutation(s) |
-|---|---|
-| Entropy | Chaotic (Ethereal + Supernatural), Essentia (MagicBees: Ordered + Chaotic) |
-| Order | Ordered (Ethereal + Arcane) |
-| Air, Fire, Water, Earth | the elemental shard bees (currently skipped as targets) |
-| Mixed | Essentia (GT: Shadow Metal + Wither), not in the Plains set |
+| Cluster                 | Mutation(s)                                                                |
+| ----------------------- | -------------------------------------------------------------------------- |
+| Entropy                 | Chaotic (Ethereal + Supernatural), Essentia (MagicBees: Ordered + Chaotic) |
+| Order                   | Ordered (Ethereal + Arcane)                                                |
+| Air, Fire, Water, Earth | the elemental shard bees (currently skipped as targets)                    |
+| Mixed                   | Essentia (GT: Shadow Metal + Wither), not in the Plains set                |
 
 **Placement rule (from in-game experience):**
 
