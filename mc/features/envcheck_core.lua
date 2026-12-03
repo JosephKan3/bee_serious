@@ -304,6 +304,19 @@ local function whereText(probs)
 end
 M.whereText = whereText
 
+local function reportText(probs)
+  local parts, seen = {}, {}
+  local function add(text)
+    if text and not seen[text] then seen[text] = true; parts[#parts + 1] = text end
+  end
+  for _, p in ipairs(probs) do
+    add(p.where)
+    if p.keep then add("result must be kept " .. p.keep) end
+  end
+  return table.concat(parts, "; ")
+end
+M.reportText = reportText
+
 local function reasonText(probs)
   local parts = {}
   for _, p in ipairs(probs) do parts[#parts + 1] = p.text end

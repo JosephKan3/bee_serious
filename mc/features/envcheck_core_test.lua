@@ -45,6 +45,10 @@ local plains = dofile("mc/plains_targets.lua")
 local FOUND = {}
 for _, l in ipairs(plains.foundations) do FOUND[l] = true end
 local PEN = { temp = "Normal", hum = "Normal", biomes = { plains = true }, foundations = FOUND, gtMachine = true }
+local STAGE2_PEN = {
+  climates = { { "Normal", "Normal" }, { "Icy", "Normal" }, { "Hellish", "Arid" }, { "Warm", "Damp" } },
+  biomes = { plains = true }, foundations = FOUND, gtMachine = true,
+}
 
 -- conditions --------------------------------------------------------------
 do
@@ -73,11 +77,26 @@ check("Clay can't work in Normal/Normal (Damp)", not C.works("Clay", PEN, data))
 check("Meadows works (hive default)", C.works("Meadows", PEN, data))
 check("Cultivated works", C.works("Cultivated", PEN, data))
 check("Clay works in a swamp", C.works("Clay", { temp = "Normal", hum = "Damp" }, data))
+check("diagnostic report includes the result's required climate",
+  C.reportText({ { keep = "where it is Normal/Damp" } })
+    == "result must be kept where it is Normal/Damp")
+check("diagnostic report includes recipe and result constraints",
+  C.reportText({ { where = "in the Nether" }, { keep = "where it is Warm/Arid" } })
+    == "in the Nether; result must be kept where it is Warm/Arid")
 
 -- the plains pen ------------------------------------------------------------
 local listed = {}
 for _, st in ipairs(plains.steps) do listed[st.result] = { st } end
 local function recipesOf(X) return listed[X] or byResult[X] or {} end
+local stage2Salt = C.analyze({ wanted = { "Salt" }, recipesOf = recipesOf, pen = STAGE2_PEN, data = data })
+check("Stage 2 sites cannot work Clay's Normal/Damp climate",
+  not C.works("Clay", STAGE2_PEN, data))
+check("Stage 2 sites cannot work Salt's Warm/Arid climate",
+  not C.works("Salt", STAGE2_PEN, data))
+check("Salt report shows both its blocked Clay parent and its own climate",
+  stage2Salt.blocked.Salt ~= nil
+    and C.reportText(stage2Salt.blocked.Salt.problems)
+      == "where it is Normal/Damp; result must be kept where it is Warm/Arid")
 local wanted = {}
 do
   local seen = {}

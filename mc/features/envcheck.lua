@@ -185,8 +185,10 @@ function M.check(f, cen, io_)
     f.out.say("[envcheck] can't breed here (skipped, see notices): %s",
       #res.order > 0 and table.concat(res.order, " -> ") or "none")
     for _, X in ipairs(res.order) do
-      f.out.dbg("[envcheck] %s: %s x %s; %s", X, res.blocked[X].recipe.princess, res.blocked[X].recipe.drone,
-        C.whereText(res.blocked[X].problems))
+      local info = res.blocked[X]
+      local detail = C.reportText(info.problems)
+      f.out.dbg("[envcheck] %s: %s x %s%s", X, info.recipe.princess, info.recipe.drone,
+        detail ~= "" and ("; " .. detail) or "")
     end
   end
   return res
