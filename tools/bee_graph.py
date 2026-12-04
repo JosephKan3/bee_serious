@@ -173,3 +173,16 @@ def lbl(sp):
 def climate(sp):
     d = species.get(sp)
     return "{} / {}".format(d["temp"], d["hum"]) if d else "?"
+
+
+def short(c):
+    """a mutation condition from bee_mutations.dat in the docs' short form ("temperature: Icy")"""
+    c = re.sub(r"^Requires (.*) as a foundation\.$", r"foundation: \1", c)
+    c = re.sub(r"^Required Dimension (.*)$", r"dimension: \1", c)
+    c = re.sub(r"^Required Biome (.*)$", r"biome: \1", c)
+    c = re.sub(r"^Occurs within (?:a |biomes like: )(.*?)(?: biome)?\.?$", r"biome: \1", c)
+    c = re.sub(r"^Requires (.*) temperature\.$", r"temperature: \1", c)
+    c = re.sub(r"^Requires temperature between (.*)\.$", r"temperature: \1", c)
+    c = re.sub(r"^Requires (.*) humidity\.$", r"humidity: \1", c)
+    c = re.sub(r"^During the night\.$", "time: night", c)
+    return c

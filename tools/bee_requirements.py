@@ -162,7 +162,7 @@ for m in re.finditer(r"cfg (\w+) \{(?:(?!cfg \w+ \{\s*Dominant).)*?Base = \"([\w
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bee_graph import (CCOST, ccls, climate, cost, lbl, leaves, mods_of, muts, recipe, species,  # noqa: E402
-                       steps, tree_species, uid_key)
+                       short, steps, tree_species, uid_key)
 
 
 def flower_of(sp):
@@ -175,18 +175,6 @@ def flower_of(sp):
 tiers = {}
 for r in csv.DictReader(open(os.path.join(REPO, "docs", "bee_tierlist.csv"), encoding="utf-8-sig")):
     tiers[(r["Bee"], r["Mod"])] = r["Tier"]
-def short(c):
-    c = re.sub(r"^Requires (.*) as a foundation\.$", r"foundation: \1", c)
-    c = re.sub(r"^Required Dimension (.*)$", r"dimension: \1", c)
-    c = re.sub(r"^Required Biome (.*)$", r"biome: \1", c)
-    c = re.sub(r"^Occurs within (?:a |biomes like: )(.*?)(?: biome)?\.?$", r"biome: \1", c)
-    c = re.sub(r"^Requires (.*) temperature\.$", r"temperature: \1", c)
-    c = re.sub(r"^Requires temperature between (.*)\.$", r"temperature: \1", c)
-    c = re.sub(r"^Requires (.*) humidity\.$", r"humidity: \1", c)
-    c = re.sub(r"^During the night\.$", "time: night", c)
-    return c
-
-
 TORD = {"S": 0, "A": 1, "B": 2, "C": 3, "D": 4, "F": 5}
 L = []
 A = L.append

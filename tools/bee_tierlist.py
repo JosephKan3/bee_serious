@@ -168,12 +168,63 @@ TRAIT = {
 
 # ------------------------------------------------------------- the graph
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bee_graph import cost, lbl, leaves, tree_species  # noqa: E402
+from bee_graph import cost, lbl, leaves, recipe, short, species, tree_species  # noqa: E402
+from alveary import HUMS, TEMPS, build  # noqa: E402
 
 
 def tree(target):
     """every species in target's cheapest breeding tree (parents, leaves), not target"""
     return tree_species(target) - {target}
+
+
+# ------------------------------------------------------- alveary settings
+def band_range(cond, order):
+    """'temperature: Icy and Cold' -> ['Icy', 'Cold']; a single band -> [band]"""
+    v = cond.split(": ", 1)[1]
+    lo, _, hi = v.partition(" and ")
+    i, j = order.index(lo), order.index(hi or lo)
+    return order[min(i, j):max(i, j) + 1]
+
+
+def nearest(want, have, order):
+    """the band in want closest to have (have itself if allowed)"""
+    return min(want, key=lambda b: (abs(order.index(b) - order.index(have)), order.index(b)))
+
+
+def work_cell(sp):
+    d = species.get(sp)
+    if not d:
+        return "?"
+    return "{}/{}: {}".format(d["temp"], d["hum"], build(d["temp"], d["hum"]))
+
+
+def breed_cell(sp):
+    """the cheapest recipe, the alveary its mutation runs in, and its other conditions"""
+    if sp not in recipe:
+        return "hive species (no mutation)"
+    a, b, ch, conds = recipe[sp]
+    conds = [short(c) for c in conds]
+    pt, ph = species[a]["temp"], species[a]["hum"]   # allele1 = the princess: she must work there
+    t, h, rest = pt, ph, []
+    for c in conds:
+        if c.startswith("temperature: "):
+            t = nearest(band_range(c, TEMPS), pt, TEMPS)
+        elif c.startswith("humidity: "):
+            h = nearest(band_range(c, HUMS), ph, HUMS)
+        else:
+            rest.append(c)
+    s = "{} ♀ + {} {:g}%; alveary {}/{}: {}".format(lbl(a), lbl(b), ch, t, h, build(t, h))
+    tol = []
+    dt, dh = TEMPS.index(t) - TEMPS.index(pt), HUMS.index(h) - HUMS.index(ph)
+    if dt:
+        tol.append("temperature {} {}".format("up" if dt > 0 else "down", abs(dt)))
+    if dh:
+        tol.append("humidity {} {}".format("up" if dh > 0 else "down", abs(dh)))
+    if tol:
+        s += "; princess ({}/{}) needs tolerance {}".format(pt, ph, ", ".join(tol))
+    if rest:
+        s += "; also " + ", ".join(rest)
+    return s
 
 
 # --------------------------------------------------------- the species list
@@ -281,13 +332,25 @@ A("Caveats: Product is my judgment of GTNH value, not a measured number. Parent 
 A("cheapest tree; the quest guide sometimes recommends a different recipe. Speciality outputs need")
 A("the bee's climate.")
 A("")
+A("**Alveary columns** (`tools/alveary.py`, numbers from the Forestry 4.10.17 jar). Both assume a Plains")
+A("pen (Normal/Normal) and bees with no tolerance genes. Per part: heater +0.3 temperature; fan -0.2;")
+A("water hygroregulator -0.1 temperature, +0.2 humidity; lava hygroregulator +0.1, -0.2 (Plains is 0.8 /")
+A("0.4). Hellish needs an ExtraBees Alveary Stimulator with a Nether circuit (Blazing tube) and no net")
+A("cooling.")
+A("")
+A("- **Works in**: the bee's own climate and the cheapest build that gives it, so it works as a queen.")
+A("- **Breed**: the cheapest recipe (♀ = the princess, allele1; the drone is the other), the climate")
+A("  the mutation runs in and its build, then anything else it needs (foundation, biome, ...). The")
+A("  climate is the princess's own unless the mutation requires another; then it's the allowed climate")
+A("  closest to hers, and she needs that much tolerance to work there.")
+A("")
 for tv in (5, 4, 3, 2, 1, 0):
     grp = [b for b in out if b["overall"] == tv]
     grp.sort(key=lambda b: (-b["prod"], -b["par"], -b["raw"], b["name"]))
     A("## {} tier ({} bees)".format(TIER[tv], len(grp)))
     A("")
-    A("| Bee | Mod | Product | Parent | Why |")
-    A("|---|---|---|---|---|")
+    A("| Bee | Mod | Product | Parent | Why | Works in (alveary) | Breed (cheapest recipe, alveary) |")
+    A("|---|---|---|---|---|---|---|")
     for b in grp:
         bits = []
         if b["pnote"]:
@@ -301,8 +364,9 @@ for tv in (5, 4, 3, 2, 1, 0):
         if b["leads"]:
             lead = ", ".join(b["leads"][:6]) + (" +{} more".format(len(b["leads"]) - 6) if len(b["leads"]) > 6 else "")
             bits.append("leads to " + lead)
-        A("| {}{} | {} | {} | {} | {} |".format(b["name"], " 📜" if b["quest"] else "", b["mod"], TIER[b["prod"]],
-                                              TIER[b["par"]], "; ".join(bits)))
+        A("| {}{} | {} | {} | {} | {} | {} | {} |".format(
+            b["name"], " 📜" if b["quest"] else "", b["mod"], TIER[b["prod"]], TIER[b["par"]], "; ".join(bits),
+            work_cell((b["name"], b["mod"])), breed_cell((b["name"], b["mod"]))))
     A("")
 sys.stdout.reconfigure(encoding="utf-8")
 print("\n".join(L))
