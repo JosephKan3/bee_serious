@@ -305,15 +305,16 @@ function renderFilters() {
 }
 
 let current = null;
+// id null = nothing picked: no ancestry, nothing dimmed except by filters and tier chips
 function select(id, scroll = true) {
-  const n = byId.get(id); if (!n) return;
-  current = id;
-  const anc = ancestry(id), set = new Set(anc), kids = new Set(n.kids), desc = descendants(id), hits = hitSet(),
-    reach = reachSet();
+  const n = id == null ? null : byId.get(id); if (id != null && !n) return;
+  current = n ? id : null;
+  const anc = n ? ancestry(id) : [], set = new Set(anc), kids = new Set(n ? n.kids : []),
+    desc = n ? descendants(id) : new Map(), hits = hitSet(), reach = reachSet();
   for (const [k, g] of gEl) {
     g.classList.toggle("own", owned.has(k));
     g.classList.toggle("reach", reach.has(k));
-    const tierOk = show.has(byId.get(k).tier), tree = set.has(k) || desc.has(k);
+    const tierOk = show.has(byId.get(k).tier), tree = !n || set.has(k) || desc.has(k);
     if (hits) {  // filtering: matches stand out, the picked bee's tree stays faintly visible
       const hit = hits.has(k);
       g.classList.toggle("hit", hit);
@@ -341,6 +342,12 @@ function select(id, scroll = true) {
     }
   }
   svg.querySelector("#edges").innerHTML = e;
+  if (!n) {
+    document.getElementById("side").innerHTML = `<h2>No bee picked</h2><p class="why">Click a bee on the map, or search
+      for one, to see its ancestry, breeding order and traits. Click the picked bee again to clear it.</p>`;
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
+    return;
+  }
   renderSide(n, anc);
   if (scroll) {
     const [x, y] = pos(id), map = document.getElementById("map");
@@ -408,10 +415,10 @@ document.addEventListener("click", ev => {
   if (rm) { filters.splice(+rm.dataset.rm, 1); renderFilters(); select(current, false); return; }
   const g = ev.target.closest(".node");
   if (g && (ev.shiftKey || ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); toggleOwned(g.dataset.id); return; }
-  if (g) select(g.dataset.id, false);
+  if (g) select(g.dataset.id === current ? null : g.dataset.id, false);
 });
 svg.addEventListener("keydown", ev => {
-  const g = ev.target.closest(".node"); if (g && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); select(g.dataset.id, false); }
+  const g = ev.target.closest(".node"); if (g && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); select(g.dataset.id === current ? null : g.dataset.id, false); }
 });
 const dl = document.getElementById("names");
 dl.innerHTML = NODES.map(n => `<option value="${esc(n.label)}"></option>`).join("");
