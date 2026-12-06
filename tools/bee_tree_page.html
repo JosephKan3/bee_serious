@@ -1,0 +1,259 @@
+<title>GTNH Bee Breeding Tree</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a working map. Left, the whole breeding DAG in layer columns; right, the picked bee's recipe
+   and breeding order. Honeycomb amber is the one accent; tier colours are semantic, not decoration. */
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --fg: #1c2230; --muted: #5d6677; --line: #dde1e8; --faint: #eceff4;
+  --accent: #b7791f; --accent-soft: #f6e7c8; --edge: #b7791f; --edge2: #7a8699;
+  --tS: #c0392b; --tA: #d4740b; --tB: #b89a00; --tC: #3f8f5a; --tD: #4a78b5; --tF: #8a8f99;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12151b; --panel: #1a1e26; --fg: #e6e9ef; --muted: #98a1b2; --line: #2c323d; --faint: #222731;
+  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8;
+  --tS: #ef6b5b; --tA: #f0973d; --tB: #d9c14a; --tC: #5fbf7f; --tD: #6f9be0; --tF: #8f96a3; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #12151b; --panel: #1a1e26; --fg: #e6e9ef; --muted: #98a1b2; --line: #2c323d; --faint: #222731;
+  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8;
+  --tS: #ef6b5b; --tA: #f0973d; --tB: #d9c14a; --tC: #5fbf7f; --tD: #6f9be0; --tF: #8f96a3; color-scheme: dark }
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--fg); font: 14px/1.5 var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 32px }
+header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; margin-bottom: 16px }
+h1 { font: 700 1.6rem/1.1 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance }
+.sub { color: var(--muted); margin: 4px 0 0; max-width: 70ch }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+input[type=search] { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--fg); width: 15rem; max-width: 100% }
+input:focus-visible, button:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.tiers { display: flex; gap: 4px }
+.chip { font: 600 12px/1 var(--mono); border: 1px solid var(--line); background: var(--panel); color: var(--fg);
+  padding: 6px 8px; border-radius: 5px; cursor: pointer }
+.chip[aria-pressed=false] { opacity: .4 }
+.chip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: 0 }
+.wrap { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; align-items: start }
+@media (max-width: 900px) { .wrap { grid-template-columns: minmax(0, 1fr) } }
+.map { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: 78vh; min-width: 0 }
+.map svg { display: block }
+.side { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0;
+  max-height: 78vh; overflow: auto; position: sticky; top: env(safe-area-inset-top, 0px) }
+.side h2 { font: 700 1.35rem/1.15 var(--display); margin: 0 }
+.meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 10px }
+.pill { font: 600 11px/1 var(--mono); padding: 4px 7px; border-radius: 4px; background: var(--faint); color: var(--muted);
+  letter-spacing: .03em }
+.pill.tier { color: #fff }
+.why { color: var(--muted); margin: 0 0 12px }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 14px }
+dt { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; padding-top: 2px }
+dd { margin: 0 }
+h3 { font: 600 12px/1 var(--body); text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 16px 0 8px }
+ol.steps { margin: 0; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 8px }
+ol.steps li { counter-increment: s; display: grid; grid-template-columns: 2.2em 1fr; gap: 0 6px }
+ol.steps li::before { content: counter(s); font: 500 12px/1.6 var(--mono); color: var(--muted); text-align: right }
+.st b { font-weight: 600 }
+.st .r { font-family: var(--mono); font-size: 12.5px }
+.st .a { color: var(--muted); font-size: 12.5px }
+.st .c { color: var(--accent); font-size: 12.5px }
+a.bee { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; cursor: pointer }
+a.bee:hover { text-decoration-color: var(--accent) }
+.bases, .kids { display: flex; flex-wrap: wrap; gap: 4px 10px }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); font-size: 12px; margin-top: 10px }
+.legend svg { vertical-align: middle; margin-right: 4px }
+.node rect { stroke-width: 1 }
+.node text { font: 11px var(--body); fill: var(--fg); pointer-events: none }
+.node { cursor: pointer }
+.node.dim { opacity: .22 }
+.node.off { opacity: .05 }
+.node.sel rect { stroke: var(--accent); stroke-width: 2.5 }
+.node.kid rect { stroke-dasharray: 3 2; stroke: var(--accent) }
+.colhead { font: 600 11px var(--mono); fill: var(--muted); letter-spacing: .05em }
+@media (prefers-reduced-motion: no-preference) { .node { transition: opacity .15s } }
+</style>
+
+<header>
+  <div>
+    <h1>GTNH Bee Breeding Tree</h1>
+    <p class="sub">All 441 bees by layer, each with its cheapest recipe from the 18 base species. Pick a bee to light up its ancestry and get the order to breed it.</p>
+  </div>
+  <div class="controls">
+    <input id="q" type="search" list="names" placeholder="Find a bee…" aria-label="Find a bee">
+    <datalist id="names"></datalist>
+    <div class="tiers" id="tiers" role="group" aria-label="Show tiers"></div>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="map" id="map"></div>
+  <aside class="side" id="side" aria-live="polite"></aside>
+</div>
+
+<script>
+const RAW = /*DATA*/[];
+// unpack: [name, mod, label|0, layer, tier, product, why, temp, hum, work, alt, rec|0]
+const NODES = RAW.map((a, i) => ({id: String(i), name: a[0], mod: a[1], label: a[2] || a[0], layer: a[3], tier: a[4],
+  product: a[5], why: a[6], temp: a[7], hum: a[8], work: a[9], alt: a[10], kids: [],
+  rec: a[11] ? {p: String(a[11][0]), d: String(a[11][1]), ch: a[11][2], t: a[11][3], h: a[11][4], build: a[11][5],
+    tol: a[11][6], cond: a[11][7]} : null}));
+for (const n of NODES) if (n.rec) for (const p of new Set([n.rec.p, n.rec.d])) NODES[+p].kids.push(n.id);
+for (const n of NODES) n.kids.sort((a, b) => NODES[+a].label.localeCompare(NODES[+b].label));
+const TIERS = ["S", "A", "B", "C", "D", "F"];
+const byId = new Map(NODES.map(n => [n.id, n]));
+const show = new Set(TIERS.concat("?"));
+const slug = n => (n.name + "-" + n.mod).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+
+// ---- layout: one column per layer, rows ordered by the parents' average row (a few sweeps)
+const W = 132, H = 17, GAPY = 3, COLW = 168, TOP = 30, LEFT = 10;
+const cols = [];
+for (const n of NODES) (cols[n.layer] ||= []).push(n);
+const tierRank = t => (TIERS.indexOf(t) + 7) % 7;
+cols.forEach(c => c.sort((a, b) => tierRank(a.tier) - tierRank(b.tier) || a.name.localeCompare(b.name)));
+const row = new Map();
+const setRows = () => cols.forEach(c => c.forEach((n, i) => row.set(n.id, i)));
+setRows();
+for (let pass = 0; pass < 4; pass++) {
+  for (let l = 1; l < cols.length; l++) {
+    const bc = n => n.rec ? (row.get(n.rec.p) * cols[l].length / Math.max(1, cols[byId.get(n.rec.p).layer].length)
+      + row.get(n.rec.d) * cols[l].length / Math.max(1, cols[byId.get(n.rec.d).layer].length)) / 2 : 0;
+    const v = new Map(cols[l].map(n => [n.id, bc(n)]));
+    cols[l].sort((a, b) => v.get(a.id) - v.get(b.id));
+    cols[l].forEach((n, i) => row.set(n.id, i));
+  }
+}
+const pos = id => { const n = byId.get(id); return [LEFT + n.layer * COLW, TOP + row.get(id) * (H + GAPY)]; };
+const tallest = Math.max(...cols.map(c => c.length));
+const SVGW = LEFT * 2 + (cols.length - 1) * COLW + W, SVGH = TOP + tallest * (H + GAPY) + 10;
+
+const NS = "http://www.w3.org/2000/svg";
+const svg = document.createElementNS(NS, "svg");
+svg.setAttribute("width", SVGW); svg.setAttribute("height", SVGH);
+svg.setAttribute("viewBox", `0 0 ${SVGW} ${SVGH}`);
+svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Bee breeding map, one column per layer");
+let html = cols.map((c, l) => `<text class="colhead" x="${LEFT + l * COLW}" y="18">LAYER ${l} · ${c.length}</text>`).join("");
+html += `<g id="edges"></g>`;
+for (const n of NODES) {
+  const [x, y] = pos(n.id);
+  const lab = n.label.length > 19 ? n.label.slice(0, 18) + "…" : n.label;
+  html += `<g class="node" data-id="${esc(n.id)}" transform="translate(${x},${y})" tabindex="0" role="button" aria-label="${esc(n.label)}, tier ${n.tier}">
+    <title>${esc(n.label)} (${esc(n.mod)}) · tier ${n.tier}</title>
+    <rect width="${W}" height="${H}" rx="3" fill="var(--faint)" stroke="var(--line)"></rect>
+    <rect width="4" height="${H}" rx="1" fill="var(--t${n.tier === "?" ? "F" : n.tier})" stroke="none"></rect>
+    <text x="9" y="12.5">${esc(lab)}</text></g>`;
+}
+svg.innerHTML = html;
+document.getElementById("map").appendChild(svg);
+const gEl = new Map([...svg.querySelectorAll(".node")].map(g => [g.dataset.id, g]));
+
+// ---- ancestry and breeding order (parents before children, like bee_graph.steps)
+function ancestry(id) {
+  const out = [], seen = new Set();
+  (function go(x) {
+    if (seen.has(x)) return; seen.add(x);
+    const n = byId.get(x);
+    if (n.rec) { go(n.rec.p); go(n.rec.d); }
+    out.push(x);
+  })(id);
+  return out;
+}
+
+let current = null;
+function select(id, scroll = true) {
+  const n = byId.get(id); if (!n) return;
+  current = id;
+  const anc = ancestry(id), set = new Set(anc), kids = new Set(n.kids);
+  for (const [k, g] of gEl) {
+    const tierOk = show.has(byId.get(k).tier);
+    g.classList.toggle("dim", !set.has(k) && !kids.has(k));
+    g.classList.toggle("off", !tierOk && !set.has(k));
+    g.classList.toggle("sel", k === id);
+    g.classList.toggle("kid", kids.has(k));
+  }
+  // edges: princess solid, drone dashed
+  let e = "";
+  for (const k of anc) {
+    const m = byId.get(k); if (!m.rec) continue;
+    const [x2, y2] = pos(k);
+    for (const [pid, dash] of [[m.rec.p, ""], [m.rec.d, ' stroke-dasharray="4 3"']]) {
+      const [x1, y1] = pos(pid);
+      const sx = x1 + W, sy = y1 + H / 2, ex = x2, ey = y2 + H / 2, mx = (sx + ex) / 2;
+      e += `<path d="M${sx},${sy} C${mx},${sy} ${mx},${ey} ${ex},${ey}" fill="none" stroke="var(--${dash ? "edge2" : "edge"})" stroke-width="1.4"${dash} opacity=".85"></path>`;
+    }
+  }
+  svg.querySelector("#edges").innerHTML = e;
+  renderSide(n, anc);
+  if (scroll) {
+    const [x, y] = pos(id), map = document.getElementById("map");
+    map.scrollTo({left: Math.max(0, x - map.clientWidth / 2), top: Math.max(0, y - map.clientHeight / 2), behavior: "smooth"});
+  }
+  try { history.replaceState(null, "", "#" + slug(n)); } catch (_) {}
+}
+
+const link = id => { const n = byId.get(id); return `<a class="bee" data-go="${esc(id)}">${esc(n.label)}</a>`; };
+const tierPill = n => `<span class="pill tier" style="background:var(--t${n.tier === "?" ? "F" : n.tier})">TIER ${n.tier}</span>`;
+function stepHtml(m) {
+  const r = m.rec;
+  const alv = `${r.t}/${r.h}: ${esc(r.build)}`;
+  return `<li><div class="st"><b>${link(m.id)}</b> <span class="r">= ${link(r.p)} ♀ × ${link(r.d)} · ${r.ch}%</span>
+    <div class="a">Alveary ${alv}${r.tol ? `; princess needs tolerance ${esc(r.tol)}` : ""}</div>
+    ${r.cond.length ? `<div class="c">Also: ${esc(r.cond.join(", "))}</div>` : ""}</div></li>`;
+}
+function renderSide(n, anc) {
+  const bases = anc.filter(k => !byId.get(k).rec);
+  const order = anc.filter(k => byId.get(k).rec);
+  const conds = order.filter(k => byId.get(k).rec.cond.length).length;
+  let h = `<h2>${esc(n.label)}</h2>
+    <div class="meta">${tierPill(n)}<span class="pill">${esc(n.mod)}</span><span class="pill">LAYER ${n.layer}</span>
+      <span class="pill">PRODUCT ${esc(n.product)}</span>${n.alt ? `<span class="pill">+${n.alt} OTHER RECIPES</span>` : ""}</div>
+    ${n.why ? `<p class="why">${esc(n.why)}</p>` : ""}
+    <dl><dt>Climate</dt><dd>${n.temp} / ${n.hum}</dd>
+      <dt>Works in</dt><dd>${esc(n.work)}</dd>
+      <dt>Tree</dt><dd>${order.length} mutation${order.length === 1 ? "" : "s"} from ${bases.length} base species${conds ? `, ${conds} with special conditions` : ""}</dd></dl>`;
+  if (!n.rec) h += `<p class="why">Base species: found in hives, no mutation makes it.</p>`;
+  h += `<h3>Base species needed</h3><div class="bases">${bases.map(link).join("")}</div>`;
+  if (order.length) h += `<h3>Breeding order</h3><ol class="steps">${order.map(k => stepHtml(byId.get(k))).join("")}</ol>`;
+  if (n.kids.length) h += `<h3>Parent of (${n.kids.length})</h3><div class="kids">${n.kids.map(link).join("")}</div>`;
+  h += `<div class="legend"><span><svg width="26" height="6"><path d="M0,3H26" stroke="var(--edge)" stroke-width="2"/></svg>princess</span>
+    <span><svg width="26" height="6"><path d="M0,3H26" stroke="var(--edge2)" stroke-width="2" stroke-dasharray="4 3"/></svg>drone</span>
+    <span>dashed outline = bees this one is a parent of</span></div>`;
+  const side = document.getElementById("side");
+  side.innerHTML = h; side.scrollTop = 0;
+}
+
+// ---- interaction
+document.addEventListener("click", ev => {
+  const a = ev.target.closest("[data-go]"); if (a) { ev.preventDefault(); select(a.dataset.go); return; }
+  const g = ev.target.closest(".node"); if (g) select(g.dataset.id, false);
+});
+svg.addEventListener("keydown", ev => {
+  const g = ev.target.closest(".node"); if (g && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); select(g.dataset.id, false); }
+});
+const dl = document.getElementById("names");
+dl.innerHTML = NODES.map(n => `<option value="${esc(n.label)}"></option>`).join("");
+const byLabel = new Map(NODES.map(n => [n.label.toLowerCase(), n.id]));
+document.getElementById("q").addEventListener("input", ev => {
+  const v = ev.target.value.trim().toLowerCase();
+  const id = byLabel.get(v) || (v.length > 2 && NODES.find(n => n.label.toLowerCase().startsWith(v))?.id);
+  if (id) select(id);
+});
+const tiersEl = document.getElementById("tiers");
+tiersEl.innerHTML = TIERS.map(t => `<button class="chip" aria-pressed="true" data-t="${t}"><i style="background:var(--t${t})"></i>${t}</button>`).join("");
+tiersEl.addEventListener("click", ev => {
+  const b = ev.target.closest(".chip"); if (!b) return;
+  const on = b.getAttribute("aria-pressed") !== "true";
+  b.setAttribute("aria-pressed", on); on ? show.add(b.dataset.t) : show.delete(b.dataset.t);
+  select(current, false);
+});
+function fromHash() {
+  const h = (location.hash || "").slice(1).toLowerCase();
+  const n = h && NODES.find(x => slug(x) === h);
+  select(n ? n.id : (NODES.find(x => x.name === "Platinum") || NODES[0]).id);
+}
+window.addEventListener("hashchange", fromHash);
+fromHash();
+</script>
