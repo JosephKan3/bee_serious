@@ -8,6 +8,7 @@
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --fg: #1c2230; --muted: #5d6677; --line: #dde1e8; --faint: #eceff4;
   --accent: #b7791f; --accent-soft: #f6e7c8; --edge: #b7791f; --edge2: #7a8699;
+  --reach: #1f8a5b; --reach-soft: #d6f2e3; --own: #2b6cb0;
   --tS: #c0392b; --tA: #d4740b; --tB: #b89a00; --tC: #3f8f5a; --tD: #4a78b5; --tF: #8a8f99;
   --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
   --body: "Inter", "Segoe UI", system-ui, sans-serif;
@@ -15,11 +16,11 @@
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #12151b; --panel: #1a1e26; --fg: #e6e9ef; --muted: #98a1b2; --line: #2c323d; --faint: #222731;
-  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8;
+  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8; --reach: #4fd18f; --reach-soft: #183a2a; --own: #6fa8f0;
   --tS: #ef6b5b; --tA: #f0973d; --tB: #d9c14a; --tC: #5fbf7f; --tD: #6f9be0; --tF: #8f96a3; color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #12151b; --panel: #1a1e26; --fg: #e6e9ef; --muted: #98a1b2; --line: #2c323d; --faint: #222731;
-  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8;
+  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8; --reach: #4fd18f; --reach-soft: #183a2a; --own: #6fa8f0;
   --tS: #ef6b5b; --tA: #f0973d; --tB: #d9c14a; --tC: #5fbf7f; --tD: #6f9be0; --tF: #8f96a3; color-scheme: dark }
 * { box-sizing: border-box }
 body { background: var(--bg); color: var(--fg); font: 14px/1.5 var(--body);
@@ -71,9 +72,14 @@ a.bee:hover { text-decoration-color: var(--accent) }
 .node { cursor: pointer }
 .node.dim { opacity: .22 }
 .node.desc { opacity: .62 }
-.node.hit { opacity: 1 }
+.node.hit, .node.reach { opacity: 1 }
 .node.off { opacity: .06 }
 .node.hit rect:first-child { fill: var(--accent-soft); stroke: var(--accent) }
+.node .ownmark { display: none; fill: var(--own) }
+.node.own .ownmark { display: inline }
+.node.own text { font-weight: 600 }
+.node.reach rect:first-child { stroke: var(--reach); stroke-width: 2.2 }
+.node.reach:not(.hit) rect:first-child { fill: var(--reach-soft) }
 .node.sel rect { stroke: var(--accent); stroke-width: 2.5 }
 .node.kid rect { stroke-dasharray: 3 2; stroke: var(--accent) }
 .node.desc rect:first-child { stroke-dasharray: 1.5 2; stroke: var(--edge2) }
@@ -103,6 +109,19 @@ dl.traits dd button { font: inherit; background: none; border: 0; padding: 0; co
 dl.traits dd button:hover { text-decoration-color: var(--accent) }
 dl.traits dd .no { color: var(--muted) }
 .hint { color: var(--muted); font-size: 12px; margin: -6px 0 10px }
+.owned { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px }
+.owned .row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center }
+.owned h4 { font: 600 12px var(--body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 }
+.ochips { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 8px; max-height: 6.2em; overflow: auto }
+.ochip { font: 500 12.5px var(--body); border: 1px solid var(--own); border-radius: 999px; padding: 2px 4px 2px 9px;
+  display: inline-flex; gap: 4px; align-items: center }
+.ochip button { border: 0; background: none; color: var(--muted); cursor: pointer; font: 600 13px/1 var(--body); padding: 2px 5px; border-radius: 999px }
+.ochip button:hover { color: var(--fg); background: var(--faint) }
+.rcount { font: 600 13px var(--mono); color: var(--reach) }
+.rlist { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 6px; font-size: 13px; max-height: 6.2em; overflow: auto }
+.ownbtn { margin: 0 0 12px }
+.ownbtn.on { border-color: var(--own); color: var(--own) }
+.canbreed { border-left: 3px solid var(--reach); background: var(--reach-soft); padding: 8px 10px; border-radius: 4px; margin: 0 0 12px; font-size: 13px }
 .colhead { font: 600 11px var(--mono); fill: var(--muted); letter-spacing: .05em }
 @media (prefers-reduced-motion: no-preference) { .node { transition: opacity .15s } }
 </style>
@@ -126,6 +145,14 @@ dl.traits dd .no { color: var(--muted) }
   </div>
 </header>
 
+<section class="owned" id="owned" aria-live="polite">
+  <div class="row"><h4>Bees you own</h4><span class="rcount" id="ocount"></span>
+    <button class="btn" id="obase" type="button">Add the 18 base species</button>
+    <button class="btn" id="oclear" type="button">Clear owned</button></div>
+  <div class="ochips" id="ochips"></div>
+  <div id="reachbox"></div>
+</section>
+
 <section class="filters" id="filters" hidden aria-live="polite">
   <div class="fhead"><span class="fcount" id="fcount"></span><span id="fchips" class="fhead"></span>
     <button class="btn" id="fclear" type="button">Clear</button></div>
@@ -141,11 +168,13 @@ dl.traits dd .no { color: var(--muted) }
 const RAW = /*DATA*/[];
 // traits: [json key, label, values in display order, kind: ord (ordered low to high) | tol | bool | set]
 const TRAITS = /*TRAITS*/[];
-// unpack: [name, mod, label|0, layer, tier, product, why, temp, hum, work, alt, rec|0, trait value indexes|0]
+// unpack: [name, mod, label|0, layer, tier, product, why, temp, hum, work, alt, rec|0, trait value indexes|0,
+//          every recipe's parents flat [p, d, ...]]
 const NODES = RAW.map((a, i) => ({id: String(i), name: a[0], mod: a[1], label: a[2] || a[0], layer: a[3], tier: a[4],
   product: a[5], why: a[6], temp: a[7], hum: a[8], work: a[9], alt: a[10], kids: [],
   rec: a[11] ? {p: String(a[11][0]), d: String(a[11][1]), ch: a[11][2], t: a[11][3], h: a[11][4], build: a[11][5],
-    tol: a[11][6], cond: a[11][7]} : null, tr: a[12] || null}));
+    tol: a[11][6], cond: a[11][7]} : null, tr: a[12] || null,
+  pairs: (a[13] || []).reduce((o, x, i, arr) => (i % 2 ? o : o.concat([[String(x), String(arr[i + 1])]])), [])}));
 for (const n of NODES) if (n.rec) for (const p of new Set([n.rec.p, n.rec.d])) NODES[+p].kids.push(n.id);
 for (const n of NODES) n.kids.sort((a, b) => NODES[+a].label.localeCompare(NODES[+b].label));
 const TIERS = ["S", "A", "B", "C", "D", "F"];
@@ -190,7 +219,8 @@ for (const n of NODES) {
     <title>${esc(n.label)} (${esc(n.mod)}) · tier ${n.tier}</title>
     <rect width="${W}" height="${H}" rx="3" fill="var(--faint)" stroke="var(--line)"></rect>
     <rect width="4" height="${H}" rx="1" fill="var(--t${n.tier === "?" ? "F" : n.tier})" stroke="none"></rect>
-    <text x="9" y="12.5">${esc(lab)}</text></g>`;
+    <text x="9" y="12.5">${esc(lab)}</text>
+    <path class="ownmark" d="M${W - 13},${H / 2} l3,3 l6,-7" fill="none" stroke="var(--own)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></g>`;
 }
 svg.innerHTML = html;
 document.getElementById("map").appendChild(svg);
@@ -217,6 +247,28 @@ function descendants(id) {
   }
   return gen;
 }
+
+// ---- owned bees (kept in this browser) and what they can breed right now
+const OWN_KEY = "gtnh-bee-tree.owned.v1";
+let owned = new Set();
+try { const bySlug = new Map(NODES.map(n => [slug(n), n.id]));
+  for (const s of JSON.parse(localStorage.getItem(OWN_KEY) || "[]")) if (bySlug.has(s)) owned.add(bySlug.get(s)); } catch (_) {}
+const saveOwned = () => { try { localStorage.setItem(OWN_KEY, JSON.stringify([...owned].map(k => slug(byId.get(k))))); } catch (_) {} };
+// pairs of owned bees that make n (any of its recipes); empty when n is owned or nothing fits
+const ownedPairs = n => owned.has(n.id) ? [] : n.pairs.filter(([p, d]) => owned.has(p) && owned.has(d));
+function reachSet() { return new Set(NODES.filter(n => ownedPairs(n).length).map(n => n.id)); }
+function toggleOwned(id, on = !owned.has(id)) { on ? owned.add(id) : owned.delete(id); saveOwned(); refresh(); }
+function renderOwned() {
+  const reach = reachSet(), list = ids => [...ids].map(k => byId.get(k))
+    .sort((a, b) => tierRank(a.tier) - tierRank(b.tier) || a.label.localeCompare(b.label));
+  document.getElementById("ocount").textContent = owned.size ? `${owned.size} owned · ${reach.size} breedable now` : "";
+  document.getElementById("ochips").innerHTML = owned.size ? list(owned).map(n =>
+    `<span class="ochip">${link(n.id)}<button type="button" data-unown="${n.id}" aria-label="Remove ${esc(n.label)} from owned">×</button></span>`).join("")
+    : `<span class="hint" style="margin:0">Shift-click bees on the map, or use “Mark as owned” in the side panel. Bees you can breed from two owned parents light up green.</span>`;
+  document.getElementById("reachbox").innerHTML = reach.size ? `<div class="row" style="margin-top:8px"><h4>Breedable now</h4></div>
+    <div class="rlist">${list(reach).map(n => `<span><i class="tdot" style="background:var(--t${n.tier === "?" ? "F" : n.tier})"></i>${link(n.id)}</span>`).join("")}</div>` : "";
+}
+function refresh() { renderOwned(); select(current, false); }
 
 // ---- trait filters: every filter must hold (AND)
 const OPS = {ord: [["is", "is"], ["ge", "at least"], ["le", "at most"]], tol: [["is", "is exactly"], ["ge", "covers at least"]],
@@ -256,8 +308,11 @@ let current = null;
 function select(id, scroll = true) {
   const n = byId.get(id); if (!n) return;
   current = id;
-  const anc = ancestry(id), set = new Set(anc), kids = new Set(n.kids), desc = descendants(id), hits = hitSet();
+  const anc = ancestry(id), set = new Set(anc), kids = new Set(n.kids), desc = descendants(id), hits = hitSet(),
+    reach = reachSet();
   for (const [k, g] of gEl) {
+    g.classList.toggle("own", owned.has(k));
+    g.classList.toggle("reach", reach.has(k));
     const tierOk = show.has(byId.get(k).tier), tree = set.has(k) || desc.has(k);
     if (hits) {  // filtering: matches stand out, the picked bee's tree stays faintly visible
       const hit = hits.has(k);
@@ -314,6 +369,12 @@ function renderSide(n, anc) {
     <dl><dt>Climate</dt><dd>${n.temp} / ${n.hum}</dd>
       <dt>Works in</dt><dd>${esc(n.work)}</dd>
       <dt>Tree</dt><dd>${order.length} mutation${order.length === 1 ? "" : "s"} from ${bases.length} base species${conds ? `, ${conds} with special conditions` : ""}</dd></dl>`;
+  const own = owned.has(n.id), pairs = ownedPairs(n);
+  h += `<button type="button" class="btn ownbtn${own ? " on" : ""}" data-own="${n.id}" aria-pressed="${own}">${own ? "✓ Owned (click to remove)" : "Mark as owned"}</button>`;
+  if (pairs.length) h += `<div class="canbreed"><b>You can breed this now:</b> ${pairs.map(([p, d]) => {
+    const m = byId.get(n.id).rec, cheap = m && m.p === p && m.d === d;
+    return `${link(p)} ♀ × ${link(d)}${cheap ? (m.cond.length ? ` (also needs ${esc(m.cond.join(", "))})` : "")
+      : " <span class=\"gen\">(other recipe: see bee_requirements for its conditions)</span>"}`; }).join("; ")}</div>`;
   if (n.tr) {
     h += `<h3>Base traits</h3><p class="hint">A pure bee's default genome. Click a value to find every bee that shares it.</p><dl class="traits">${
       TRAITS.map((t, i) => { const v = t[2][n.tr[i]], none = v === "None" || v === "No";
@@ -330,7 +391,8 @@ function renderSide(n, anc) {
   h += `<div class="legend"><span><svg width="26" height="6"><path d="M0,3H26" stroke="var(--edge)" stroke-width="2"/></svg>princess</span>
     <span><svg width="26" height="6"><path d="M0,3H26" stroke="var(--edge2)" stroke-width="2" stroke-dasharray="4 3"/></svg>drone</span>
     <span>amber dashed outline = direct children</span>
-    <span>faint dotted outline = later generations (the small number is the generation)</span></div>`;
+    <span>faint dotted outline = later generations (the small number is the generation)</span>
+    <span>blue tick = owned; green = breedable now from two owned bees</span></div>`;
   const side = document.getElementById("side");
   side.innerHTML = h; side.scrollTop = 0;
 }
@@ -338,11 +400,15 @@ function renderSide(n, anc) {
 // ---- interaction
 document.addEventListener("click", ev => {
   const a = ev.target.closest("[data-go]"); if (a) { ev.preventDefault(); select(a.dataset.go); return; }
+  const o = ev.target.closest("[data-own]"); if (o) { toggleOwned(o.dataset.own); return; }
+  const u = ev.target.closest("[data-unown]"); if (u) { toggleOwned(u.dataset.unown, false); return; }
   const f = ev.target.closest("[data-f]");
   if (f) { const [t, v] = f.dataset.f.split(":").map(Number); addFilter({t, op: "is", v}); return; }
   const rm = ev.target.closest("[data-rm]");
   if (rm) { filters.splice(+rm.dataset.rm, 1); renderFilters(); select(current, false); return; }
-  const g = ev.target.closest(".node"); if (g) select(g.dataset.id, false);
+  const g = ev.target.closest(".node");
+  if (g && (ev.shiftKey || ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); toggleOwned(g.dataset.id); return; }
+  if (g) select(g.dataset.id, false);
 });
 svg.addEventListener("keydown", ev => {
   const g = ev.target.closest(".node"); if (g && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); select(g.dataset.id, false); }
@@ -374,6 +440,8 @@ function fillTrait() {
 }
 ft.addEventListener("change", fillTrait); fillTrait();
 document.getElementById("fadd").addEventListener("click", () => addFilter({t: +ft.value, op: fo.value, v: +fv.value}));
+document.getElementById("obase").addEventListener("click", () => { for (const n of NODES) if (!n.rec) owned.add(n.id); saveOwned(); refresh(); });
+document.getElementById("oclear").addEventListener("click", () => { owned.clear(); saveOwned(); refresh(); });
 document.getElementById("fclear").addEventListener("click", () => { filters = []; renderFilters(); select(current, false); });
 
 function fromHash() {
@@ -382,5 +450,6 @@ function fromHash() {
   select(n ? n.id : (NODES.find(x => x.name === "Platinum") || NODES[0]).id);
 }
 window.addEventListener("hashchange", fromHash);
+renderOwned();
 fromHash();
 </script>

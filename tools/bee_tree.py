@@ -168,7 +168,9 @@ def compact(n):
             [idx[tuple(r["p"].split("|"))], idx[tuple(r["d"].split("|"))], r["ch"], r["t"], r["h"], r["build"],
              r["tol"], r["cond"]] if r else 0,
             [VALS[i].index(traits[(n["name"], n["mod"])][k]) for i, (k, _, _) in enumerate(TRAITS)]
-            if (n["name"], n["mod"]) in traits else 0]
+            if (n["name"], n["mod"]) in traits else 0,
+            # every recipe's parents, flat [p, d, p, d, ...] (the page marks a bee reachable when any pair is owned)
+            [idx[x] for m in muts.get((n["name"], n["mod"]), []) for x in m[:2] if m[0] in idx and m[1] in idx]]
 
 
 # ------------------------------------------------------------ the doc
