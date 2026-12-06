@@ -63,6 +63,7 @@ ol.steps li::before { content: counter(s); font: 500 12px/1.6 var(--mono); color
 a.bee { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; cursor: pointer }
 a.bee:hover { text-decoration-color: var(--accent) }
 .bases, .kids { display: flex; flex-wrap: wrap; gap: 4px 10px }
+.gen { font: 500 10px var(--mono); color: var(--muted); vertical-align: 1px }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); font-size: 12px; margin-top: 10px }
 .legend svg { vertical-align: middle; margin-right: 4px }
 .node rect { stroke-width: 1 }
@@ -72,6 +73,8 @@ a.bee:hover { text-decoration-color: var(--accent) }
 .node.off { opacity: .05 }
 .node.sel rect { stroke: var(--accent); stroke-width: 2.5 }
 .node.kid rect { stroke-dasharray: 3 2; stroke: var(--accent) }
+.node.desc { opacity: .62 }
+.node.desc rect:first-child { stroke-dasharray: 1.5 2; stroke: var(--edge2) }
 .colhead { font: 600 11px var(--mono); fill: var(--muted); letter-spacing: .05em }
 @media (prefers-reduced-motion: no-preference) { .node { transition: opacity .15s } }
 </style>
@@ -162,14 +165,25 @@ function ancestry(id) {
   return out;
 }
 
+// every bee this one leads to, with its generation (1 = direct child)
+function descendants(id) {
+  const gen = new Map(), q = [[id, 0]];
+  while (q.length) {
+    const [x, g] = q.shift();
+    for (const k of byId.get(x).kids) if (!gen.has(k) && k !== id) { gen.set(k, g + 1); q.push([k, g + 1]); }
+  }
+  return gen;
+}
+
 let current = null;
 function select(id, scroll = true) {
   const n = byId.get(id); if (!n) return;
   current = id;
-  const anc = ancestry(id), set = new Set(anc), kids = new Set(n.kids);
+  const anc = ancestry(id), set = new Set(anc), kids = new Set(n.kids), desc = descendants(id);
   for (const [k, g] of gEl) {
     const tierOk = show.has(byId.get(k).tier);
-    g.classList.toggle("dim", !set.has(k) && !kids.has(k));
+    g.classList.toggle("dim", !set.has(k) && !desc.has(k));
+    g.classList.toggle("desc", desc.get(k) > 1 && !set.has(k));
     g.classList.toggle("off", !tierOk && !set.has(k));
     g.classList.toggle("sel", k === id);
     g.classList.toggle("kid", kids.has(k));
@@ -218,9 +232,14 @@ function renderSide(n, anc) {
   h += `<h3>Base species needed</h3><div class="bases">${bases.map(link).join("")}</div>`;
   if (order.length) h += `<h3>Breeding order</h3><ol class="steps">${order.map(k => stepHtml(byId.get(k))).join("")}</ol>`;
   if (n.kids.length) h += `<h3>Parent of (${n.kids.length})</h3><div class="kids">${n.kids.map(link).join("")}</div>`;
+  const desc = descendants(n.id), far = [...desc].filter(([, g]) => g > 1)
+    .sort((a, b) => a[1] - b[1] || byId.get(a[0]).label.localeCompare(byId.get(b[0]).label));
+  if (far.length) h += `<h3>Leads to, further down (${far.length})</h3><div class="kids">${far.map(([k, g]) =>
+    `<span>${link(k)} <span class="gen">${g}</span></span>`).join("")}</div>`;
   h += `<div class="legend"><span><svg width="26" height="6"><path d="M0,3H26" stroke="var(--edge)" stroke-width="2"/></svg>princess</span>
     <span><svg width="26" height="6"><path d="M0,3H26" stroke="var(--edge2)" stroke-width="2" stroke-dasharray="4 3"/></svg>drone</span>
-    <span>dashed outline = bees this one is a parent of</span></div>`;
+    <span>amber dashed outline = direct children</span>
+    <span>faint dotted outline = later generations (the small number is the generation)</span></div>`;
   const side = document.getElementById("side");
   side.innerHTML = h; side.scrollTop = 0;
 }
