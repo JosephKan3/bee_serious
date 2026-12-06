@@ -70,11 +70,39 @@ a.bee:hover { text-decoration-color: var(--accent) }
 .node text { font: 11px var(--body); fill: var(--fg); pointer-events: none }
 .node { cursor: pointer }
 .node.dim { opacity: .22 }
-.node.off { opacity: .05 }
+.node.desc { opacity: .62 }
+.node.hit { opacity: 1 }
+.node.off { opacity: .06 }
+.node.hit rect:first-child { fill: var(--accent-soft); stroke: var(--accent) }
 .node.sel rect { stroke: var(--accent); stroke-width: 2.5 }
 .node.kid rect { stroke-dasharray: 3 2; stroke: var(--accent) }
-.node.desc { opacity: .62 }
 .node.desc rect:first-child { stroke-dasharray: 1.5 2; stroke: var(--edge2) }
+select, .btn { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel); color: var(--fg) }
+.btn { cursor: pointer; font-weight: 600 }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff }
+:root[data-theme="dark"] .btn.primary { color: #12151b }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn.primary { color: #12151b } }
+select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.tf { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px }
+.tf .lab { font: 600 12px var(--body); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-right: 2px }
+.filters { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin-bottom: 16px }
+.filters[hidden] { display: none }
+.fhead { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center }
+.fchip { font: 500 12.5px var(--body); background: var(--accent-soft); color: var(--fg); border: 1px solid var(--accent);
+  border-radius: 999px; padding: 3px 4px 3px 10px; display: inline-flex; gap: 6px; align-items: center }
+.fchip button { border: 0; background: none; color: var(--muted); cursor: pointer; font: 600 13px/1 var(--body);
+  padding: 2px 6px; border-radius: 999px }
+.fchip button:hover { color: var(--fg); background: var(--faint) }
+.fcount { font: 600 13px var(--mono); color: var(--accent) }
+.flist { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 8px; max-height: 7.6em; overflow: auto; font-size: 13px }
+.flist .tdot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 4px; vertical-align: 1px }
+dl.traits { grid-template-columns: auto 1fr; gap: 3px 12px }
+dl.traits dd button { font: inherit; background: none; border: 0; padding: 0; color: inherit; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 2px; text-align: left }
+dl.traits dd button:hover { text-decoration-color: var(--accent) }
+dl.traits dd .no { color: var(--muted) }
+.hint { color: var(--muted); font-size: 12px; margin: -6px 0 10px }
 .colhead { font: 600 11px var(--mono); fill: var(--muted); letter-spacing: .05em }
 @media (prefers-reduced-motion: no-preference) { .node { transition: opacity .15s } }
 </style>
@@ -82,14 +110,27 @@ a.bee:hover { text-decoration-color: var(--accent) }
 <header>
   <div>
     <h1>GTNH Bee Breeding Tree</h1>
-    <p class="sub">All 441 bees by layer, each with its cheapest recipe from the 18 base species. Pick a bee to light up its ancestry and get the order to breed it.</p>
+    <p class="sub">All 441 bees by layer, each with its cheapest recipe from the 18 base species. Pick a bee to light up its ancestry and get the order to breed it. Filter by base traits to find bees with, say, Fastest speed and Rain tolerance.</p>
   </div>
   <div class="controls">
     <input id="q" type="search" list="names" placeholder="Find a bee…" aria-label="Find a bee">
     <datalist id="names"></datalist>
     <div class="tiers" id="tiers" role="group" aria-label="Show tiers"></div>
   </div>
+  <div class="tf" role="group" aria-label="Filter bees by base trait">
+    <span class="lab">Trait</span>
+    <select id="ft" aria-label="Trait"></select>
+    <select id="fo" aria-label="Comparison"></select>
+    <select id="fv" aria-label="Value"></select>
+    <button class="btn primary" id="fadd" type="button">Add filter</button>
+  </div>
 </header>
+
+<section class="filters" id="filters" hidden aria-live="polite">
+  <div class="fhead"><span class="fcount" id="fcount"></span><span id="fchips" class="fhead"></span>
+    <button class="btn" id="fclear" type="button">Clear</button></div>
+  <div class="flist" id="flist"></div>
+</section>
 
 <div class="wrap">
   <div class="map" id="map"></div>
@@ -98,11 +139,13 @@ a.bee:hover { text-decoration-color: var(--accent) }
 
 <script>
 const RAW = /*DATA*/[];
-// unpack: [name, mod, label|0, layer, tier, product, why, temp, hum, work, alt, rec|0]
+// traits: [json key, label, values in display order, kind: ord (ordered low to high) | tol | bool | set]
+const TRAITS = /*TRAITS*/[];
+// unpack: [name, mod, label|0, layer, tier, product, why, temp, hum, work, alt, rec|0, trait value indexes|0]
 const NODES = RAW.map((a, i) => ({id: String(i), name: a[0], mod: a[1], label: a[2] || a[0], layer: a[3], tier: a[4],
   product: a[5], why: a[6], temp: a[7], hum: a[8], work: a[9], alt: a[10], kids: [],
   rec: a[11] ? {p: String(a[11][0]), d: String(a[11][1]), ch: a[11][2], t: a[11][3], h: a[11][4], build: a[11][5],
-    tol: a[11][6], cond: a[11][7]} : null}));
+    tol: a[11][6], cond: a[11][7]} : null, tr: a[12] || null}));
 for (const n of NODES) if (n.rec) for (const p of new Set([n.rec.p, n.rec.d])) NODES[+p].kids.push(n.id);
 for (const n of NODES) n.kids.sort((a, b) => NODES[+a].label.localeCompare(NODES[+b].label));
 const TIERS = ["S", "A", "B", "C", "D", "F"];
@@ -175,16 +218,59 @@ function descendants(id) {
   return gen;
 }
 
+// ---- trait filters: every filter must hold (AND)
+const OPS = {ord: [["is", "is"], ["ge", "at least"], ["le", "at most"]], tol: [["is", "is exactly"], ["ge", "covers at least"]],
+  bool: [["is", "is"]], set: [["is", "is"], ["not", "is not"]]};
+const tolUD = v => { if (v === "None") return [0, 0]; const [k, n] = v.split(" "); return [k === "Down" ? 0 : +n, k === "Up" ? 0 : +n]; };
+const FERT = {Low: 1, Normal: 2, High: 3, Maximum: 4};
+const showVal = (t, v) => TRAITS[t][0] === "FERTILITY" ? `${v} (${FERT[v]})` : v;
+let filters = [];  // {t, op, v}
+function matches(n, f) {
+  if (!n.tr) return false;
+  const x = n.tr[f.t], kind = TRAITS[f.t][3];
+  if (f.op === "is") return x === f.v;
+  if (f.op === "not") return x !== f.v;
+  if (kind === "tol") { const [u, d] = tolUD(TRAITS[f.t][2][x]), [wu, wd] = tolUD(TRAITS[f.t][2][f.v]); return u >= wu && d >= wd; }
+  return f.op === "ge" ? x >= f.v : x <= f.v;
+}
+const fText = f => `${TRAITS[f.t][1]} ${OPS[TRAITS[f.t][3]].find(o => o[0] === f.op)[1]} ${showVal(f.t, TRAITS[f.t][2][f.v])}`;
+function hitSet() { return filters.length ? new Set(NODES.filter(n => filters.every(f => matches(n, f))).map(n => n.id)) : null; }
+function addFilter(f) {
+  filters = filters.filter(g => !(g.t === f.t && (g.op === f.op || f.op === "is" || g.op === "is")));
+  filters.push(f); renderFilters(); select(current, false);
+}
+function renderFilters() {
+  const box = document.getElementById("filters"), hits = hitSet();
+  box.hidden = !filters.length;
+  if (!hits) return;
+  document.getElementById("fcount").textContent = `${hits.size} bee${hits.size === 1 ? "" : "s"} match`;
+  document.getElementById("fchips").innerHTML = filters.map((f, i) =>
+    `<span class="fchip">${esc(fText(f))}<button type="button" data-rm="${i}" aria-label="Remove filter ${esc(fText(f))}">×</button></span>`).join("");
+  const list = [...hits].map(k => byId.get(k)).sort((a, b) => tierRank(a.tier) - tierRank(b.tier) || a.label.localeCompare(b.label));
+  document.getElementById("flist").innerHTML = list.length ? list.map(n =>
+    `<span><i class="tdot" style="background:var(--t${n.tier === "?" ? "F" : n.tier})"></i>${link(n.id)}</span>`).join("")
+    : `<span class="hint" style="margin:0">No bee has all of these. Remove a filter.</span>`;
+}
+
 let current = null;
 function select(id, scroll = true) {
   const n = byId.get(id); if (!n) return;
   current = id;
-  const anc = ancestry(id), set = new Set(anc), kids = new Set(n.kids), desc = descendants(id);
+  const anc = ancestry(id), set = new Set(anc), kids = new Set(n.kids), desc = descendants(id), hits = hitSet();
   for (const [k, g] of gEl) {
-    const tierOk = show.has(byId.get(k).tier);
-    g.classList.toggle("dim", !set.has(k) && !desc.has(k));
-    g.classList.toggle("desc", desc.get(k) > 1 && !set.has(k));
-    g.classList.toggle("off", !tierOk && !set.has(k));
+    const tierOk = show.has(byId.get(k).tier), tree = set.has(k) || desc.has(k);
+    if (hits) {  // filtering: matches stand out, the picked bee's tree stays faintly visible
+      const hit = hits.has(k);
+      g.classList.toggle("hit", hit);
+      g.classList.toggle("dim", !hit);
+      g.classList.toggle("desc", false);
+      g.classList.toggle("off", (!hit && !tree) || (!tierOk && !set.has(k)));
+    } else {
+      g.classList.toggle("hit", false);
+      g.classList.toggle("dim", !tree);
+      g.classList.toggle("desc", desc.get(k) > 1 && !set.has(k));
+      g.classList.toggle("off", !tierOk && !set.has(k));
+    }
     g.classList.toggle("sel", k === id);
     g.classList.toggle("kid", kids.has(k));
   }
@@ -228,6 +314,11 @@ function renderSide(n, anc) {
     <dl><dt>Climate</dt><dd>${n.temp} / ${n.hum}</dd>
       <dt>Works in</dt><dd>${esc(n.work)}</dd>
       <dt>Tree</dt><dd>${order.length} mutation${order.length === 1 ? "" : "s"} from ${bases.length} base species${conds ? `, ${conds} with special conditions` : ""}</dd></dl>`;
+  if (n.tr) {
+    h += `<h3>Base traits</h3><p class="hint">A pure bee's default genome. Click a value to find every bee that shares it.</p><dl class="traits">${
+      TRAITS.map((t, i) => { const v = t[2][n.tr[i]], none = v === "None" || v === "No";
+        return `<dt>${esc(t[1])}</dt><dd><button type="button" data-f="${i}:${n.tr[i]}"${none ? ' class="no"' : ""}>${esc(showVal(i, v))}</button></dd>`; }).join("")}</dl>`;
+  }
   if (!n.rec) h += `<p class="why">Base species: found in hives, no mutation makes it.</p>`;
   h += `<h3>Base species needed</h3><div class="bases">${bases.map(link).join("")}</div>`;
   if (order.length) h += `<h3>Breeding order</h3><ol class="steps">${order.map(k => stepHtml(byId.get(k))).join("")}</ol>`;
@@ -247,6 +338,10 @@ function renderSide(n, anc) {
 // ---- interaction
 document.addEventListener("click", ev => {
   const a = ev.target.closest("[data-go]"); if (a) { ev.preventDefault(); select(a.dataset.go); return; }
+  const f = ev.target.closest("[data-f]");
+  if (f) { const [t, v] = f.dataset.f.split(":").map(Number); addFilter({t, op: "is", v}); return; }
+  const rm = ev.target.closest("[data-rm]");
+  if (rm) { filters.splice(+rm.dataset.rm, 1); renderFilters(); select(current, false); return; }
   const g = ev.target.closest(".node"); if (g) select(g.dataset.id, false);
 });
 svg.addEventListener("keydown", ev => {
@@ -268,6 +363,19 @@ tiersEl.addEventListener("click", ev => {
   b.setAttribute("aria-pressed", on); on ? show.add(b.dataset.t) : show.delete(b.dataset.t);
   select(current, false);
 });
+// trait filter controls
+const ft = document.getElementById("ft"), fo = document.getElementById("fo"), fv = document.getElementById("fv");
+ft.innerHTML = TRAITS.map((t, i) => `<option value="${i}">${esc(t[1])}</option>`).join("");
+function fillTrait() {
+  const t = TRAITS[+ft.value];
+  fo.innerHTML = OPS[t[3]].map(o => `<option value="${o[0]}">${o[1]}</option>`).join("");
+  fv.innerHTML = t[2].map((v, i) => `<option value="${i}">${esc(showVal(+ft.value, v))}</option>`).join("");
+  if (t[3] === "bool") fv.value = "0";
+}
+ft.addEventListener("change", fillTrait); fillTrait();
+document.getElementById("fadd").addEventListener("click", () => addFilter({t: +ft.value, op: fo.value, v: +fv.value}));
+document.getElementById("fclear").addEventListener("click", () => { filters = []; renderFilters(); select(current, false); });
+
 function fromHash() {
   const h = (location.hash || "").slice(1).toLowerCase();
   const n = h && NODES.find(x => slug(x) === h);
