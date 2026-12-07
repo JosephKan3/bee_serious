@@ -150,7 +150,6 @@ dl.traits dd .no { color: var(--muted) }
     <button class="btn" id="obase" type="button">Add the 18 base species</button>
     <button class="btn" id="oclear" type="button">Clear owned</button></div>
   <div class="ochips" id="ochips"></div>
-  <div id="reachbox"></div>
 </section>
 
 <section class="filters" id="filters" hidden aria-live="polite">
@@ -261,12 +260,10 @@ function toggleOwned(id, on = !owned.has(id)) { on ? owned.add(id) : owned.delet
 function renderOwned() {
   const reach = reachSet(), list = ids => [...ids].map(k => byId.get(k))
     .sort((a, b) => tierRank(a.tier) - tierRank(b.tier) || a.label.localeCompare(b.label));
-  document.getElementById("ocount").textContent = owned.size ? `${owned.size} owned · ${reach.size} breedable now` : "";
+  document.getElementById("ocount").textContent = owned.size ? `${owned.size} owned · ${reach.size} breedable now (green on the map)` : "";
   document.getElementById("ochips").innerHTML = owned.size ? list(owned).map(n =>
     `<span class="ochip">${link(n.id)}<button type="button" data-unown="${n.id}" aria-label="Remove ${esc(n.label)} from owned">×</button></span>`).join("")
     : `<span class="hint" style="margin:0">Shift-click bees on the map, or use “Mark as owned” in the side panel. Bees you can breed from two owned parents light up green.</span>`;
-  document.getElementById("reachbox").innerHTML = reach.size ? `<div class="row" style="margin-top:8px"><h4>Breedable now</h4></div>
-    <div class="rlist">${list(reach).map(n => `<span><i class="tdot" style="background:var(--t${n.tier === "?" ? "F" : n.tier})"></i>${link(n.id)}</span>`).join("")}</div>` : "";
 }
 function refresh() { renderOwned(); select(current, false); }
 
