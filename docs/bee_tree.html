@@ -8,7 +8,7 @@
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --fg: #1c2230; --muted: #5d6677; --line: #dde1e8; --faint: #eceff4;
   --accent: #b7791f; --accent-soft: #f6e7c8; --edge: #b7791f; --edge2: #7a8699;
-  --reach: #17804f; --reach-soft: #b9e8cd; --own: #2b6cb0; --hit: #7c4dcc;
+  --reach: #17804f; --reach-soft: #b9e8cd; --later-soft: #e6f6ec; --later: #7cc79c; --own: #2b6cb0; --hit: #7c4dcc;
   --tS: #c0392b; --tA: #d4740b; --tB: #b89a00; --tC: #3f8f5a; --tD: #4a78b5; --tF: #8a8f99;
   --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
   --body: "Inter", "Segoe UI", system-ui, sans-serif;
@@ -16,11 +16,11 @@
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #12151b; --panel: #1a1e26; --fg: #e6e9ef; --muted: #98a1b2; --line: #2c323d; --faint: #222731;
-  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8; --reach: #4fd18f; --reach-soft: #1e5a3b; --own: #6fa8f0; --hit: #b294f5;
+  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8; --reach: #4fd18f; --reach-soft: #1e5a3b; --later-soft: #1c2e25; --later: #3f8a63; --own: #6fa8f0; --hit: #b294f5;
   --tS: #ef6b5b; --tA: #f0973d; --tB: #d9c14a; --tC: #5fbf7f; --tD: #6f9be0; --tF: #8f96a3; color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #12151b; --panel: #1a1e26; --fg: #e6e9ef; --muted: #98a1b2; --line: #2c323d; --faint: #222731;
-  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8; --reach: #4fd18f; --reach-soft: #1e5a3b; --own: #6fa8f0; --hit: #b294f5;
+  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8; --reach: #4fd18f; --reach-soft: #1e5a3b; --later-soft: #1c2e25; --later: #3f8a63; --own: #6fa8f0; --hit: #b294f5;
   --tS: #ef6b5b; --tA: #f0973d; --tB: #d9c14a; --tC: #5fbf7f; --tD: #6f9be0; --tF: #8f96a3; color-scheme: dark }
 * { box-sizing: border-box }
 body { background: var(--bg); color: var(--fg); font: 14px/1.5 var(--body);
@@ -73,7 +73,7 @@ a.bee:hover { text-decoration-color: var(--accent) }
 /* Each highlight has its own channel, so they combine without hiding each other:
    opacity   = relevance (dim: outside the picked bee's tree or not matching filters; off: tier hidden)
    outline   = relation to the picked bee (amber solid = picked, amber dashed = child, grey dotted = later generation)
-   fill      = green when you can breed it now from two owned bees
+   fill      = green when you can breed it now from two owned bees, light green when reachable after more breeding
    right end = blue tick when owned, violet bar when it matches the trait filters */
 .node.dim { opacity: .22 }
 .node.desc { opacity: .62 }
@@ -81,6 +81,7 @@ a.bee:hover { text-decoration-color: var(--accent) }
 .node.off { opacity: .06 }
 .node.reach rect.bg { fill: var(--reach-soft) }
 .node.reach text { fill: var(--reach); font-weight: 600 }
+.node.later rect.bg { fill: var(--later-soft); stroke: var(--later) }
 .node .ownmark, .node .hitmark { display: none }
 .node.own .ownmark, .node.hit .hitmark { display: inline }
 .node.own text { font-weight: 600 }
@@ -125,6 +126,7 @@ dl.traits dd .no { color: var(--muted) }
 .rlist { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 6px; font-size: 13px; max-height: 6.2em; overflow: auto }
 .ownbtn { margin: 0 0 12px }
 .ownbtn.on { border-color: var(--own); color: var(--own) }
+.canbreed.later { border-left-color: var(--later); background: var(--later-soft) }
 .canbreed { border-left: 3px solid var(--reach); background: var(--reach-soft); padding: 8px 10px; border-radius: 4px; margin: 0 0 12px; font-size: 13px }
 .colhead { font: 600 11px var(--mono); fill: var(--muted); letter-spacing: .05em }
 @media (prefers-reduced-motion: no-preference) { .node { transition: opacity .15s } }
@@ -261,11 +263,22 @@ const saveOwned = () => { try { localStorage.setItem(OWN_KEY, JSON.stringify([..
 // pairs of owned bees that make n (any of its recipes); empty when n is owned or nothing fits
 const ownedPairs = n => owned.has(n.id) ? [] : n.pairs.filter(([p, d]) => owned.has(p) && owned.has(d));
 function reachSet() { return new Set(NODES.filter(n => ownedPairs(n).length).map(n => n.id)); }
+// bees you could get to by breeding more first: breeding round (2 = needs one bee bred first) per bee,
+// ignoring special conditions; owned and breedable-now bees are not in it
+function laterMap() {
+  const have = new Set(owned), round = new Map();
+  for (let r = 1; ; r++) {
+    const add = NODES.filter(n => !have.has(n.id) && n.pairs.some(([p, d]) => have.has(p) && have.has(d)));
+    if (!add.length) break;
+    for (const n of add) { have.add(n.id); if (r > 1) round.set(n.id, r); }
+  }
+  return round;
+}
 function toggleOwned(id, on = !owned.has(id)) { on ? owned.add(id) : owned.delete(id); saveOwned(); refresh(); }
 function renderOwned() {
   const reach = reachSet(), list = ids => [...ids].map(k => byId.get(k))
     .sort((a, b) => tierRank(a.tier) - tierRank(b.tier) || a.label.localeCompare(b.label));
-  document.getElementById("ocount").textContent = owned.size ? `${owned.size} owned · ${reach.size} breedable now (green on the map)` : "";
+  document.getElementById("ocount").textContent = owned.size ? `${owned.size} owned · ${reach.size} breedable now (green) · ${laterMap().size} reachable later (light green)` : "";
   document.getElementById("ochips").innerHTML = owned.size ? list(owned).map(n =>
     `<span class="ochip">${link(n.id)}<button type="button" data-unown="${n.id}" aria-label="Remove ${esc(n.label)} from owned">×</button></span>`).join("")
     : `<span class="hint" style="margin:0">Shift-click bees on the map, or use “Mark as owned” in the side panel. Bees you can breed from two owned parents light up green.</span>`;
@@ -312,10 +325,11 @@ function select(id, scroll = true) {
   const n = id == null ? null : byId.get(id); if (id != null && !n) return;
   current = n ? id : null;
   const anc = n ? ancestry(id) : [], set = new Set(anc), kids = new Set(n ? n.kids : []),
-    desc = n ? descendants(id) : new Map(), hits = hitSet(), reach = reachSet();
+    desc = n ? descendants(id) : new Map(), hits = hitSet(), reach = reachSet(), later = laterMap();
   for (const [k, g] of gEl) {
     g.classList.toggle("own", owned.has(k));
     g.classList.toggle("reach", reach.has(k));
+    g.classList.toggle("later", later.has(k));
     const tierOk = show.has(byId.get(k).tier), tree = !n || set.has(k) || desc.has(k);
     if (hits) {  // filtering: matches stand out, the picked bee's tree stays faintly visible
       const hit = hits.has(k);
@@ -368,6 +382,7 @@ function legendHtml() {
     <span>${sw("var(--faint)", "var(--accent)", 'stroke-dasharray="3 2" stroke-width="1.6"')}direct child</span>
     <span>${sw("var(--faint)", "var(--edge2)", 'stroke-dasharray="1.5 2" stroke-width="1.4"')}later generation (number = generation)</span>
     <span>${sw("var(--reach-soft)", "var(--line)")}breedable now (both parents owned)</span>
+    <span>${sw("var(--later-soft)", "var(--later)")}reachable later (breed other bees first)</span>
     <span><svg width="26" height="12" aria-hidden="true"><path d="M8,6 l3,3 l6,-7" fill="none" stroke="var(--own)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>owned</span>
     <span><svg width="26" height="12" aria-hidden="true"><rect x="11" y="1" width="3" height="10" rx="1" fill="var(--hit)"/></svg>matches trait filters</span>
     <span>faded = outside the picked bee's tree, or not matching filters</span></div>`;
@@ -394,6 +409,9 @@ function renderSide(n, anc) {
       <dt>Tree</dt><dd>${order.length} mutation${order.length === 1 ? "" : "s"} from ${bases.length} base species${conds ? `, ${conds} with special conditions` : ""}</dd></dl>`;
   const own = owned.has(n.id), pairs = ownedPairs(n);
   h += `<button type="button" class="btn ownbtn${own ? " on" : ""}" data-own="${n.id}" aria-pressed="${own}">${own ? "✓ Owned (click to remove)" : "Mark as owned"}</button>`;
+  const lr = laterMap().get(n.id);
+  if (lr) h += `<div class="canbreed later">Reachable from what you own after ${lr - 1} more breeding round${lr > 2 ? "s" : ""}
+    (special conditions not counted).</div>`;
   if (pairs.length) h += `<div class="canbreed"><b>You can breed this now:</b> ${pairs.map(([p, d]) => {
     const m = byId.get(n.id).rec, cheap = m && m.p === p && m.d === d;
     return `${link(p)} ♀ × ${link(d)}${cheap ? (m.cond.length ? ` (also needs ${esc(m.cond.join(", "))})` : "")
