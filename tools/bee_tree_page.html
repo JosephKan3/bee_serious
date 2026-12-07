@@ -8,7 +8,7 @@
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --fg: #1c2230; --muted: #5d6677; --line: #dde1e8; --faint: #eceff4;
   --accent: #b7791f; --accent-soft: #f6e7c8; --edge: #b7791f; --edge2: #7a8699;
-  --reach: #1f8a5b; --reach-soft: #d6f2e3; --own: #2b6cb0;
+  --reach: #17804f; --reach-soft: #b9e8cd; --own: #2b6cb0; --hit: #7c4dcc;
   --tS: #c0392b; --tA: #d4740b; --tB: #b89a00; --tC: #3f8f5a; --tD: #4a78b5; --tF: #8a8f99;
   --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
   --body: "Inter", "Segoe UI", system-ui, sans-serif;
@@ -16,11 +16,11 @@
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #12151b; --panel: #1a1e26; --fg: #e6e9ef; --muted: #98a1b2; --line: #2c323d; --faint: #222731;
-  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8; --reach: #4fd18f; --reach-soft: #183a2a; --own: #6fa8f0;
+  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8; --reach: #4fd18f; --reach-soft: #1e5a3b; --own: #6fa8f0; --hit: #b294f5;
   --tS: #ef6b5b; --tA: #f0973d; --tB: #d9c14a; --tC: #5fbf7f; --tD: #6f9be0; --tF: #8f96a3; color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #12151b; --panel: #1a1e26; --fg: #e6e9ef; --muted: #98a1b2; --line: #2c323d; --faint: #222731;
-  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8; --reach: #4fd18f; --reach-soft: #183a2a; --own: #6fa8f0;
+  --accent: #e0a446; --accent-soft: #3a2f1c; --edge: #e0a446; --edge2: #8b95a8; --reach: #4fd18f; --reach-soft: #1e5a3b; --own: #6fa8f0; --hit: #b294f5;
   --tS: #ef6b5b; --tA: #f0973d; --tB: #d9c14a; --tC: #5fbf7f; --tD: #6f9be0; --tF: #8f96a3; color-scheme: dark }
 * { box-sizing: border-box }
 body { background: var(--bg); color: var(--fg); font: 14px/1.5 var(--body);
@@ -67,22 +67,26 @@ a.bee:hover { text-decoration-color: var(--accent) }
 .gen { font: 500 10px var(--mono); color: var(--muted); vertical-align: 1px }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); font-size: 12px; margin-top: 10px }
 .legend svg { vertical-align: middle; margin-right: 4px }
-.node rect { stroke-width: 1 }
+.node rect.bg { stroke-width: 1 }
 .node text { font: 11px var(--body); fill: var(--fg); pointer-events: none }
 .node { cursor: pointer }
+/* Each highlight has its own channel, so they combine without hiding each other:
+   opacity   = relevance (dim: outside the picked bee's tree or not matching filters; off: tier hidden)
+   outline   = relation to the picked bee (amber solid = picked, amber dashed = child, grey dotted = later generation)
+   fill      = green when you can breed it now from two owned bees
+   right end = blue tick when owned, violet bar when it matches the trait filters */
 .node.dim { opacity: .22 }
 .node.desc { opacity: .62 }
-.node.hit, .node.reach { opacity: 1 }
+.node.hit { opacity: 1 }
 .node.off { opacity: .06 }
-.node.hit rect:first-child { fill: var(--accent-soft); stroke: var(--accent) }
-.node .ownmark { display: none; fill: var(--own) }
-.node.own .ownmark { display: inline }
+.node.reach rect.bg { fill: var(--reach-soft) }
+.node.reach text { fill: var(--reach); font-weight: 600 }
+.node .ownmark, .node .hitmark { display: none }
+.node.own .ownmark, .node.hit .hitmark { display: inline }
 .node.own text { font-weight: 600 }
-.node.reach rect:first-child { stroke: var(--reach); stroke-width: 2.2 }
-.node.reach:not(.hit) rect:first-child { fill: var(--reach-soft) }
-.node.sel rect { stroke: var(--accent); stroke-width: 2.5 }
-.node.kid rect { stroke-dasharray: 3 2; stroke: var(--accent) }
-.node.desc rect:first-child { stroke-dasharray: 1.5 2; stroke: var(--edge2) }
+.node.sel rect.bg { stroke: var(--accent); stroke-width: 2.5 }
+.node.kid rect.bg { stroke-dasharray: 3 2; stroke: var(--accent); stroke-width: 1.6 }
+.node.desc rect.bg { stroke-dasharray: 1.5 2; stroke: var(--edge2); stroke-width: 1.4 }
 select, .btn { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--panel); color: var(--fg) }
 .btn { cursor: pointer; font-weight: 600 }
@@ -95,12 +99,12 @@ select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .filters { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin-bottom: 16px }
 .filters[hidden] { display: none }
 .fhead { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center }
-.fchip { font: 500 12.5px var(--body); background: var(--accent-soft); color: var(--fg); border: 1px solid var(--accent);
+.fchip { font: 500 12.5px var(--body); background: var(--panel); color: var(--fg); border: 1px solid var(--hit);
   border-radius: 999px; padding: 3px 4px 3px 10px; display: inline-flex; gap: 6px; align-items: center }
 .fchip button { border: 0; background: none; color: var(--muted); cursor: pointer; font: 600 13px/1 var(--body);
   padding: 2px 6px; border-radius: 999px }
 .fchip button:hover { color: var(--fg); background: var(--faint) }
-.fcount { font: 600 13px var(--mono); color: var(--accent) }
+.fcount { font: 600 13px var(--mono); color: var(--hit) }
 .flist { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 8px; max-height: 7.6em; overflow: auto; font-size: 13px }
 .flist .tdot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 4px; vertical-align: 1px }
 dl.traits { grid-template-columns: auto 1fr; gap: 3px 12px }
@@ -216,10 +220,11 @@ for (const n of NODES) {
   const lab = n.label.length > 19 ? n.label.slice(0, 18) + "…" : n.label;
   html += `<g class="node" data-id="${esc(n.id)}" transform="translate(${x},${y})" tabindex="0" role="button" aria-label="${esc(n.label)}, tier ${n.tier}">
     <title>${esc(n.label)} (${esc(n.mod)}) · tier ${n.tier}</title>
-    <rect width="${W}" height="${H}" rx="3" fill="var(--faint)" stroke="var(--line)"></rect>
+    <rect class="bg" width="${W}" height="${H}" rx="3" fill="var(--faint)" stroke="var(--line)"></rect>
     <rect width="4" height="${H}" rx="1" fill="var(--t${n.tier === "?" ? "F" : n.tier})" stroke="none"></rect>
     <text x="9" y="12.5">${esc(lab)}</text>
-    <path class="ownmark" d="M${W - 13},${H / 2} l3,3 l6,-7" fill="none" stroke="var(--own)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></g>`;
+    <path class="ownmark" d="M${W - 17},${H / 2} l3,3 l6,-7" fill="none" stroke="var(--own)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+    <rect class="hitmark" x="${W - 5}" y="2" width="3" height="${H - 4}" rx="1" fill="var(--hit)"></rect></g>`;
 }
 svg.innerHTML = html;
 document.getElementById("map").appendChild(svg);
@@ -315,12 +320,12 @@ function select(id, scroll = true) {
     if (hits) {  // filtering: matches stand out, the picked bee's tree stays faintly visible
       const hit = hits.has(k);
       g.classList.toggle("hit", hit);
-      g.classList.toggle("dim", !hit);
+      g.classList.toggle("dim", !hit && k !== id);
       g.classList.toggle("desc", false);
-      g.classList.toggle("off", (!hit && !tree) || (!tierOk && !set.has(k)));
+      g.classList.toggle("off", k !== id && ((!hit && !tree) || (!tierOk && !set.has(k))));
     } else {
       g.classList.toggle("hit", false);
-      g.classList.toggle("dim", !tree);
+      g.classList.toggle("dim", !tree && !reach.has(k));  // breedable-now bees stay bright
       g.classList.toggle("desc", desc.get(k) > 1 && !set.has(k));
       g.classList.toggle("off", !tierOk && !set.has(k));
     }
@@ -341,7 +346,7 @@ function select(id, scroll = true) {
   svg.querySelector("#edges").innerHTML = e;
   if (!n) {
     document.getElementById("side").innerHTML = `<h2>No bee picked</h2><p class="why">Click a bee on the map, or search
-      for one, to see its ancestry, breeding order and traits. Click the picked bee again to clear it.</p>`;
+      for one, to see its ancestry, breeding order and traits. Click the picked bee again to clear it.</p>${legendHtml()}`;
     try { history.replaceState(null, "", location.pathname + location.search); } catch (_) {}
     return;
   }
@@ -353,6 +358,20 @@ function select(id, scroll = true) {
   try { history.replaceState(null, "", "#" + slug(n)); } catch (_) {}
 }
 
+const sw = (fill, stroke, extra = "") =>
+  `<svg width="26" height="12" aria-hidden="true"><rect x="1" y="1" width="24" height="10" rx="2" fill="${fill}" stroke="${stroke}" ${extra}/></svg>`;
+function legendHtml() {
+  return `<h3>Key</h3><div class="legend">
+    <span><svg width="26" height="6" aria-hidden="true"><path d="M0,3H26" stroke="var(--edge)" stroke-width="2"/></svg>princess</span>
+    <span><svg width="26" height="6" aria-hidden="true"><path d="M0,3H26" stroke="var(--edge2)" stroke-width="2" stroke-dasharray="4 3"/></svg>drone</span>
+    <span>${sw("var(--faint)", "var(--accent)", 'stroke-width="2.5"')}picked</span>
+    <span>${sw("var(--faint)", "var(--accent)", 'stroke-dasharray="3 2" stroke-width="1.6"')}direct child</span>
+    <span>${sw("var(--faint)", "var(--edge2)", 'stroke-dasharray="1.5 2" stroke-width="1.4"')}later generation (number = generation)</span>
+    <span>${sw("var(--reach-soft)", "var(--line)")}breedable now (both parents owned)</span>
+    <span><svg width="26" height="12" aria-hidden="true"><path d="M8,6 l3,3 l6,-7" fill="none" stroke="var(--own)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>owned</span>
+    <span><svg width="26" height="12" aria-hidden="true"><rect x="11" y="1" width="3" height="10" rx="1" fill="var(--hit)"/></svg>matches trait filters</span>
+    <span>faded = outside the picked bee's tree, or not matching filters</span></div>`;
+}
 const link = id => { const n = byId.get(id); return `<a class="bee" data-go="${esc(id)}">${esc(n.label)}</a>`; };
 const tierPill = n => `<span class="pill tier" style="background:var(--t${n.tier === "?" ? "F" : n.tier})">TIER ${n.tier}</span>`;
 function stepHtml(m) {
@@ -392,11 +411,7 @@ function renderSide(n, anc) {
     .sort((a, b) => a[1] - b[1] || byId.get(a[0]).label.localeCompare(byId.get(b[0]).label));
   if (far.length) h += `<h3>Leads to, further down (${far.length})</h3><div class="kids">${far.map(([k, g]) =>
     `<span>${link(k)} <span class="gen">${g}</span></span>`).join("")}</div>`;
-  h += `<div class="legend"><span><svg width="26" height="6"><path d="M0,3H26" stroke="var(--edge)" stroke-width="2"/></svg>princess</span>
-    <span><svg width="26" height="6"><path d="M0,3H26" stroke="var(--edge2)" stroke-width="2" stroke-dasharray="4 3"/></svg>drone</span>
-    <span>amber dashed outline = direct children</span>
-    <span>faint dotted outline = later generations (the small number is the generation)</span>
-    <span>blue tick = owned; green = breedable now from two owned bees</span></div>`;
+  h += legendHtml();
   const side = document.getElementById("side");
   side.innerHTML = h; side.scrollTop = 0;
 }
