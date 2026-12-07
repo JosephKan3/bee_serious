@@ -214,7 +214,28 @@ Solid arrow = princess species, dotted = drone species.
 
 ## Base species (18: no mutation makes them)
 
-Attuned, Botanic, Embittered, Ender, Forest, Infernal, Marshy, Meadows, Modest, Monastic, Oblivion, Rocky, Sorcerous, Steadfast, Tropical, Unusual, Valiant, Wintry
+Layer 0 of every climb: these come from hives (or the starting chest), never from a mutation.
+
+| Bee | Mod | Climate (temp / humidity) | Species uid |
+|---|---|---|---|
+| Attuned | MagicBees | Normal / Normal | `magicbees.speciesAttuned` |
+| Botanic | MagicBees | Normal / Normal | `magicbees.speciesBotBotanic` |
+| Embittered | ExtraBees | Hellish / Arid | `extrabees.species.basalt` |
+| Ender | Forestry | Cold / Normal | `forestry.speciesEnded` |
+| Forest | Forestry | Normal / Normal | `forestry.speciesForest` |
+| Infernal | MagicBees | Hellish / Arid | `magicbees.speciesInfernal` |
+| Marshy | Forestry | Normal / Damp | `forestry.speciesMarshy` |
+| Meadows | Forestry | Normal / Normal | `forestry.speciesMeadows` |
+| Modest | Forestry | Hot / Arid | `forestry.speciesModest` |
+| Monastic | Forestry | Normal / Normal | `forestry.speciesMonastic` |
+| Oblivion | MagicBees | Cold / Normal | `magicbees.speciesOblivion` |
+| Rocky | ExtraBees | Normal / Normal | `extrabees.species.rock` |
+| Sorcerous | MagicBees | Hot / Arid | `magicbees.speciesSorcerous` |
+| Steadfast | Forestry | Normal / Normal | `forestry.speciesSteadfast` |
+| Tropical | Forestry | Warm / Damp | `forestry.speciesTropical` |
+| Unusual | MagicBees | Normal / Normal | `magicbees.speciesUnusual` |
+| Valiant | Forestry | Normal / Normal | `forestry.speciesValiant` |
+| Wintry | Forestry | Icy / Normal | `forestry.speciesWintry` |
 
 ## Reachable only with other base species (358)
 

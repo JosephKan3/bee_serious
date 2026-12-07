@@ -103,7 +103,31 @@ p("Solid arrow = princess species, dotted = drone species.")
 p()
 p("## Base species (" .. #leaves .. ": no mutation makes them)")
 p()
-p(table.concat(leaves, ", "))
+p("Layer 0 of every climb: these come from hives (or the starting chest), never from a mutation.")
+p()
+-- base species aren't in legacy/bee_species.dat (bred species only): same table as tools/bee_graph.py
+local BASE = {
+  Forest = { "forestry.speciesForest", "Normal", "Normal" }, Meadows = { "forestry.speciesMeadows", "Normal", "Normal" },
+  Modest = { "forestry.speciesModest", "Hot", "Arid" }, Tropical = { "forestry.speciesTropical", "Warm", "Damp" },
+  Wintry = { "forestry.speciesWintry", "Icy", "Normal" }, Marshy = { "forestry.speciesMarshy", "Normal", "Damp" },
+  Steadfast = { "forestry.speciesSteadfast", "Normal", "Normal" }, Valiant = { "forestry.speciesValiant", "Normal", "Normal" },
+  Monastic = { "forestry.speciesMonastic", "Normal", "Normal" }, Ender = { "forestry.speciesEnded", "Cold", "Normal" },
+  Rocky = { "extrabees.species.rock", "Normal", "Normal" }, Embittered = { "extrabees.species.basalt", "Hellish", "Arid" },
+  Attuned = { "magicbees.speciesAttuned", "Normal", "Normal" }, Sorcerous = { "magicbees.speciesSorcerous", "Hot", "Arid" },
+  Unusual = { "magicbees.speciesUnusual", "Normal", "Normal" }, Infernal = { "magicbees.speciesInfernal", "Hellish", "Arid" },
+  Oblivion = { "magicbees.speciesOblivion", "Cold", "Normal" }, Botanic = { "magicbees.speciesBotBotanic", "Normal", "Normal" },
+}
+local MODS = { forestry = "Forestry", extrabees = "ExtraBees", magicbees = "MagicBees" }
+p("| Bee | Mod | Climate (temp / humidity) | Species uid |")
+p("|---|---|---|---|")
+for _, s in ipairs(leaves) do
+  local d = BASE[s]
+  if d then
+    p(string.format("| %s | %s | %s / %s | `%s` |", s, MODS[d[1]:match("^(%w+)")], d[2], d[3], d[1]))
+  else
+    p(string.format("| %s | ? | ? | ? |", s))
+  end
+end
 p()
 p("## Reachable only with other base species (" .. (n2 - n1) .. ")")
 p()
